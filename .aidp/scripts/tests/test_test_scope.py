@@ -1074,14 +1074,22 @@ class TaskScopeTests(ScopeFixture):
 class VersionManifestTests(ScopeFixture):
     """版本全量只执行冻结 manifest 的明确清单；无边界 full 与目录/通配发现都被拒绝。"""
 
+    def committed_case_index(self, text):
+        self.write('docs/testing/V1/正式用例/02_用例.md', text)
+        self.write('docs/testing/V1/正式用例/00_索引.md', '# 用例索引\n\n[计算用例](02_用例.md)\n')
+        # 只提交用例输入；调用方故意留下的源码/依赖变更仍用于检查清单闭合性。
+        git(self.root, 'add', '--', 'docs/testing/V1/正式用例')
+        git(self.root, 'commit', '--allow-empty', '-qm', 'freeze case books')
+        self.base = git(self.root, 'rev-parse', 'HEAD')
+        return self.root / 'docs/testing/V1/正式用例/00_索引.md'
+
     def manifest(self, **override):
         import hashlib
-        self.write("docs/testing/V1/正式用例/用例.md", "### TC-001 计算\n")
-        index = self.root / "docs/testing/V1/正式用例/用例.md"
+        index = self.committed_case_index('### TC-001 计算\n')
         baseline = {"version": "V1", "acceptance_tests": ["tests/test_calc.py"],
                     "dependencies": ["src/calc.py", "tests/__init__.py"],
                     "cases": [{"id": "TC-001", "test_files": ["tests/test_calc.py"]}],
-                    "case_index": {"path": "docs/testing/V1/正式用例/用例.md",
+                    "case_index": {"path": index.relative_to(self.root).as_posix(),
                                    "sha256": hashlib.sha256(index.read_bytes()).hexdigest()}}
         self.write("docs/testing/V1/验收/acceptance.json", json.dumps(baseline))
         content = (self.root / "docs/testing/V1/验收/acceptance.json").read_bytes()
@@ -1105,11 +1113,10 @@ class VersionManifestTests(ScopeFixture):
 
     def browser_manifest(self, cases, browser_only):
         import hashlib
-        self.write("docs/testing/V1/正式用例/用例.md", "### TC-001 计算\n### TC-002 浏览器\n")
-        index = self.root / "docs/testing/V1/正式用例/用例.md"
+        index = self.committed_case_index('### TC-001 计算\n### TC-002 浏览器\n')
         baseline = {"version": "V1", "acceptance_tests": ["tests/test_calc.py"],
                     "dependencies": ["src/calc.py", "tests/__init__.py"], "browser_only": browser_only,
-                    "cases": cases, "case_index": {"path": "docs/testing/V1/正式用例/用例.md",
+                    "cases": cases, "case_index": {"path": index.relative_to(self.root).as_posix(),
                                                    "sha256": hashlib.sha256(index.read_bytes()).hexdigest()}}
         self.write("docs/testing/V1/验收/acceptance.json", json.dumps(baseline))
         content = (self.root / "docs/testing/V1/验收/acceptance.json").read_bytes()
@@ -1156,9 +1163,31 @@ class VersionManifestTests(ScopeFixture):
         # 清单遗漏必要传递依赖：真实 import 闭包必须被显式列入。
         self.write("src/helper.py", "value = 1\n")
         self.write("src/calc.py", "from src.helper import value\ndef f(): return value\n")
-        with self.assertRaises(test_scope.ScopeError) as caught:
-            test_scope.derive_suite(self.root, self.runners, self.manifest())
+        manifest = self.manifest()
+        from build_unit_test import validate_case_index
+        self.assertEqual(validate_case_index(self.root, manifest), ['TC-001'], '有效用例前置不能遮住依赖闭合检查')
+        with self.assertRaisesRegex(test_scope.ScopeError, '版本清单依赖未闭合') as caught:
+            test_scope.derive_suite(self.root, self.runners, manifest)
         self.assertIn("src.helper", str(caught.exception))
+        # 补齐同一份清单的真实依赖后可通过，证明拒绝来自缺失 helper，而非其他前置。
+        acceptance_path = self.root / manifest['acceptance_baseline']['path']
+        acceptance = json.loads(acceptance_path.read_text())
+        acceptance['dependencies'].append('src/helper.py')
+        acceptance_path.write_text(json.dumps(acceptance))
+        manifest['dependencies'] = acceptance['dependencies']
+        manifest['acceptance_baseline']['sha256'] = hashlib.sha256(acceptance_path.read_bytes()).hexdigest()
+        plan = test_scope.derive_suite(self.root, self.runners, manifest)
+        self.assertIn('src/helper.py', plan['dependencies']['tests']['tests/test_calc.py']['files'])
+
+    def test_missing_committed_case_book_is_distinct_from_unclosed_dependencies(self):
+        import test_scope
+        before_cases = self.base
+        manifest = self.manifest()
+        manifest['commit'] = before_cases
+        self.write('src/calc.py', 'from src.helper import value\ndef f(): return value\n')
+        with self.assertRaisesRegex(test_scope.ScopeError, 'cases-missing') as caught:
+            test_scope.derive_suite(self.root, self.runners, manifest)
+        self.assertNotIn('src.helper', str(caught.exception))
 
     def test_ledger_rejects_unbounded_full_and_version_without_delegated_plan(self):
         out = self.ledger("run", "--root", str(self.root), "--cwd", ".", "--scope", "full", "--env-id", "e1",

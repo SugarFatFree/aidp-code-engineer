@@ -19,7 +19,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from flow_test_helpers import sprint_dev_text
+from flow_test_helpers import sprint_dev_text, version_case_selection_python, frozen_case_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # 让 import check_* 可用
@@ -4688,11 +4688,30 @@ def test_family_ledgers_split():
                 "commands/sprint-test.md"):
         body = (repo / ".aidp" / rel).read_text(encoding="utf-8")
         if rel.endswith("phase-2-1.md"):
-            # 版本用例只从冻结清单对应的正式用例册读取；下划线开头的增量册不是用例。
-            # 排除规则是 build_unit_test 的单一来源；围栏必须调用它，且该规则含 `_` 增量册。
-            bu = (repo / ".aidp/scripts/build_unit_test.py").read_text(encoding="utf-8")
-            check("★ %s 读取正式用例册时经共用规则排除 `_*` 增量册" % rel,
-                  "formal_case_books" in body and 'NON_CASE_BOOK_PREFIXES = ("_"' in bu)
+            import ast
+            selection_tree = ast.parse(version_case_selection_python())
+            calls = [node for node in ast.walk(selection_tree) if isinstance(node, ast.Call)
+                     and isinstance(node.func, ast.Name)]
+            wired = any(node.func.id == 'browser_case_selection'
+                        and [arg.id if isinstance(arg, ast.Name) else None for arg in node.args] == ['root', 'plan']
+                        and not node.keywords for node in calls)
+            wired = wired and any(node.func.id == 'validate_test_binding' for node in calls)
+            with tempfile.TemporaryDirectory(prefix='aidp-frozen-cases-') as directory:
+                case_root = Path(directory)
+                unit, plan = frozen_case_fixture(case_root)
+                catalog = unit.case_catalog(case_root, 'V1', plan['commit'])
+                ids = {case for book in catalog['case_books'] for case in book['case_ids']}
+                check('★ %s 经实际冻结选集入口排除增量册及历史版本' % rel,
+                      wired and ids == {'TC-001', 'TC-002'}
+                      and all(not Path(book['path']).name.startswith('_') for book in catalog['case_books']))
+                before_selection = unit.browser_case_selection(case_root, plan)
+                baseline = case_root / 'memory/.sprint-autopilot-baseline.json'
+                baseline.write_text(json.dumps({'versions': {'V1': {'builds': [
+                    {'build': 'b1', 'incremental_case_ids': ['TC-002']}]}}}), encoding='utf-8')
+                after_selection = unit.browser_case_selection(case_root, plan)
+                selected_ids = {match[1] for name in after_selection['primary'] + after_selection['supplement']
+                                for match in unit.case_parser().CASE_RE.finditer((case_root / name).read_text(encoding='utf-8'))}
+                incremental_preserves_scope = wired and before_selection == after_selection and selected_ids == {'TC-001', 'TC-002'}
         elif rel.endswith("sprint-test.md"):
             # sprint-test 不做用例发现：只按本 Sprint 的需求/接口/页面/用例 ID 精确裁切，不扫全版本或历史全集。
             check("★ %s 不做全版本/历史用例发现，仅按 ID 精确裁切" % rel,
@@ -4806,8 +4825,8 @@ def test_family_ledgers_split():
           "def enrich_incremental" in er and "enrich_incremental(payload" in er)
     p21b = (repo / ".aidp/flows/sprint-aiauto-test/phase-2-1.md").read_text(encoding="utf-8")
     check("★ Phase 2.0.0bis 已接线", "incremental_cases.py" in p21b)
-    check("★ 增量用例只影响报告、不改变当前版本冻结清单的执行范围",
-          "只给报告用，不改执行范围" in p21b and "当前版本冻结验收清单" in p21b)
+    check("★ 增量报告元数据不裁剪当前版本冻结主集/补集",
+          incremental_preserves_scope)
 
     # ⑨ 绕过判据认全部五个基名（漏登记任一 = 真收口被误报成"绕过"）
     hg_src = (repo / ".aidp/scripts/commit_gate.py").read_text(encoding="utf-8")

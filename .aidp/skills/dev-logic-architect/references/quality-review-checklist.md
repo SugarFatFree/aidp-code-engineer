@@ -446,6 +446,7 @@ python3 <SKILL_DIR>/scripts/check_list_page_scale.py <设计文档目录> --json
 - **🛡️ 服务发现集成声明**:若集成 Nacos / Eureka / Consul / etcd，必须声明服务名 + 命名空间 + 分组；直接通过服务名调用，严禁在代码中写死目标 IP
 - **🛡️ 失败返回契约 ⟷ 调用方失败判定对齐(Critical,对应核心原则 16 第 ⑤ 条铁律(失败返回契约))**:每个外部 HTTP / 下游调用的设计必须显式规定"失败时返回什么"——【① 抛异常 / ② 带 `_error` 标记的结构 / ③ `Optional`/空对象】三选一**并全链路统一**；**同一调用链严禁"吞异常返裸空(`return new HashMap<>()`/裸空 Map/空 List)"与"带 `_error` 错误标记"两种风格混用**。核验点:系统故障(超时/连接失败/5xx/解析失败)导致的"无数据"必须能与"业务真空数据"区分(抛异常 / `partial=true` / 显式错误态字段 / `_error` 标记),**严禁把系统故障静默降级成空结果**(否则上游 `isEmpty()` 判空会把故障当成"值为 0",`partial` 仍 false 且无任何用户提示)。新老代码失败风格不一致(老代码"吞异常返空 + isEmpty 判空" vs 新代码"错误标记")时须在设计中点名对齐,不得两种风格在同一链路相遇。与检查项 4「系统故障吞成空数据」反模式、检查项 8「失败降级」互补;**服务端侧的镜像是检查项 31「接口错误契约完整性」**(我方接口自己怎么表达失败),二者方向相反、都要有
 - **🛡️ 缓存机制用户确认（对应核心原则 17）**:扫描设计正文（A.2 / B.X 接口设计 / D.3 依赖列表）是否出现缓存相关描述；若出现，必须能在 PRD 中找到"使用缓存"的明确要求，或在设计文档中找到"已征得用户同意使用 XX 缓存方案"的标注；若两者均无，视为违规（自作主张添加缓存机制），要求设计 Agent 删除缓存内容并改为 Module E 待澄清条目「建议使用缓存（待用户确认）」。**完整缓存关键词清单（含 EhCache / Hazelcast / @CacheEvict / @CachePut / RedisTemplate / Redisson / CacheManager / MyBatis 二级缓存 / 缓存击穿/雪崩/穿透 等）与判定矩阵以「检查项 23：缓存机制用户确认」为唯一权威,本项与其同源,核验时以检查项 23 为准**
+- 🌐 **跨系统地址「同域」核验(核心原则 16 子项,**Critical**,语义判定,不配脚本)**:设计中凡跳转/重定向/外链/回调/跨系统接口指向另一项目,必须登记完整 origin(协议+主机+端口)为配置项;不得默认「同域」,只写 IP 不写端口、用相对路径或 `location.hostname` 代替即不通过;声称同域须写明协议/主机/端口均同及依据;**端口必须每环境显式配置、不得假定默认端口(含 80/443 默认端口也要写明),「省略端口=默认端口」即不通过**(不同环境端口不同,漏端口即换环境失效)。
 
 **不通过标志:** 
 - PRD 提到"对接短信平台"，设计只写了 SDK 名称，未说明短信发送失败的降级和重试方案
@@ -1174,6 +1175,7 @@ e1_r1=$(awk '/^## (biz_|表 )/{f=NR} f && NR<=f+8 && /研发需求来源|PRD 来
 - 任一金额字段类型为 `INT`(32 位整数,溢出风险)而非 `BIGINT`
 - 任一金额字段 COMMENT 缺失"单位:..."声明
 - 多币种业务的金额表缺失 `currency_code` 字段
+- 🧾 **收支明细表(核心原则 11 子项,`check_money_field.py` L1~L4)**:需求涉及现实货币或其关联物(人民币/外币/由现金充值的点券·积分·余额·退款·提现等),A.3 必须有一张**独立**的收支明细表,记录每笔收入与支出,**必备列**:来源用户 + 目标用户(两列,缺一不可)/收支方向/金额/变动后余额/来源·业务类型/渠道/获得方式(赠送·人工充值·现金充值)/操作人/关联业务单号/发生时间;**只增不改不删**(冲正走反向流水,不设逻辑删除列,设计中须声明);与业务表**弱耦合**(业务单号软引用、不设外键)。缺表=不通过;已有项目沿用既有流水表须写「沿用既有收支明细表 <表名>」
 - 多币种业务但 A.4 未定义 `CurrencyCode` 字典,或字典缺失小数位指数列
 - 使用 JPY/KRW/VND/KWD/BHD 等特殊小数位货币,但 A.4 字典未正确标注小数位
 - 汇率字段使用浮点类型(FLOAT/DOUBLE/DECIMAL)且无倍数化处理说明
@@ -1211,6 +1213,27 @@ CREATE TABLE biz_refund (
   id BIGINT PRIMARY KEY COMMENT '主键',
   refund_amount BIGINT NULL COMMENT '退款金额,单位:分(CNY);NULL 表示未发生退款'
 );
+```
+
+**收支明细表通过示例:**
+
+```sql
+-- ✅ 独立收支明细表(与业务弱耦合,只增不改不删,供审计)
+CREATE TABLE wallet_ledger (
+  id BIGINT PRIMARY KEY COMMENT '主键',
+  from_user_id BIGINT NOT NULL DEFAULT 0 COMMENT '来源用户(付款方/出资方;系统发放填0)',
+  to_user_id BIGINT NOT NULL DEFAULT 0 COMMENT '目标用户(收款方/受益方;系统回收填0)',
+  direction VARCHAR(10) NOT NULL DEFAULT 'IN' COMMENT '收支方向,枚举 code(豁免),参考 A.4 > LedgerDirection',
+  amount BIGINT NOT NULL DEFAULT 0 COMMENT '变动金额,单位:分(CNY)/积分',
+  balance_after BIGINT NOT NULL DEFAULT 0 COMMENT '变动后余额,单位:分(CNY)/积分',
+  biz_type VARCHAR(32) NOT NULL DEFAULT '' COMMENT '业务类型/来源,枚举 code(豁免),参考 A.4 > LedgerBizType',
+  channel VARCHAR(32) NOT NULL DEFAULT '' COMMENT '渠道,枚举 code(豁免):微信/支付宝/后台/活动',
+  grant_type VARCHAR(32) NOT NULL DEFAULT '' COMMENT '获得方式,枚举 code(豁免):赠送/人工充值/现金充值/活动奖励',
+  operator_id BIGINT NOT NULL DEFAULT 0 COMMENT '操作人(人工充值/调账必填)',
+  biz_no VARCHAR(64) NOT NULL DEFAULT '' COMMENT '关联业务单号(软引用,不设外键,业务表删改不影响本表)',
+  occur_time DATETIME NOT NULL COMMENT '发生时间'
+);
+-- 本表只追加(append-only):冲正走反向流水,禁止 UPDATE/DELETE,不设逻辑删除列
 ```
 
 **不通过示例:**

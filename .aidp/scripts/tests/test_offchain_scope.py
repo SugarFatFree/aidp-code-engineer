@@ -121,13 +121,20 @@ def test_offchain_budget_tiers():
           budget(" M code/a.ts\n", ctx="aidp-command")["applies"] is False)
     check("★ 标注只是下限、语义触发项须执行体自判（⛔ 不当免责）",
           budget(" M code/a.ts\n")["tier_floor_only"] is True)
+    # --quiet 返回摘要及完整报告路径；验证实际 CLI 产物，不能仅调用 offchain_budget 自证接线。
+    cp = subprocess.run([sys.executable, str(REPO / '.aidp/scripts/commit_gate.py'),
+                         '--repo-root', str(d), '--quiet'], capture_output=True, text=True, cwd=str(REPO))
+    summary = json.loads(cp.stdout)
+    relative = summary.get('full_report')
+    report_path = d / relative if isinstance(relative, str) and relative else None
+    linked = bool(report_path and report_path.resolve().is_relative_to(d.resolve()) and report_path.is_file())
+    check('★ quiet 摘要提供真实完整报告落点并保持退出码一致',
+          linked and summary.get('summary') is True and summary.get('exit_code') == cp.returncode)
+    report = json.loads(report_path.read_text(encoding='utf-8')) if linked else {}
+    check('★ 随 commit_gate 完整 JSON 输出链外判定（由 quiet.full_report 到达）',
+          isinstance(report.get('offchain'), dict) and report['offchain'].get('tier') == 'L'
+          and report['offchain'].get('actions', {}).get('sprint_archive') is False)
     shutil.rmtree(d, ignore_errors=True)
-
-    # 必须真的出现在 gate 的 JSON 里——否则又是一条没有调用方的规矩
-    cp = subprocess.run([sys.executable, str(REPO / ".aidp/scripts/commit_gate.py"), "--quiet"],
-                        capture_output=True, text=True, cwd=str(REPO))
-    check("★ 随 commit_gate 的 JSON 一并输出（约定 24 规定它每次 commit 前必跑）",
-          "offchain" in json.loads(cp.stdout))
 
 
 def test_comment_ratio_gate():

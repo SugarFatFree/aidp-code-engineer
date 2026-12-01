@@ -58,7 +58,7 @@
 > | 20 | 索引列 NOT NULL 强制 | 维度 21 索引列 NOT NULL 强制 |
 > | 21 | 文本字段长度冗余 | 维度 5 性能与边界 > 文本长度子项 |
 > | 22 | 版本归档完整性(Module D) | 维度 22 Module D 版本归档完整性 |
-> | 23 | HTTP 客户端配置驱动一致性(A.2 ↔ B.7 ↔ D.3) | 维度 8 外部依赖与集成说明(HTTP 客户端 4 个 Critical 子项) |
+> | 23 | HTTP 客户端配置驱动一致性(A.2 ↔ B.7 ↔ D.3) | 维度 8 外部依赖与集成说明(HTTP 客户端 + 跨系统地址同域 共 5 个 Critical 子项) |
 > | 24 | 缓存机制用户确认 | 维度 23 缓存机制用户确认(Critical) |
 > | 25 | 审计字段操作人溯源与逻辑删除同步(Critical) | 维度 30 审计字段操作人溯源与逻辑删除同步 |
 > | 26 | 接口错误契约完整性(Critical) | 维度 31 接口错误契约完整性 |
@@ -133,7 +133,7 @@
 
 > 上述检查项 40/41 两个脚本均由 [`flow-qr-dispatch.md`](./flow-qr-dispatch.md) 的 **QR 步骤 0** 调用。命令端只负责把该步骤派给独立 QR Agent,**命令端无需重复实现判据**;否则同一判据两份实现必然漂移。
 
-16. **货币金额字段检查** — 对照核心原则 11「💰 货币金额字段设计规则」,确认 A.3 所有金额字段类型为 BIGINT、COMMENT 含"单位:..."声明;多币种业务有 currency_code 字段;无 FLOAT/DOUBLE;DECIMAL 有降级理由;已有项目沿用现有约定并标注理由。可使用脚本辅助: `python3 <SKILL_DIR>/scripts/check_money_field.py <设计文档路径>` (支持 `--json` 输出)
+16. **货币金额字段检查** — 对照核心原则 11「💰 货币金额字段设计规则」,确认 A.3 所有金额字段类型为 BIGINT、COMMENT 含"单位:..."声明;多币种业务有 currency_code 字段;无 FLOAT/DOUBLE;DECIMAL 有降级理由;已有项目沿用现有约定并标注理由;涉及现实货币/点券/积分/余额时另有独立「收支明细表」(只增不改不删,脚本 L1~L4)。可使用脚本辅助(设计拆多册时请传目录以跨文件聚合): `python3 <SKILL_DIR>/scripts/check_money_field.py <设计文档路径>` (支持 `--json` 输出)
 17. **历史 SQL 风格沿用** — 对照核心原则 12「历史 SQL 风格沿用」,若项目存在历史 SQL(`*.sql` / `migrations/` / `flyway/` / `liquibase/` 目录,或用户输入提供),确认: (a) A.3 数据表设计开头已添加"📜 历史 SQL 风格沿用说明"章节,列出本次沿用的具体约定; (b) 新表的命名风格(大小写/前缀/缩写)、公共审计字段命名、主键风格、索引/外键命名前缀、字符集/排序规则与历史多数表一致; (c) 风格冲突时已在沿用说明中标注处理理由(用户授权重构 / 按最近版本为准)。可使用脚本辅助: `python3 <SKILL_DIR>/scripts/check_sql_style_consistency.py <代码仓根目录> <设计文档路径>` (支持 `--json` 输出)
 18. **不臆造兜底** — 对照「⚠️ 不臆造兜底原则」,确认设计正文中所有"接口失败回退/默认数据/缺省值/降级方案/容错替代"等兜底语句都能在 PRD 中找到对应描述,或已显式打标 `🔧 暂行方案(Agent 推断)` 并汇总到 Module E 待澄清清单;严禁出现"真实接口失败回退到 mock 数据"的 mock 兜底逻辑;A.3 字段 NOT NULL DEFAULT(非时间戳/审计字段标准默认)的默认值必须能找到 PRD 来源。可使用脚本辅助: `python3 <SKILL_DIR>/scripts/check_no_fabricated_fallback.py <设计文档路径>` (支持 `--json` 输出)
 19. **ER 关系图与外键约束** — 对照 Phase 3「生成 A.3 数据表时必须附带 Mermaid ER 关系图」,确认: (a) A.3 章节(单文件)或每个数据域子文档(多文件)末尾有 Mermaid `erDiagram`,且多文件模式主文档有跨域全局 ER 图; (b) 图中表名/字段名与 DDL 一致,关联字段标 FK + 关联目标(如 `→ biz_user.id`),关系基数标准化(`||--o{` / `||--||` / `}o--o{`); (c) DDL 中**严禁**出现 `FOREIGN KEY` / `REFERENCES` 约束(关联完整性由应用层保证); (d) 关联字段(`_id` 后缀,主键 `id` 除外)的 COMMENT 必须标注关联表+字段。可使用脚本辅助: `python3 <SKILL_DIR>/scripts/check_er_and_fk.py <设计文档路径>` (支持 `--json` 输出)

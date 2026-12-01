@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from flow_test_helpers import version_case_selection_python, frozen_case_fixture
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 REPO = SCRIPTS.parent.parent
@@ -342,14 +343,39 @@ class VcsCapabilityTest(unittest.TestCase):
 
 
 class TestChainSourceOwnershipTest(unittest.TestCase):
-    def test_supplement_sources_are_closed_so_other_directories_cannot_enter(self):
-        text = (REPO / ".aidp/flows/sprint-aiauto-test/phase-2-1.md").read_text(encoding="utf-8")
-        self.assertNotIn("# D. 去重", text)
-        snippet = 'SUPPLEMENT_CASES=""\nSUPPLEMENT_UNIQUE=""\nprintf "%s" "$SUPPLEMENT_CASES$SUPPLEMENT_UNIQUE"'
-        result = subprocess.run(["bash", "-c", snippet], text=True, capture_output=True, check=True)
-        self.assertEqual(result.stdout, "")
-        # 研发自测目录与更旧版本目录不再是版本全量的用例来源。
-        self.assertNotIn("docs/testing/{version}/研发自测", text.split("VERSION_CASES", 2)[1])
+    def test_flow_consumes_frozen_primary_and_supplement_from_the_manifest(self):
+        import contextlib
+        import io
+        import json
+        import shlex
+        import sys
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            unit, plan = frozen_case_fixture(root)
+            manifest = root / 'manifest.json'
+            manifest.write_text(json.dumps(plan), encoding='utf-8')
+            context = {'test_manifest': {'path': str(manifest)}}
+            output = io.StringIO()
+            # 仅隔离外层身份前置；执行真实围栏及真实正文/选集校验，并检查委派门仍被调用。
+            with mock.patch('entry_context.load_context', return_value=context), \
+                    mock.patch('execution_policy.validate_test_binding') as binding, \
+                    mock.patch.object(unit, 'load_plan', return_value=plan) as load_plan, \
+                    mock.patch.object(Path, 'cwd', return_value=root), \
+                    mock.patch.object(sys, 'argv', ['-', 'context.json', 'V1', 'b1']), \
+                    contextlib.redirect_stdout(output):
+                exec(compile(version_case_selection_python(), 'phase-2-1/VERSION_CASES', 'exec'), {})
+            binding.assert_called_once_with(root, context, 'V1', 'b1')
+            load_plan.assert_called_once_with(root, 'V1', 'b1', plan['commit'], plan)
+            selected = dict(shlex.split(line)[0].split('=', 1) for line in output.getvalue().splitlines())
+            self.assertEqual(selected['CASE_SOURCE_MODE'], 'human-primary-ai-supplement')
+            self.assertEqual(selected['SUPPLEMENT_CASES'], selected['SUPPLEMENT_UNIQUE'])
+            parser = unit.case_parser()
+            for key, expected in (('PRIMARY_CASES', {'TC-001'}), ('SUPPLEMENT_CASES', {'TC-002'})):
+                paths = selected[key].split()
+                self.assertTrue(paths)
+                self.assertTrue(all(path.startswith('memory/.aidp/version-freeze/V1/b1/browser-cases/') for path in paths))
+                ids = {match[1] for path in paths for match in parser.CASE_RE.finditer((root / path).read_text(encoding='utf-8'))}
+                self.assertEqual(ids, expected)
 
     def test_retired_counter_cleanup_does_not_hide_live_counter_defects(self):
         guard = _load("check_flow_var_refs")
@@ -407,9 +433,16 @@ class HistoricalVersionFlowTest(unittest.TestCase):
         text = (REPO / ".aidp/flows/sprint-aiauto-test/phase-2-1.md").read_text(encoding="utf-8")
         self.assertNotIn("REGRESSION_CASES", text)
         self.assertIn("VERSION_CASES", text)
-        self.assertIn('SUPPLEMENT_CASES=""', text)
-        self.assertIn('SUPPLEMENT_UNIQUE=""', text)
-        self.assertNotIn("研发自测", text.split("VERSION_CASES", 1)[1].split("VERSION_CASES", 1)[0])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            unit, plan = frozen_case_fixture(root)
+            selection = unit.browser_case_selection(root, plan)
+            paths = selection['primary'] + selection['supplement']
+            ids = {match[1] for path in paths for match in unit.case_parser().CASE_RE.finditer(
+                (root / path).read_text(encoding='utf-8'))}
+            self.assertEqual(ids, {'TC-001', 'TC-002'})
+            self.assertNotIn('TC-999', ids, '历史版本回归册不能被自动纳入')
+            self.assertTrue(selection['supplement'], '同版本合法研发补集不能被空赋值禁掉')
 
     def test_environment_inherits_nearest_strictly_older_version(self):
         versions = ("V0.9", "V1.0", "V1.0.0", "V1.1", "V1.9", "V1.10", "V1.11", "V2.0", "V10.0")

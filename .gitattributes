@@ -1,5 +1,5 @@
 # 脚手架 bundle 的 assets/ 是**生成物**：由 `skills/aidp-code-engineer/scripts/mirror_to_bundle.py`
-# 从 `.aidp/`（契约真源）单向镜像而来，541 个派生文件。
+# 从 `.aidp/`（契约真源）单向镜像而来。
 #
 # 它必须入库、不能做成符号链接、也不能改成安装时生成 —— 下游的安装动作是
 # `cp -r <本仓库>/skills/aidp-code-engineer <目标>/.claude/skills/`（见 README），

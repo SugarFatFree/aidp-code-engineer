@@ -77,7 +77,7 @@ cd -
 | 5d | 列表页数据量级与分页策略（约定39-R13；含列表页即适用） | step-1.6「SKILL 脚本复核」的 `check_list_page_scale.py` **传目录**、退出码 = 0（`2`=入参错 → 修参数重跑，**不记 Fail**）**且** `--json` 的 `findings[]` 无 `level == "Important"`——⛔ S1「一张子表都没有」判 Important、**不占退出码**，只看 `$?` 会把它读成通过；「性能与边界限制」检查项 5 子项 Critical | { Pass / N/A / Fail } |
 | 6 | 待澄清问题清单（不中断原则；配合 SKILL「待澄清问题清单完整性」维度） | 单文件 `PENDING_CH ≥ 1`（即含 Module E 章节）OR 多文件 `PENDING_FILE == 1`（即存在 `99_待澄清问题清单.md`，即便无待澄清项也要保留标题）；并且 D-NNN/Q-NNN 编号合法 + 🔧 暂行方案列无空白 + 不接受模糊表述（grep `待确认\|按常规处理\|参考行业惯例` 命中 = 0） | { Pass / Fail } |
 | 7 | L2/L3 溯源覆盖率（SKILL「上游溯源完备性」维度） | `UPS_EXIT == 0` **且 `UPS_SKIPPED == 0`**（⛔ `skipped=true` = 未实质核验、不得当通过，口径同 step-1.6；阈值与逐类口径由 `check_upstream_reference.py` 内置，**命令端不复述**；`2`=入参错 → 修参数重跑，**不记 Fail**）| { Pass / Fail } |
-| 8 | **货币金额字段整数化（「货币金额字段整数化」维度 Critical）** | 由下方「B 三合一回写校验」脚本第 3 段统一核验：`check_money_field.py` 退出码 = 0（`2` = 入参错 / 读不出 → 修后重跑，不记 Fail；DECIMAL 是否合规——沿用项目既有约定或带降级理由——以 SKILL `flow-money-field.md` 为准，命令端不复述）；本项目无金额字段时标 N/A | { Pass / N/A / Fail } |
+| 8 | **货币金额字段整数化（「货币金额字段整数化」维度 Critical）** | 由下方「B 三合一回写校验」脚本第 3 段统一核验：`check_money_field.py` 退出码 = 0（`2` = 入参错 / 读不出 → 修后重跑，不记 Fail；类型合规、收支明细表（L1~L4，含豁免写法）等判据一律以 SKILL `flow-money-field.md` 与脚本输出 hint 为准，命令端不复述）；本项目无金额字段时标 N/A | { Pass / N/A / Fail } |
 
 **输出格式**（每项必填）：
 
@@ -175,7 +175,7 @@ fi
 #   - Markdown 字段表格（| 字段名 | 类型 | ... | 备注 | 风格，AIDP 主流形态）
 # 单层调用即可，无需命令侧 grep 兜底
 MONEY_CHECK_SCRIPT="{{AIDP_HOME}}/skills/dev-logic-architect/scripts/check_money_field.py"
-# ⛔ 判定以退出码为准（SKILL 口径：非 0 即维度 17 不通过，Important 也算）；脚本缺失 = SKILL 安装残缺，按不通过处理，不跳过
+# ⛔ 判定以退出码为准（SKILL 口径：非 0 即该维度不通过，Important 也算）；脚本缺失 = SKILL 安装残缺，按不通过处理，不跳过
 [ -f "$MONEY_CHECK_SCRIPT" ] || { echo "❌ 未找到 $MONEY_CHECK_SCRIPT（SKILL 安装残缺）——「货币金额字段整数化」无从核验，按不通过处理"; exit 1; }
 python3 "$MONEY_CHECK_SCRIPT" "$DESIGN_DIR" >/dev/null 2>&1 && MONEY_RC=0 || MONEY_RC=$?   # set -e 下不得裸 `;MONEY_RC=$?`
 if [ "$MONEY_RC" -eq 2 ]; then
@@ -183,7 +183,7 @@ if [ "$MONEY_RC" -eq 2 ]; then
 elif [ "$MONEY_RC" -ne 0 ]; then
   echo "❌ 金额字段「货币金额字段整数化」维度不通过（check_money_field.py exit=$MONEY_RC）："
   python3 "$MONEY_CHECK_SCRIPT" "$DESIGN_DIR" 2>&1 | sed 's/^/   /'
-  echo "   修复步骤：金额字段改 BIGINT + COMMENT 加'单位:分'等声明，或为 DECIMAL 补降级/沿用理由（见 references/flow-money-field.md、currency-unit-reference.md）；重跑本脚本"
+  echo "   修复步骤：以上方脚本输出的逐条 hint 为准（含金额类型、收支明细表 L1~L4 及其豁免写法；规则见 references/flow-money-field.md、currency-unit-reference.md）；设计拆为多册时必须传目录；修后重跑本脚本"
   exit 1
 fi
 

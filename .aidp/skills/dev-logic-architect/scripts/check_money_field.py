@@ -9,6 +9,8 @@ check_money_field.py — 货币金额字段整数化合规扫描
   2. COMMENT 必须含"单位:..."声明
   3. 严禁 FLOAT/DOUBLE/REAL 浮点类型
   4. DECIMAL/NUMERIC 视为"降级",需同章节内有降级理由文字
+  5. 涉及货币/积分等资金流动的设计须配独立「收支明细表」(L1 缺表 / L2 缺列 / L3 逻辑删除列 / L4 未声明只增不改不删;
+     跨文件聚合,仅解析 ```sql 围栏,多册设计请传目录)
 
 用法:
     python check_money_field.py <详细设计文档或目录> [--json]
@@ -373,6 +375,142 @@ def _find_context_table(lines, start_idx):
     return ""
 
 
+# ───────── 收支明细表(核心原则 11 子项:货币/积分类数据必须配独立流水表,便于审计)─────────
+# 规则编号:L1 缺表(Important)/ L2 缺必备列(Critical)/ L3 含逻辑删除列(Important)/ L4 未声明只增不改不删(Important)。
+# 触发信号:数值列的字段名词元/COMMENT 命中「资金流动」语义(余额/充值/积分/点券/退款/支付…)。
+# ⛔ 刻意不含 price/标价/折扣 等纯展示金额——它们不产生收支,纳入会让商品表满屏假红;
+# ⛔ 状态/标志/类型/ID 类列(is_paid、refund_status、coupon_id、pay_type)虽名含资金词却不承载金额,须排除,
+#    且 TINYINT/SMALLINT 不算资金列(它们几乎都是枚举/标志),否则每张订单表都被判「缺流水表」。
+LEDGER_SIGNAL_EN = {"balance", "recharge", "withdraw", "points", "point", "coupon", "wallet",
+                    "refund", "paid", "credit", "deposit"}
+LEDGER_SIGNAL_CN = ["余额", "充值", "提现", "积分", "点券", "代币", "储值", "钱包", "退款",
+                    "实付", "支付", "押金", "保证金"]
+NUMERIC_TYPE_RE = re.compile(r"^(BIGINT|INT|INTEGER|INT4|INT8|MEDIUMINT|DECIMAL|NUMERIC|NUMBER|"
+                             r"FLOAT|DOUBLE|REAL|LONG)\b", re.IGNORECASE)
+# 末尾词元落在此集合 = 标识/状态/标志类列,不承载金额
+NON_AMOUNT_TAIL = {"id", "ids", "uid", "status", "state", "type", "flag", "count", "num", "no", "code",
+                   "time", "at", "by", "name", "desc", "url", "enable", "enabled", "mode", "kind"}
+LEDGER_NAME_RE = re.compile(r"ledger|journal|txn|transaction|trans_|_flow|flow_|_record|_detail|_bill|statement|"
+                            r"_log|log_|history|_change|流水|明细",
+                            re.IGNORECASE)
+# 必备列组:(显示名, 词元规则, COMMENT 关键词)。词元规则 = 若干「词元集合元组」,任一元组的各集合都与字段词元相交即命中。
+# ⛔ 来源/目标用户必须带「用户」类共现词元(from+user),不得只靠 from/source/to/target:
+#    source/to_status 这类列会让缺来源用户、目标用户的流水表整表假绿。
+# ⛔ biz_no 的 biz 不能算「业务类型」,须与 type/kind/category 共现(否则缺业务类型也假绿)。
+_USER = {"user", "uid", "account", "member", "customer", "wallet"}
+LEDGER_GROUPS = [
+    ("来源用户", [({"payer", "sender"},), ({"from", "src", "source"}, _USER)], ["来源用户", "付款方", "出资方", "转出"]),
+    ("目标用户", [({"payee", "receiver", "beneficiary"},), ({"to", "dst", "target"}, _USER)], ["目标用户", "收款方", "受益方", "转入"]),
+    ("收支方向", [({"direction", "io", "income", "expense", "inout"},)], ["收支方向", "收入支出"]),
+    ("金额", [({"amount", "points", "money"},)], ["金额", "积分", "点券"]),
+    ("变动后余额", [({"balance"}, {"after", "post", "snapshot", "new"})], ["变动后余额", "变动后", "余额快照"]),
+    ("来源/业务类型", [({"biz", "business", "origin", "source"}, {"type", "kind", "category"}), ({"reason"},)], ["业务类型", "业务来源", "来源类型", "事由"]),
+    ("渠道", [({"channel"},)], ["渠道"]),
+    ("获得方式", [({"grant", "gift", "acquire", "obtain", "nature"},)], ["赠送", "人工充值", "获得方式", "资金性质"]),
+    ("操作人", [({"operator"},), ({"create", "created"}, {"by"})], ["操作人"]),
+    ("关联业务单号", [({"no", "ref", "trace"},)], ["业务单号", "关联单号", "流水号"]),
+    ("发生时间", [({"occur", "trade", "time"},)], ["发生时间", "交易时间"]),
+]
+# 判定「这张表就是收支明细表」时只数这几组——金额/业务单号/时间是任何明细表都有的通用列,
+# 只靠它们凑够 3 组会把 order_detail 之类整表误认成流水表并判 Critical 缺列。
+LEDGER_DISTINCTIVE = {"来源用户", "目标用户", "收支方向", "变动后余额", "获得方式"}
+LEDGER_SOFT_DELETE_RE = re.compile(r"^(is_)?(deleted|del|del_flag|delete_flag|is_delete|deleted_at|delete_time|deleted_time)$",
+                                   re.IGNORECASE)
+# 「只增」后不得接「加」(「只增加一个字段」不是声明);「不可修改」只在表名附近才算(见 _declares_append_only)
+APPEND_ONLY_RE = re.compile(r"只(追加|增不改|增(?!加))|append[- ]?only|不(可|得|允许)(修改|更新|删除)|不修改不删除")
+LEDGER_WAIVER_RE = re.compile(r"(沿用|复用|已有|既有)[^\n]{0,12}收支明细表[^\n]{0,60}[A-Za-z_]{3,}|"
+                              r"收支明细表[^\n]{0,8}(不适用|豁免)[^\n]{0,40}(因|理由|原因)")
+
+
+def collect_tables(path):
+    """返回 (全文, [(表名, [(字段, 类型, comment)], (块起, 块止))]),仅解析 ```sql 围栏。"""
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    out = []
+    for blk in SQL_BLOCK_PATTERN.finditer(text):
+        for name, body, _ in iter_create_tables(blk.group(1)):
+            cols = []
+            for line in body.splitlines():
+                m = FIELD_LINE_PATTERN.match(line)
+                if m:
+                    cols.append((m.group(1), m.group(2), m.group(4) or ""))
+            out.append((name, cols, blk.span()))
+    return text, out
+
+
+def _group_hit(group, field, comment):
+    _, rules, kws = group
+    toks = set(_tokenize_field_name(field))
+    return any(all(toks & s for s in alt) for alt in rules) or any(k in comment for k in kws)
+
+
+def _is_ledger(name, cols):
+    if not LEDGER_NAME_RE.search(name):
+        return False
+    hits = [g[0] for g in LEDGER_GROUPS if any(_group_hit(g, f, c) for f, _, c in cols)]
+    return len(LEDGER_DISTINCTIVE & set(hits)) >= 2 and len(hits) >= 3
+
+
+def _has_signal(cols):
+    for f, t, c in cols:
+        if not NUMERIC_TYPE_RE.match(t.strip()):
+            continue
+        toks = _tokenize_field_name(f)
+        if not toks or toks[-1] in NON_AMOUNT_TAIL or toks[0] in ("is", "has") or is_excluded_field(f):
+            continue
+        if set(toks) & LEDGER_SIGNAL_EN or any(k in c for k in LEDGER_SIGNAL_CN):
+            return f
+    return None
+
+
+def _declares_append_only(text, name, span):
+    """声明必须落在表附近:CREATE 所在围栏前后一小段,或某一提到表名的行里。
+    ⛔ 不得整文件 search——同文件任一处的「不可修改」(如某字段说明)都会让流水表假绿。"""
+    lo, hi = span
+    if APPEND_ONLY_RE.search(text[max(0, lo - 300):hi + 400]):
+        return True
+    low = name.lower()
+    return any(low in ln.lower() and APPEND_ONLY_RE.search(ln) for ln in text.splitlines())
+
+
+def check_ledger(per_file, single_file=False):
+    """per_file: [(path, text, tables)] → issues。跨文件聚合:流水表可落在任一文件。"""
+    issues = []
+
+    def mk(sev, path, table, rule, hint):
+        return {"severity": sev, "file": str(path), "table": table, "field": "-", "type": "-",
+                "rule": rule, "hint": hint, "comment": ""}
+
+    ledgers, triggers = [], []
+    for path, text, tables in per_file:
+        for name, cols, span in tables:
+            if _is_ledger(name, cols):
+                ledgers.append((path, text, name, cols, span))
+            else:
+                f = _has_signal(cols)
+                if f:
+                    triggers.append((path, name, f))
+    for path, text, name, cols, span in ledgers:
+        missing = [g[0] for g in LEDGER_GROUPS if not any(_group_hit(g, f, c) for f, _, c in cols)]
+        if missing:
+            issues.append(mk("Critical", path, name, "L2 收支明细表缺列: " + "、".join(missing),
+                             "收支明细表必备:来源用户/目标用户/收支方向/金额/变动后余额/来源·业务类型/渠道/获得方式(赠送·人工充值·现金充值)/操作人/关联业务单号/发生时间"))
+        if any(LEDGER_SOFT_DELETE_RE.match(f) for f, _, _ in cols):
+            issues.append(mk("Important", path, name, "L3 收支明细表必须只增不改不删:出现逻辑删除列",
+                             "流水表去掉逻辑删除列;冲正用反向流水,不得改旧行"))
+        if not _declares_append_only(text, name, span):
+            issues.append(mk("Important", path, name, "L4 收支明细表未声明只增不改不删",
+                             "在该表说明处写明 append-only:只追加、冲正走反向流水、禁止 UPDATE/DELETE"))
+    if triggers and not ledgers:
+        waived = any(LEDGER_WAIVER_RE.search(text) for _, text, _ in per_file)
+        if not waived:
+            path, name, f = triggers[0]
+            scope = "(单文件模式只在本文件内找收支明细表;设计已拆多册时请传目录以跨文件聚合)" if single_file else ""
+            issues.append(mk("Important", path, name,
+                             f"L1 涉及货币/积分等资金数据(如 {name}.{f} 等 {len(triggers)} 张表)却缺独立收支明细表",
+                             "补一张与业务弱耦合的收支明细表(只增不改不删,来源/目标用户、方向、渠道、赠送或人工充值等);已有则写「沿用既有收支明细表 <表名>」" + scope))
+    return issues
+
+
 def iter_targets(target):
     p = Path(target)
     if p.is_file():
@@ -398,11 +536,15 @@ def main():
 
     all_fields, all_issues = [], []
     files_scanned = 0
+    per_file = []
     for path in iter_targets(args.target):
         files_scanned += 1
         fields, issues = scan_file(path)
         all_fields.extend(fields)
         all_issues.extend(issues)
+        text, tables = collect_tables(path)
+        per_file.append((path, text, tables))
+    all_issues.extend(check_ledger(per_file, single_file=Path(args.target).is_file()))
 
     summary = {
         "files_scanned": files_scanned,

@@ -1,63 +1,24 @@
 # /sprint-autopilot — 7×24 全自动开发编排器
 
-## 执行身份前置路由（先于本文其余动作）
+## 执行身份前置路由（Phase 0.3.4 选版后、Phase 1 前执行）
 
 本入口formal与授权分别处理。先按 `{{AIDP_HOME}}/flows/sprint-dev/light-context.md` 准备新任务POLICY_ARGS；嵌套/调度续跑只继承。真实explicit-command来源公开完整开发、提交推送部署及双路测试组合；已有skip选项收窄，自然路由不借组合，不新增flag。
 
 跨新版持续授权须在source中保留`persistent:true`与用户真实持续指令`text`，或使用已选且command匹配的project-policy；不能从wrapper旗标、缺少once或模板默认值推断。
 
 ```bash
-# 在Phase 0只读选版后执行；上下版选择原值保持不变。
+# 执行时机：Phase 0.3.4 落盘TARGET_VERSION/PRE_RELEASE_VERSION之后、Phase 1之前（更早无目标版本，会误判NO_TARGET空转）；上下版选择原值保持不变。
 eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command autopilot --shell)"
 INCOMING_EXECUTION_CONTEXT="${EXECUTION_CONTEXT:-}"
-# report-handoff-entry：普通错域根仍由原selector拒绝，只有完整交接证明可进受限报告分支。
+# report-handoff-entry：普通错域根仍由原selector拒绝，只有完整交接证明可进受限报告分支；授权校验唯一入口=entry_context.py verify-report-handoff（R-1铸号同用）。
 if [ -n "$INCOMING_EXECUTION_CONTEXT" ] && [ "${SKIP_DEV:-0}" = 1 ] \
    && [ -n "${PREFLIGHT_RUN_ID:-}" ] && [ -n "${TARGET_FLAG_VALUE:-}" ]; then
-  REPORT_HANDOFF_RESULT=$(python3 - "$INCOMING_EXECUTION_CONTEXT" "$TARGET_FLAG_VALUE" "$PREFLIGHT_RUN_ID" <<'REPORT_HANDOFF'
-import json, sys
-from pathlib import Path
-sys.path.insert(0, "{{AIDP_HOME}}/scripts")
-from entry_context import load_context, route_context, _context_path
-from execution_policy import require_action, require_delegable
-root = Path.cwd()
-path, version, run = sys.argv[1:]
-parent = load_context(root, path, migrate=False)
-baseline = root / "memory/.sprint-autopilot-baseline.json"
-data = json.loads(baseline.read_text()) if baseline.is_file() else {}
-record = data.get("versions", {}).get(version, {})
-if record.get("aiauto_handoff_run_id") != run:
-    print("{}")
-else:
-    canonical = _context_path(root, parent["task_id"])
-    if parent["mode"] != "formal" or parent.get("parent_task_id") or parent["entry"] != "sprint-autopilot":
-        raise SystemExit("UNAUTHORIZED: report handoff需要原正式授权根")
-    if record.get("aiauto_handoff_root_context") != str(canonical):
-        raise SystemExit("UNAUTHORIZED: report handoff原根不匹配")
-    old = load_context(root, record.get("aiauto_handoff_from_context", ""), migrate=False)
-    before = record.get("aiauto_handoff_from_build")
-    target_only = record.get("aiauto_handoff_target_only") is True
-    if target_only:
-        if old["version"] != version or not old["task_scope"].get("acceptance") or set(old["allowed_actions"]) - {"static", "live-tests"}:
-            raise SystemExit("UNAUTHORIZED: report handoff目标/权限不符")
-        require_action(old, "live-tests")
-    elif not before or (old.get("parent_task_id"), old["version"], old.get("build_id")) != (parent["task_id"], version, before):
-        raise SystemExit("UNAUTHORIZED: report handoff固定来源不匹配")
-    permitted = {before}
-    if record.get("aiauto_handoff_to_build"):
-        permitted.add(record["aiauto_handoff_to_build"])
-    if record.get("current_build") not in permitted:
-        raise SystemExit("BUILD_CHANGED: report handoff不能认领任意漂移")
-    require_action(parent, "live-tests")
-    if not target_only:
-        require_delegable(parent, "full-regression")
-    result = route_context(root, canonical, phase="route", entry=parent["entry"])
-    result.update(report_handoff=True, handoff_version=version, handoff_run_id=run)
-    print(json.dumps(result, ensure_ascii=False))
-REPORT_HANDOFF
-) || exit $?
-  REPORT_HANDOFF=$(printf '%s' "$REPORT_HANDOFF_RESULT" | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("report_handoff", False)))') || exit $?
+  REPORT_HANDOFF_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py verify-report-handoff --root . \
+    --version "$TARGET_FLAG_VALUE" --run-id "$PREFLIGHT_RUN_ID" \
+    --execution-context "$INCOMING_EXECUTION_CONTEXT" --soft --route --json) || exit $?
+  REPORT_HANDOFF=$(printf '%s' "$REPORT_HANDOFF_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get report_handoff --flag) || exit $?
   if [ "$REPORT_HANDOFF" = 1 ]; then
-    HANDOFF_VERSION=$(printf '%s' "$REPORT_HANDOFF_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["handoff_version"])') || exit $?
+    HANDOFF_VERSION=$(printf '%s' "$REPORT_HANDOFF_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get handoff_version) || exit $?
     python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py set --command autopilot TARGET_VERSION "$HANDOFF_VERSION" || exit $?
     python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py set --command autopilot ENTRY_MODE test-only || exit $?
     printf '%s\n' "$REPORT_HANDOFF_RESULT"
@@ -78,7 +39,7 @@ for ((I=0; I<${#POLICY_ARGS[@]}; I++)); do
 done
 CONTEXT_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py resolve-autopilot-root --root . \
   "${CONTEXT_ARGS[@]}" --json) || exit $?
-EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 python3 {{AIDP_HOME}}/scripts/baseline_edit.py set autopilot.execution_context "$EXECUTION_CONTEXT" || exit $?
 python3 {{AIDP_HOME}}/scripts/baseline_edit.py --version "$CONTEXT_VERSION" set autopilot_root_context "$EXECUTION_CONTEXT" || exit $?
 if [ -n "${TARGET_VERSION:-}" ] && [ "$TARGET_VERSION" != "${PRE_RELEASE_VERSION:-}" ]; then
@@ -99,7 +60,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-aut
 ## formal 流程
 
 > ⚠️⚠️ **本命令不会自己创建定时器（务必看清）**：`/sprint-autopilot` 是**被反复唤起的被调用方**、它自身**不自举定时循环**。**直接调用 `/sprint-autopilot` 默认只跑配置向导**；只有 `/loop`、明确执行意图、`--once` 或其他执行 flag 才跑一轮。**执行一轮 = 完成这一对版本内已授权的业务范围**，development组合覆盖计划中全部Sprint；部署和AI测试消费本轮真实explicit-command公开授权或另有来源的grant；**⛔ 无外部调度（操作系统定时任务 / `/loop`）时禁止中途 `UNATTENDED_YIELD`**（`HAS_WAKE_SOURCE=0`，见 Phase 0.0.0 派生 + Phase 3.2 执行粒度）——yield 了没有下一 tick 来接，就是把没干完的活儿丢回给人。要 **7×24 无人值守持续运行，由操作系统调度两条链路**：`python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install`——为开发链路（本命令，默认 10m）与测试链路（`/sprint-aiauto-test`，默认 5m）各装一个独立定时任务，每轮经 `{{AIDP_HOME}}/scripts/agent_loop.sh --once` 以 `--unattended --no-loop` 唤起；另装第三条独立 watchdog 定时任务巡检两条链路心跳（含从未启动）。Claude Code 会话内的 `/loop 10m /sprint-autopilot --unattended --no-loop` + `/loop 5m /sprint-aiauto-test --unattended --no-loop` 只作交互式短期用法（会话级、定时任务 7 天过期、只在会话空闲时触发、同会话两条串行）。文中「7×24 全自动」指的是"装上外部调度后"的能力，**不是** autopilot 会自己起循环。
-> - **可选·调度自举（有持久副作用、必经确认门）**：直接调用（非调度上下文）且你表达了"持续运行 / 挂着自动跑 / 7×24"意图时，命令端**可用 `AskUserQuestion` 询问是否代你安装调度**——确认后执行 `python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install --authorization-text "<用户本轮持续运行的原话>"`（先 `--dry-run` 展示将写入的定时任务；原话取自用户请求，⛔ 不得代拟或改写，缺则不安装并请用户给出）；**绝不静默创建**（定时任务是持久副作用）。不确认则按"只跑一轮"执行并在收尾提示上述挂载方式。
+> - **可选·调度自举（有持久副作用、必经确认门）**：直接调用（非调度上下文）且你表达了"持续运行 / 挂着自动跑 / 7×24"意图时，命令端**可用 `AskUserQuestion` 询问是否代你安装调度**——确认后执行 `python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install --authorization-text "<用户本轮持续运行的原话>" [--auto-renew-budget N]`（先 `--dry-run` 展示将写入的定时任务；原话取自用户请求，⛔ 不得代拟或改写，缺则不安装并请用户给出）。**同一次确认里须一并问清**：累计预算（默认约 2 小时 Agent 时间）耗尽会冻结待续额，是否授权 N 次自动续额；N 只取自用户答复，未答复或拒绝则不带该参数（=0，耗尽即停并提示，不是 0 人工）；**绝不静默创建**（定时任务是持久副作用）。不确认则按"只跑一轮"执行并在收尾提示上述挂载方式。
 
 你正在执行 `/sprint-autopilot` 命令，启动从「产品在需求大目录下创建版本子目录 + 上传 PRD」到「等 review/merge PR + 等正式打 tag」全链路无人值守开发。
 
@@ -136,7 +97,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-aut
 /sprint-autopilot [PRD_root] [flags]
 
 # ★ 标准用法（生产 7×24）：操作系统调度两条链路，缺一不成完整闭环 ★★
-python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install --authorization-text "<你要求持续运行的原话>"   # 开发（10m）+ 测试（5m）+ 独立 watchdog（5m）三条任务；缺授权原话则 autopilot tick 告警停下，不代编授权
+python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install --authorization-text "<你要求持续运行的原话>" [--auto-renew-budget N]   # 开发（10m）+ 测试（5m）+ 独立 watchdog（5m）三条任务；缺授权原话则 autopilot tick 告警停下，不代编授权。★ 多 Sprint 长周期要 0 人工，须由用户明确授权 N（累计预算耗尽时自动续额的次数）；缺省 0=耗尽即冻结、待用户续额，AI 不得自选 N
 python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py status    # 定时任务在位 + 两条链路心跳
 # 交互式短期用法（Claude Code 会话内；会话级、7 天过期、空闲才触发、同会话两条串行）：
 /loop 10m /sprint-autopilot --unattended --no-loop    # 开发链路：扫 docs/requirements/ → /version → /sprint-batch → 触发部署（不跑浏览器）
@@ -241,6 +202,7 @@ python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py status    # 定时任务在位 +
 | **0.3.5** | 决策矩阵（据状态对决定本轮做什么）| `phase-0-6.md` | 总是 |
 | **0.3.6** | 发 #0 版本对识别通知 | `phase-0-6.md` | `NOTIFY_ENABLED=1` |
 | **0.3.4** | ★ 识别「最近的一对」选版 + 熔断冻结跳过 / 解冻（`TARGET_VERSION` / `PRE_RELEASE_VERSION` 唯一落盘处，后续全 Phase 依赖）| `phase-0-6b2.md` | 总是 |
+| **0.3.4a** | 执行身份前置路由（本文「执行身份前置路由」围栏：选版后落盘/继承根授权，输出 `EXECUTION_CONTEXT`；无目标则 `NO_TARGET` 本 tick 结束）| 本文该节围栏 | 总是（⛔ 不得早于 0.3.4，也不得晚于 Phase 1）|
 | **0.3.4bis** | ★ 测试失败自动修复复测闭环 **step 1（三分支裁定）+ step 2（派修复→重部署→铸新 build 复测）** —— 消费测试链路写的 `auto_fixable_pending` | `phase-0-6b.md` | 总是（`auto_fixable_pending` 为空即三分支落 ③、照常走 Phase 1/2/3）|
 | **0.4** | 项目状态检查 | `phase-0-6b.md` | 总是 |
 | **0.5** | PRD 头部决策预声明（`--full-auto` 默认强制）| `phase-0-7.md` | `--full-auto` / `LOOP_UNATTENDED=1`（交互式可现场问、略读）|

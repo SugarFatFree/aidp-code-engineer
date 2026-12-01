@@ -9,10 +9,13 @@
    BV="$TARGET_VERSION"
    RPT_AI="docs/reports/$BV/AI执行报告"
    # 仅执行数据存在、未finalize且未closed/tested的活动build可复用；其余由本R-1铸新号。
-   CUR=$(jq -r ".versions.\"$BV\".current_build // empty" "$BASELINE_FILE" 2>/dev/null)
+   CUR=$($BE --version "$BV" get current_build --default '') || exit $?   # 读失败要响，不静默得空
    CUR_SEQ="${CUR##*_build}"
-   CUR_STATUS=$(jq -r ".versions.\"$BV\".builds[]? | select(.build==\"$CUR\") | .status // \"\"" "$BASELINE_FILE" 2>/dev/null | head -1)
-   CUR_FINAL=$(jq -r ".versions.\"$BV\".builds[]? | select(.build==\"$CUR\") | .ai_report_finalized // false" "$BASELINE_FILE" 2>/dev/null | head -1)
+   CUR_STATUS=""; CUR_FINAL=false
+   if [ -n "$CUR" ]; then   # build 行缺失（rc=2）按"无此 build"处理
+     CUR_STATUS=$($BE --version "$BV" --build "$CUR" get status --default '' 2>/dev/null) || CUR_STATUS=""
+     CUR_FINAL=$($BE --version "$BV" --build "$CUR" get ai_report_finalized --default false 2>/dev/null) || CUR_FINAL=false
+   fi
    # 复用与ENTRY_MODE无关；定稿报告不能覆盖。
    REUSABLE=0
    if [ -n "$CUR" ] && [ -f "$RPT_AI/data/${CUR}.js" ] \
@@ -23,21 +26,17 @@
    HANDOFF_ACTIVE=0
    if [ "${ENTRY_MODE:-}" = test-only ] && [ -n "${PREFLIGHT_RUN_ID:-}" ] \
       && [ "$($BE --version "$BV" get aiauto_handoff_run_id --default '')" = "$PREFLIGHT_RUN_ID" ]; then
-     HANDOFF_ROOT=$($BE --version "$BV" get aiauto_handoff_root_context --default '') || exit $?
      HANDOFF_FROM=$($BE --version "$BV" get aiauto_handoff_from_build --default '') || exit $?
      HANDOFF_TO=$($BE --version "$BV" get aiauto_handoff_to_build --default '') || exit $?
+     # 授权校验唯一入口（与命令入口共用，铸号事务内再以锁内记录复验）；拒绝即退出码2。
      EXECUTION_CONTEXT="${EXECUTION_CONTEXT:?交接须传原授权根}"
-     [ "$EXECUTION_CONTEXT" = "${HANDOFF_ROOT:?}" ] || exit 2
+     python3 {{AIDP_HOME}}/scripts/entry_context.py verify-report-handoff --root . --version "$BV" \
+       --run-id "$PREFLIGHT_RUN_ID" --execution-context "$EXECUTION_CONTEXT" --json >/dev/null || exit $?
      [ -n "$HANDOFF_FROM" ] || exit 2
      if [ -n "$HANDOFF_TO" ]; then
        [ "$CUR" = "$HANDOFF_TO" ] && [ "$REUSABLE" = 1 ] || exit 2
      else
        [ "$CUR" = "$HANDOFF_FROM" ] || exit 2
-     fi
-     python3 {{AIDP_HOME}}/scripts/execution_policy.py require-action --root . --execution-context "$EXECUTION_CONTEXT" --action live-tests || exit $?
-     HANDOFF_TARGET_ONLY=$($BE --version "$BV" get aiauto_handoff_target_only --default false) || exit $?
-     if [ "$HANDOFF_TARGET_ONLY" != true ]; then
-       python3 {{AIDP_HOME}}/scripts/execution_policy.py require-delegable --root . --execution-context "$EXECUTION_CONTEXT" --action full-regression || exit $?
      fi
      HANDOFF_ACTIVE=1
    fi
@@ -48,28 +47,19 @@ from datetime import datetime
 from pathlib import Path
 sys.path.insert(0, "{{AIDP_HOME}}/scripts")
 from baseline_edit import LockedBaseline, now_iso
-from entry_context import load_context
-from execution_policy import require_action, require_delegable
+from entry_context import verify_report_handoff
 root = Path.cwd()
 version, parent_path, run_id = sys.argv[1:]
-parent = load_context(root, parent_path, migrate=False)
-require_action(parent, "live-tests")
 def need(condition, reason):
     if not condition:
         raise SystemExit("UNVERIFIED: " + reason)
 with LockedBaseline("memory/.sprint-autopilot-baseline.json", write=True) as locked:
     ver = locked.data.get("versions", {}).get(version, {})
-    need(ver.get("aiauto_handoff_run_id") == run_id, "handoff run变化")
-    need(ver.get("aiauto_handoff_root_context") == str(Path(parent_path).resolve()), "handoff根变化")
-    before = ver.get("aiauto_handoff_from_build")
-    old = load_context(root, ver.get("aiauto_handoff_from_context", ""), migrate=False)
-    if ver.get("aiauto_handoff_target_only") is True:
-        need(old["version"] == version and old["task_scope"].get("acceptance") and
-             not (set(old["allowed_actions"]) - {"static", "live-tests"}), "目标来源/权限变化")
-        require_action(old, "live-tests")
-    else:
-        require_delegable(parent, "full-regression")
-        need((old.get("parent_task_id"), old["version"], old.get("build_id")) == (parent["task_id"], version, before), "fixed来源不匹配")
+    try:
+        handoff = verify_report_handoff(root, parent_path, version, run_id, record=ver)  # 与R-0入口同一校验，锁内复验
+    except ValueError as exc:
+        raise SystemExit("UNVERIFIED: " + str(exc))
+    before = handoff["from_build"]
     rows = ver.get("builds", [])
     need(isinstance(rows, list), "builds格式错误")
     def row(build):
@@ -113,7 +103,7 @@ with LockedBaseline("memory/.sprint-autopilot-baseline.json", write=True) as loc
         anchor = row(link)
     proof = {"schema": 1, "version": version, "commit": sha, "deployed_at": deployed,
              "probe_build": anchor["build"], "probe_at": anchor["probe_at"],
-             "from_build": before, "root_task_id": parent["task_id"], "run_id": run_id}
+             "from_build": before, "root_task_id": handoff["root_task_id"], "run_id": run_id}
     current = ver.get("current_build")
     target = ver.get("aiauto_handoff_to_build")
     current_row = row(current)
@@ -157,8 +147,8 @@ with LockedBaseline("memory/.sprint-autopilot-baseline.json", write=True) as loc
 print(json.dumps(result, ensure_ascii=False))
 DEPLOY_BIND
 ) || exit $?
-     BUILD=$(printf '%s' "$HANDOFF_MINT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["build"])') || exit $?
-     BUILD_SEQ=$(printf '%s' "$HANDOFF_MINT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["build_seq"])') || exit $?
+     BUILD=$(printf '%s' "$HANDOFF_MINT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get build) || exit $?
+     BUILD_SEQ=$(printf '%s' "$HANDOFF_MINT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get build_seq) || exit $?
      printf '%s\n' "$HANDOFF_MINT_RESULT"
    elif [ "$REUSABLE" = "1" ]; then
      BUILD="$CUR"; BUILD_SEQ="$CUR_SEQ"
@@ -171,14 +161,14 @@ DEPLOY_BIND
      RETEST_OF=""; RETEST_ROUND=0; RETEST_LABEL=""
      if [ -n "$CUR" ] && { [ "$CUR_FINAL" = "true" ] || [ "$CUR_STATUS" = "closed" ] || [ "$CUR_STATUS" = "tested" ]; }; then
        RETEST_OF="$CUR"
-       PREV_RATE=$(jq -r ".versions.\"$BV\".builds[]? | select(.build==\"$CUR\") | .pass_rate // \"?\"" "$BASELINE_FILE" 2>/dev/null | head -1)
+       PREV_RATE=$($BE --version "$BV" --build "$CUR" get pass_rate --default '?' 2>/dev/null) || PREV_RATE='?'
        # ⛔ 不按 ai_report_finalized 计（未收敛轮从不 finalize ⇒ 恒"第 1 轮"，见 rationale.md）
        RETEST_ROUND=$(( $(jq -r "[.versions.\"$BV\".builds[]? | select(.retest_of != null)] | length" "$BASELINE_FILE" 2>/dev/null || echo 0) + 1 ))
        RETEST_LABEL="第 ${RETEST_ROUND} 轮复测（上轮 ${CUR} 通过率 ${PREV_RATE}）"
        echo "🔁 上一 build $CUR 已 finalize/收尾 → 铸新 build 跑复测：$RETEST_LABEL"
      fi
      # 读上次 build_seq（默认 1000 → 首个 build = 1001），+1
-     LAST=$(jq -r ".versions.\"$BV\".build_seq // 1000" "$BASELINE_FILE" 2>/dev/null)
+     LAST=$($BE --version "$BV" get build_seq --default 1000) || exit $?
      BUILD_SEQ=$((LAST + 1)); [ "$BUILD_SEQ" -lt 1001 ] && BUILD_SEQ=1001
      BUILD="${BV}_build${BUILD_SEQ}"   # 如 V0.1.0_build1001
      # ★ 回写 build_seq + current_build；builds[] 是数组追加，故走 LockedBaseline 同一把锁。

@@ -12,7 +12,7 @@
 ### 3.2.1 CICD 编排 + 部署就绪探针（`cicd-provider` 触发，或正式代码 push 触发）
 
 部署前沿用当前 execution context。迁移操作按 `{{AIDP_HOME}}/reference/部署操作约定.md` 执行；备份属项目自身运维策略，AIDP 不要求、不阻碍。日常部署不生成部署 Markdown、不为日志另行 commit/push，不追加测试/CVL/全回归/迁移演练或工具开发。
-> **`vcs_mode=none` 优先出口**：仅跳过依赖 push commit 的 cloud CICD 触发/监听与远端就绪探针，记 `status=skipped, reason=unsupported:vcs-disabled`，不得标记通过，也不得冒充「已成功推送且无需流水线」。`mode=cloud` 不写 `last_deployed_at` / `phase_beta_done_at`，不发 #1d、不等待旧部署；转 Phase 3.3/3.4 继续本地审计和报告。**`mode=local` 的本地就绪不依赖 Git**：依 `phase-3-5b.md` 先探实际服务/端口，未就绪不得写证据；本地就绪后写 `last_deployed_at` + `phase_beta_done_at`，保留测试交接与可验证部署证据，不能把本地部署同远端 CICD 一起跳过。不因 Git 能力缺失冻结本地开发。仅 `git` 模式走下方分类缺失 fail-closed 与推送绑定逻辑。
+> **`vcs_mode=none` 优先出口**（完整规则见 `phase-3-5b.md`）：仅跳过依赖 push commit 的 cloud CICD 触发/监听与远端就绪探针，记 `status=skipped, reason=unsupported:vcs-disabled`，不得标记通过、不得冒充「已成功推送且无需流水线」。`mode=cloud` 不写 `last_deployed_at` / `phase_beta_done_at`、不发 #1d、不等待旧部署，转 Phase 3.3/3.4。**`mode=local` 的本地就绪不依赖 Git**：先探实际服务/端口，就绪后写 `last_deployed_at` + `phase_beta_done_at`，不与远端 CICD 一起跳过。不因 Git 缺失冻结本地开发；仅 `git` 模式走下方分类 fail-closed 与推送绑定逻辑。
 
 > **★ 进入本 Phase 前置判定**：用 autopilot 自有的 `push_base_ref` / `push_commit` 现场只读分类（下方首个围栏算 `DECISION`；`classify_push.py` 不落盘）。仅 `decision=skip` 时本 Phase **整段跳过**：push 已成功校验，不触发/监听远端 CICD、不等待部署、不跑就绪探针，也不读远端状态反推分类。分类失败/缺字段一律按 `watch` 进入本 Phase（fail-closed）。
 > **适用条件**：分类允许监听，且项目已接入 CICD（`memory/aidp-config.yaml` 的 `cicd.provider` ≠ `none`、`cicd.pipelines.<env>` 已配、提供方 CLI/凭据可用）。`cicd-provider` 模式可主动触发（`cicd_watch.py --mode trigger`，要求该流水线在平台侧允许手动/API 触发，如 GitHub Actions 的 `workflow_dispatch`）；`git-push`/`ci-pipeline` 由 push/外部自动触发后只检测并接管运行。两类 trigger 的失败监控、最多 `cicd.max_retries`（默认 3）次重试和就绪探针相同。
@@ -27,7 +27,7 @@
 > GIT_PUSH_COMMIT=$([ -n "$B" ] && $BE --version "$V" --build "$B" get push_commit --default "" || echo "")
 > GIT_PUSH_AT=$([ -n "$B" ] && $BE --version "$V" --build "$B" get push_at --default "" || echo "")
 > PUSH_BASE=$([ -n "$B" ] && $BE --version "$V" --build "$B" get push_base_ref --default "" || echo "")
-> DECISION=$(python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$PUSH_BASE" ${GIT_PUSH_COMMIT:+--head "$GIT_PUSH_COMMIT"} --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("decision"))') || DECISION=watch
+> DECISION=$(python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$PUSH_BASE" ${GIT_PUSH_COMMIT:+--head "$GIT_PUSH_COMMIT"} --json 2>/dev/null | python3 {{AIDP_HOME}}/scripts/aidp_json.py get decision) || DECISION=watch
 > [ "$DECISION" = skip ] || DECISION=watch   # 仅明确 skip 才免监听（fail-closed）
 > [ -n "$GIT_PUSH_COMMIT" ] || echo "⛔ 取不到 push_commit → 禁止用弱信号认领运行，回 Phase 3.2 确认推送是否真的成功"
 > ```

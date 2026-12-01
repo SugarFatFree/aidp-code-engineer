@@ -904,11 +904,14 @@ def check_flow_slice_size(root: Path, r: VerifyResult):
         if n > limit:
             over.append(f"{p.relative_to(root)} = {n}B")
         elif n >= warn_at:
-            near.append(f"{p.name} 余 {limit - n}B")
+            near.append((limit - n, f"{p.name} 余 {limit - n}B"))
     if over:
         r.error(f"flows 分片超 {limit}B 上限：{_head(over)} → 把理据移到同目录 rationale.md")
     elif near:
-        r.warn(f"{len(near)} 份 flows 分片接近 {limit}B 上限：{_head(near, 3)}")
+        near.sort()
+        tight = sum(1 for room, _ in near if room < 100)
+        hint = f"（其中 {tight} 份余量 <100B，先二次切分/压缩再增补）" if tight else ""
+        r.warn(f"{len(near)} 份 flows 分片接近 {limit}B 上限{hint}：{_head([text for _, text in near], 3)}")
     else:
         r.note(f"flows 分片体积合规（≤{limit}B）")
 

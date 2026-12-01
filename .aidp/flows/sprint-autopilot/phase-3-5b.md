@@ -25,7 +25,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py resolve --root . --entry sprint-b
 
    - **日常累进部署测试门（先于 push 或任何部署触发）**：只消费 `/sprint-test` Step 7 的当前 Sprint 单测证据，仅related-test已授权才复用/补失效delta；未授权NOT_REQUESTED。仅提交推送部署不追加测试或审计。
 
-   > **`vcs_mode=none` 独立出口（优先于下方 Git 推送围栏）**：开发/测试/Sprint 关闭成果仍留在本地。对提交、推送、推送分类、远端 CICD 各节点写当前 build `steps[]` 为 `status=skipped`、`reason=unsupported:vcs-disabled`，baseline 同步保留未推送事实；不执行 `git status/add/commit/push`，不伪造 `push_commit` / `push_at`，也不把「未推送」冒充为「无正式代码变更、跳过 CICD」。`mode=local` 不经过 Git/CICD，必须探本地服务真实就绪（启动命令成功不等于就绪）；就绪后按下方「部署完成 → 落盘交接信号」写 `last_deployed_at` + `phase_beta_done_at` 并记录本地探活 URL/结果，未就绪则不得写证据或交接测试；依赖 Git push 的 cloud 路径只记未部署，不写 `last_deployed_at` / `phase_beta_done_at`，不发 #1d 部署成功通知，不启动对旧代码的浏览器测试。随后继续 Phase 3.3 本地审计、Phase 3.4 报告和收尾；不得因跳过 Git 节点冻结本地开发。`git` 时执行下方原围栏。
+   > **`vcs_mode=none` 独立出口（优先于下方 Git 推送围栏）**：开发/测试/Sprint 关闭成果仍留在本地。对提交、推送、推送分类、远端 CICD 各节点写当前 build `steps[]` 为 `status=skipped`、`reason=unsupported:vcs-disabled`，baseline 同步保留未推送事实；不执行 `git status/add/commit/push`，不伪造 `push_commit` / `push_at`，也不把「未推送」冒充为「无正式代码变更、跳过 CICD」。`mode=local` 不经过 Git/CICD，必须探本地服务真实就绪（启动命令成功不等于就绪）；就绪后按下方「部署完成 → 落盘交接信号」写 `last_deployed_at` + `phase_beta_done_at` 并记录本地探活 URL/结果，未就绪不得写证据或交接测试；cloud 路径只记未部署，不写这两个字段、不发 #1d、不对旧代码启动浏览器测试。随后继续 Phase 3.3 本地审计、3.4 报告和收尾，不因跳过 Git 节点冻结本地开发。`git` 时执行下方原围栏。
 
    - **★ 部署触发前置：开发成果提交 + 分类 + 推送（确定性步骤，绝不可省）**：dev 循环 /（incremental）增量改动完成后、执行下方「部署动作」**之前**，分别核commit与push授权后处理本轮改动；未授权动作NOT_REQUESTED。本步以 `git status --porcelain` 为准兜底，不依赖子命令是否已提交：
      1. **动作授权**：本轮真实explicit-command来源可授公开commit/push/deploy组合，仅entry名称/自然路由/旧配置不授。按 `light-context.md` 各核grant与budget，未请求直接跳过对应环节不弹窗；已授权才操作本轮 **DEV_BRANCH**。只 push DEV_BRANCH；按 Phase 0.4 的 `PENDING_MERGE_TO` 对齐部署源；绝不打 tag。
@@ -56,7 +56,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py resolve --root . --entry sprint-b
         BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"
         : "${TARGET_VERSION:?}"; : "${BUILD:?}"
         BASE_REF=$($BE --version "$TARGET_VERSION" --build "$BUILD" get push_base_ref --default "")
-        DECISION=$(python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$BASE_REF" --head HEAD --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("decision"))') || DECISION=watch
+        DECISION=$(python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$BASE_REF" --head HEAD --json 2>/dev/null | python3 {{AIDP_HOME}}/scripts/aidp_json.py get decision) || DECISION=watch
         [ "$DECISION" = skip ] || DECISION=watch   # 仅明确 skip 才免监听；失败/缺字段一律 watch（fail-closed）
         echo "push-classify decision=$DECISION"
         ```
@@ -72,7 +72,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py resolve --root . --entry sprint-b
         EXECUTION_CONTEXT=$($BE --version "$TARGET_VERSION" get execution_context --default "") || exit $?
         POLICY_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . \
           --execution-context "${EXECUTION_CONTEXT:?父上下文缺失}" --phase route --json) || exit $?
-        PUSH_ALLOWED=$(printf '%s' "$POLICY_RESULT" | python3 -c 'import json,sys; print(int("push" in json.load(sys.stdin)["authorized_actions"]))') || exit $?
+        PUSH_ALLOWED=$(printf '%s' "$POLICY_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get authorized_actions --contains push) || exit $?
         if [ "$PUSH_ALLOWED" != 1 ]; then
           echo "NOT_REQUESTED: push；不触发推送、部署或欠账"
         else

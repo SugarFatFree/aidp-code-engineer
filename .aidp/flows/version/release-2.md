@@ -35,7 +35,7 @@
 <!-- release-changelog-commits -->
 ```bash
 RELEASE_SCOPE_JSON=$(python3 {{AIDP_HOME}}/scripts/release_scope.py --root . --version "{version}" --json) || exit 2
-PREV_TAG=$(printf '%s' "$RELEASE_SCOPE_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("prev_released_tag") or "")') || exit 2
+PREV_TAG=$(printf '%s' "$RELEASE_SCOPE_JSON" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get prev_released_tag --default '') || exit 2
 LOG_RANGE="HEAD"; [ -z "$PREV_TAG" ] || LOG_RANGE="$PREV_TAG..HEAD"
 RELEASE_COMMITS=$(git log "$LOG_RANGE" --pretty=format:'%s') || exit 2
 printf '%s\n' "$RELEASE_COMMITS" | python3 -c 'import re,sys; print("".join(l for l in sys.stdin if re.match(r"^(feat|fix)(\([^)]*\))?!?:",l)),end="")'
@@ -51,7 +51,7 @@ printf '%s\n' "$RELEASE_COMMITS" | python3 -c 'import re,sys; print("".join(l fo
 
 ```bash
 RELEASE_SCOPE_JSON=$(python3 {{AIDP_HOME}}/scripts/release_scope.py --root . --version "{version}" --json) || exit 2
-PREV_TAG=$(printf '%s' "$RELEASE_SCOPE_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("prev_released_tag") or "")') || exit 2
+PREV_TAG=$(printf '%s' "$RELEASE_SCOPE_JSON" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get prev_released_tag --default '') || exit 2
 # ① 被修的文件是哪次提交新增的
 git log --diff-filter=A --pretty='%h %ad %s' --date=short -- <被修文件>
 # ② 被改的那段代码/文案何时引入（比 ① 更准，能穿透文件重命名）

@@ -10,7 +10,7 @@ check_money_field.py — 货币金额字段整数化合规扫描
   3. 严禁 FLOAT/DOUBLE/REAL 浮点类型
   4. DECIMAL/NUMERIC 视为"降级",需同章节内有降级理由文字
   5. 涉及货币/积分等资金流动的设计须配独立「收支明细表」(L1 缺表 / L2 缺列 / L3 逻辑删除列 / L4 未声明只增不改不删;
-     跨文件聚合,仅解析 ```sql 围栏,多册设计请传目录)
+     跨文件聚合;```sql 围栏的 CREATE TABLE 与 Markdown 字段表格两种写法都解析,多册设计请传目录)
 
 用法:
     python check_money_field.py <详细设计文档或目录> [--json]
@@ -55,15 +55,8 @@ UNIT_PATTERN = re.compile(r"单位\s*[:：]")
 
 # Markdown 中 ```sql 代码块匹配
 SQL_BLOCK_PATTERN = re.compile(
-    r"```sql\s*\n(.*?)\n```",
+    r"(?:```|~~~)sql\s*\n(.*?)\n(?:```|~~~)",
     re.DOTALL | re.IGNORECASE,
-)
-
-# Markdown 字段表格匹配(如 | 字段名 | 类型 | 说明 |)
-# 表头行至少含"字段"或"field"关键词,后续行为数据行
-MD_TABLE_HEADER_PATTERN = re.compile(
-    r"^\|[^|]*(?:字段|field|列名|column)[^|]*\|",
-    re.IGNORECASE,
 )
 
 # CREATE TABLE 表头(仅定位表名与表体起始括号;表体改用括号配对提取)
@@ -171,7 +164,7 @@ MONEY_CTX_RE = re.compile(r"金额|money|amount|price|fee|balance|余额|价格|
 WEAK_KEYWORDS = ["沿用", "保持一致", "兼容"]
 
 
-def has_downgrade_reason(file_text, table_name, field_name):
+def has_downgrade_reason(file_text, table_name, field_name, scope_range=None):
     """判断该字段是否已写明金额类型降级理由。
 
     ⚠️ 窗口必须**限定在该字段所属表的 DDL 段内**，不能用 file_text.find(field_name) 取全文首次
@@ -181,7 +174,11 @@ def has_downgrade_reason(file_text, table_name, field_name):
     """
     # 先把窗口收敛到该表的 DDL 段
     scope = file_text
-    if table_name:
+    if scope_range is not None:
+        # Markdown 字段表:窗口 = 表上方最近标题 → 表尾(再延 400 字,遇下一个标题截止)。
+        # ⛔ 不得退回「全文首次出现」——同名字段(amount)跨表会借用别张表的降级理由(假绿)。
+        scope = file_text[scope_range[0]:scope_range[1]]
+    elif table_name:
         tm = re.search(r"CREATE\s+TABLE\s+`?" + re.escape(str(table_name)) + r"`?",
                        file_text, re.IGNORECASE)
         if tm:
@@ -252,13 +249,26 @@ def scan_file(path):
                 money_fields.append(entry)
                 _check_entry(entry, text, table_name, field_name, issues)
 
-    # === 模式 2: 扫描 Markdown 字段表格 ===
+    # === 模式 2: 扫描 Markdown 字段表格(与收支明细表共用 _parse_md_tables 一套解析器) ===
     _scan_markdown_tables(text, path, money_fields, issues)
 
-    return money_fields, issues
+    # 同一张表既有 DDL 又有字段说明表(主流写法)时,同一字段同一违规只报一次
+    seen_i, uniq_i = set(), []
+    for it in issues:
+        k = (str(it["table"]).lower(), str(it["field"]).lower(), it["rule"])
+        if k not in seen_i:
+            seen_i.add(k)
+            uniq_i.append(it)
+    seen_f, uniq_f = set(), []
+    for it in money_fields:
+        k = (str(it["table"]).lower(), str(it["field"]).lower(), str(it["type"]).upper())
+        if k not in seen_f:
+            seen_f.add(k)
+            uniq_f.append(it)
+    return uniq_f, uniq_i
 
 
-def _check_entry(entry, text, table_name, field_name, issues):
+def _check_entry(entry, text, table_name, field_name, issues, scope_range=None):
     """对单个金额字段条目执行合规检查"""
     category = entry["category"]
     raw_type = entry["type"]
@@ -272,7 +282,7 @@ def _check_entry(entry, text, table_name, field_name, issues):
             "hint": "改为 BIGINT 按最小货币单位存储",
         })
     elif category == "DECIMAL_NEEDS_REASON":
-        if not has_downgrade_reason(text, table_name, field_name):
+        if not has_downgrade_reason(text, table_name, field_name, scope_range):
             issues.append({
                 **entry,
                 "severity": "Critical",
@@ -296,55 +306,18 @@ def _check_entry(entry, text, table_name, field_name, issues):
 
 
 def _scan_markdown_tables(text, path, money_fields, issues):
-    """扫描 Markdown 表格中的字段定义(如 | 字段名 | 类型 | 说明 |)"""
-    lines = text.splitlines()
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        if not MD_TABLE_HEADER_PATTERN.search(line):
-            i += 1
-            continue
-        # 找到表头行,解析列索引
-        headers = [h.strip().lower() for h in line.split("|")]
-        # 跳过分隔行
-        if i + 1 < len(lines) and re.match(r"^\|[\s:|-]+\|$", lines[i + 1].strip()):
-            i += 2
-        else:
-            i += 1
-            continue
-        # 确定列索引
-        field_col = _find_col(headers, ["字段", "字段名", "field", "column", "列名"])
-        type_col = _find_col(headers, ["类型", "type", "数据类型", "字段类型"])
-        desc_col = _find_col(headers, ["说明", "描述", "备注", "comment", "description", "含义"])
-        table_col = _find_col(headers, ["表名", "table", "所属表"])
-        if field_col < 0 or type_col < 0:
-            continue
-        # 尝试从上文找表名
-        context_table = _find_context_table(lines, i - 2)
-        # 解析数据行
-        while i < len(lines):
-            row = lines[i]
-            if not row.strip().startswith("|"):
-                break
-            cells = [c.strip() for c in row.split("|")]
-            if len(cells) <= max(field_col, type_col):
-                i += 1
-                continue
-            field_name = re.sub(r"[`\"]", "", cells[field_col]).strip()
-            raw_type = re.sub(r"[`\"]", "", cells[type_col]).strip()
-            comment = cells[desc_col] if desc_col >= 0 and desc_col < len(cells) else ""
-            table_name = cells[table_col] if table_col >= 0 and table_col < len(cells) else context_table
-            if not field_name or not raw_type:
-                i += 1
-                continue
+    """扫描 Markdown 字段表格(如 | 字段名 | 类型 | 说明 |)里的金额字段。
+    与收支明细表(L1~L4)共用 _parse_md_tables——两套解析器会在围栏/转义竖线/列名变体上各自漂移。"""
+    for tb in _parse_md_tables(text):
+        for tname, field_name, raw_type, comment in tb["rows"]:
             if not looks_like_money(field_name, comment):
-                i += 1
                 continue
+            table_name = tname or tb["ident"] or tb["label"] or "(markdown表格)"
             category = classify_type(raw_type)
             has_unit = bool(UNIT_PATTERN.search(comment)) if comment else False
             entry = {
                 "file": str(path),
-                "table": table_name or "(markdown表格)",
+                "table": table_name,
                 "field": field_name,
                 "type": raw_type,
                 "comment": comment,
@@ -353,26 +326,19 @@ def _scan_markdown_tables(text, path, money_fields, issues):
                 "source": "MarkdownTable",
             }
             money_fields.append(entry)
-            _check_entry(entry, text, table_name or "", field_name, issues)
-            i += 1
+            _check_entry(entry, text, table_name, field_name, issues, scope_range=tb["scope"])
 
 
 def _find_col(headers, keywords):
-    """在表头列表中找到包含关键词的列索引"""
+    """在表头列表中找关键词所在列:先整格相等(「字段名」优先于「字段类型」里的「字段」),再子串。"""
+    for idx, h in enumerate(headers):
+        if h in keywords:
+            return idx
     for idx, h in enumerate(headers):
         for kw in keywords:
             if kw in h:
                 return idx
     return -1
-
-
-def _find_context_table(lines, start_idx):
-    """从表格上方 5 行内寻找表名(如 ### biz_order 表 或 ### biz_order)"""
-    for j in range(max(0, start_idx - 5), start_idx + 1):
-        m = re.search(r"(?:###?\s+)[`\"]?(\w+)[`\"]?\s*(?:表)?", lines[j])
-        if m:
-            return m.group(1)
-    return ""
 
 
 # ───────── 收支明细表(核心原则 11 子项:货币/积分类数据必须配独立流水表,便于审计)─────────
@@ -422,10 +388,150 @@ LEDGER_WAIVER_RE = re.compile(r"(沿用|复用|已有|既有)[^\n]{0,12}收支�
                               r"收支明细表[^\n]{0,8}(不适用|豁免)[^\n]{0,40}(因|理由|原因)")
 
 
-def collect_tables(path):
-    """返回 (全文, [(表名, [(字段, 类型, comment)], (块起, 块止))]),仅解析 ```sql 围栏。"""
-    text = Path(path).read_text(encoding="utf-8", errors="replace")
+IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+MD_SEP_RE = re.compile(r"^(?=[^|]*\|)[\s:|-]*-[\s:|-]*$")  # 须含竖线与至少一个 -;末尾竖线可省(GFM)
+
+
+def _split_cells(row):
+    """GFM 单元格切分:去首个 |、去末尾**未转义**的 |(可省),再按未转义的 | 切列;`\\|` 还原为 |。"""
+    r = row.strip()
+    if r.startswith("|"):
+        r = r[1:]
+    if r.endswith("|") and not r.endswith("\\|"):
+        r = r[:-1]
+    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", r)]
+
+
+def _fenced_lines(plain):
+    """逐行标记是否落在代码围栏内。开闭须同一字符(``` 不被 ~~~ 关闭)、闭合长度 ≥ 开启长度;
+    ⛔ 找不到闭合的开启行**不当围栏**(忘闭合不得让其后整份设计对本门隐形——假绿);
+    与 SQL_BLOCK_PATTERN 一致:没有闭合就不成块。"""
+    mask = [False] * len(plain)
+    i = 0
+    while i < len(plain):
+        m = FENCE_OPEN_RE.match(plain[i])
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            ch, n = m.group(1)[0], len(m.group(1))
+            close = re.compile(r"^\s*" + re.escape(ch) + "{" + str(n) + r",}\s*$")
+            j = next((k for k in range(i + 1, len(plain)) if close.match(plain[k])), -1)
+            if j > 0:
+                for k in range(i, j + 1):
+                    mask[k] = True
+                i = j + 1
+                continue
+        i += 1
+    return mask
+
+
+def _pick_ident(label):
+    """标题里的表名标识符:优先 snake_case(含 _),其次非全大写(跳过 DDL/API 这类缩写),最后取第一个。"""
+    ids = IDENT_RE.findall(label)
+    for pred in (lambda x: "_" in x, lambda x: not x.isupper()):
+        for x in ids:
+            if pred(x):
+                return x
+    return ids[0] if ids else ""
+
+
+def _heading_above(lines, start_idx, fenced):
+    """表头上方最近的标题行 → (标识符, 标题文本, 标题行号);找不到 → ("", "", None)。
+    只数「非空且不在围栏内」的 5 行(「标题 → DDL 围栏 → 字段说明表」是常见排布,围栏不占名额);
+    ⛔ 遇到别的表格行即停——否则第二张表会继承第一张表的标题,被当成同名/同类表。"""
+    seen = 0
+    for j in range(start_idx, -1, -1):
+        if fenced[j] or not lines[j].strip():
+            continue
+        if lines[j].lstrip().startswith("|"):
+            break
+        m = re.match(r"^\s*#{1,6}\s+(.*\S)", lines[j])
+        if m:
+            label = m.group(1).strip()
+            return _pick_ident(label), label, j
+        seen += 1
+        if seen >= 5:
+            break
+    return "", "", None
+
+
+def _parse_md_tables(text):
+    """唯一的 Markdown 字段表解析器(金额字段扫描与收支明细表 L1~L4 共用)。
+    → [{"ident","label","rows":[(表名列,字段,类型,说明)],"span":(起,止),"scope":(起,止)}]
+    ⛔ 代码围栏内的表格不采集:模板/示例表不属于本设计,采进来会让示例触发「缺收支明细表」。
+    只认含「字段」「类型」两列的表(列名变体见 _find_col 的关键词);缺类型列的表不解析。"""
+    lines = text.splitlines(keepends=True)
+    offs, pos = [], 0
+    for ln in lines:
+        offs.append(pos)
+        pos += len(ln)
+    plain = [ln.rstrip("\r\n") for ln in lines]
+    fenced = _fenced_lines(plain)
+    out, i = [], 0
+    while i < len(plain):
+        if fenced[i] or not plain[i].lstrip().startswith("|"):  # 首列可能是「表名」,不能再要求首格含「字段」
+            i += 1
+            continue
+        if i + 1 >= len(plain) or fenced[i + 1] or not MD_SEP_RE.match(plain[i + 1].strip()):
+            i += 1
+            continue
+        headers = [h.lower() for h in _split_cells(plain[i])]
+        f_col = _find_col(headers, ["字段名", "字段", "field", "column", "列名"])
+        t_col = _find_col(headers, ["数据类型", "字段类型", "类型", "type"])
+        d_col = _find_col(headers, ["说明", "描述", "备注", "注释", "comment", "description", "含义"])
+        n_col = _find_col(headers, ["表名", "table", "所属表"])
+        if d_col in (f_col, t_col):
+            d_col = -1
+        head_i = i
+        i += 2
+        raw_rows = []
+        while i < len(plain) and not fenced[i] and plain[i].strip().startswith("|"):
+            raw_rows.append(_split_cells(plain[i]))
+            i += 1
+        if f_col < 0 or t_col < 0 or f_col == t_col:
+            continue
+        rows = []
+        for cells in raw_rows:
+            if len(cells) <= max(f_col, t_col):
+                continue
+            field = re.sub(r"[`\"\[\]]", "", cells[f_col]).strip()
+            ftype = re.sub(r"[`\"]", "", cells[t_col]).strip()
+            if not field or not ftype:
+                continue
+            comment = cells[d_col] if 0 <= d_col < len(cells) else ""
+            tname = re.sub(r"[`\"]", "", cells[n_col]).strip() if 0 <= n_col < len(cells) else ""
+            rows.append((tname, field, ftype, comment))
+        if not rows:
+            continue
+        ident, label, h_idx = _heading_above(plain, head_i - 1, fenced)
+        end = offs[i - 1] + len(lines[i - 1])
+        lo = offs[head_i if h_idx is None else h_idx]
+        nxt = re.search(r"^#{1,6}\s", text[end:end + 400], re.M)  # 降级理由窗口:延 400 字,遇下一标题截止
+        hi = end + (nxt.start() if nxt else min(400, len(text) - end))
+        out.append({"ident": ident, "label": label, "rows": rows,
+                    "span": (offs[max(0, head_i - 5)], end), "scope": (lo, hi)})
+    return out
+
+
+def _collect_md_tables(text):
+    """Markdown 字段表格 → [(表名, [(字段, 类型, 说明)], [(起, 止)], 标题)]。
+    表名优先取「表名」列,其次标题里的标识符(`### 钱包表 wallet` → wallet),都没有才退回标题文本。"""
     out = []
+    for tb in _parse_md_tables(text):
+        groups = {}
+        for tname, field, ftype, comment in tb["rows"]:
+            groups.setdefault(tname or tb["ident"] or tb["label"] or "(markdown表格)", []).append((field, ftype, comment))
+        for name, cols in groups.items():
+            out.append((name, cols, [tb["span"]], tb["label"]))
+    return out
+
+
+def collect_tables(path):
+    """返回 (全文, [(表名, [(字段, 类型, comment)], [(块起, 块止)...], 标题)]);
+    解析 ```sql 围栏里的 CREATE TABLE **与** Markdown 字段表格(两条写法等价,下游设计文档以后者为主流)。
+    ⚠️ 同名表(忽略大小写)合并:设计常「DDL + 字段说明表」并写同一张表,不合并会让 L2/L3/L4 同一违规报两遍、
+    且 DDL 缺的列在字段说明表里补齐时仍被判缺列;列取并集,声明落点(span)取各处并集。"""
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    raw = []
     for blk in SQL_BLOCK_PATTERN.finditer(text):
         for name, body, _ in iter_create_tables(blk.group(1)):
             cols = []
@@ -433,7 +539,20 @@ def collect_tables(path):
                 m = FIELD_LINE_PATTERN.match(line)
                 if m:
                     cols.append((m.group(1), m.group(2), m.group(4) or ""))
-            out.append((name, cols, blk.span()))
+            raw.append((name, cols, [blk.span()], ""))
+    raw.extend(_collect_md_tables(text))
+    out, idx = [], {}
+    for name, cols, spans, label in raw:
+        key = name.lower()
+        if name == "(markdown表格)" or key not in idx:
+            idx[key] = len(out)
+            out.append((name, list(cols), list(spans), label))
+            continue
+        _, c0, s0, l0 = out[idx[key]]
+        have = {f.lower() for f, _, _ in c0}
+        c0.extend(c for c in cols if c[0].lower() not in have)
+        s0.extend(spans)
+        out[idx[key]] = (out[idx[key]][0], c0, s0, l0 or label)
     return text, out
 
 
@@ -443,8 +562,8 @@ def _group_hit(group, field, comment):
     return any(all(toks & s for s in alt) for alt in rules) or any(k in comment for k in kws)
 
 
-def _is_ledger(name, cols):
-    if not LEDGER_NAME_RE.search(name):
+def _is_ledger(name, cols, label=""):
+    if not (LEDGER_NAME_RE.search(name) or LEDGER_NAME_RE.search(label)):
         return False
     hits = [g[0] for g in LEDGER_GROUPS if any(_group_hit(g, f, c) for f, _, c in cols)]
     return len(LEDGER_DISTINCTIVE & set(hits)) >= 2 and len(hits) >= 3
@@ -462,12 +581,14 @@ def _has_signal(cols):
     return None
 
 
-def _declares_append_only(text, name, span):
-    """声明必须落在表附近:CREATE 所在围栏前后一小段,或某一提到表名的行里。
+def _declares_append_only(text, name, spans):
+    """声明必须落在表附近:该表任一落点(DDL 围栏 / Markdown 字段表)前后一小段,或某一提到表名的行里。
     ⛔ 不得整文件 search——同文件任一处的「不可修改」(如某字段说明)都会让流水表假绿。"""
-    lo, hi = span
-    if APPEND_ONLY_RE.search(text[max(0, lo - 300):hi + 400]):
-        return True
+    if isinstance(spans, tuple):
+        spans = [spans]
+    for lo, hi in spans:
+        if APPEND_ONLY_RE.search(text[max(0, lo - 300):hi + 400]):
+            return True
     low = name.lower()
     return any(low in ln.lower() and APPEND_ONLY_RE.search(ln) for ln in text.splitlines())
 
@@ -482,14 +603,14 @@ def check_ledger(per_file, single_file=False):
 
     ledgers, triggers = [], []
     for path, text, tables in per_file:
-        for name, cols, span in tables:
-            if _is_ledger(name, cols):
+        for name, cols, span, label in tables:
+            if _is_ledger(name, cols, label):
                 ledgers.append((path, text, name, cols, span))
             else:
                 f = _has_signal(cols)
                 if f:
                     triggers.append((path, name, f))
-    for path, text, name, cols, span in ledgers:
+    for path, text, name, cols, span in ledgers:  # span = 该表全部落点列表
         missing = [g[0] for g in LEDGER_GROUPS if not any(_group_hit(g, f, c) for f, _, c in cols)]
         if missing:
             issues.append(mk("Critical", path, name, "L2 收支明细表缺列: " + "、".join(missing),

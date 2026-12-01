@@ -22,7 +22,7 @@ else
 fi
 CONTEXT_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py resolve --root . --entry sprint-batch \
   "${CONTEXT_ARGS[@]}" --json) || exit $?
-EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 # 消费 resolve 返回的 execution_context 为 EXECUTION_CONTEXT，再路由。
 python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-batch \
   --execution-context "$EXECUTION_CONTEXT" --phase route --json
@@ -228,7 +228,7 @@ ACTIONS
 SPRINT_POLICY_ARGS=(); read -ra SPRINT_POLICY_ARGS <<< "$SPRINT_ALLOW"
 SPRINT_CONTEXT_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py fork --root . \
   --execution-context "$EXECUTION_CONTEXT" --sprint "{NNN}" "${SPRINT_POLICY_ARGS[@]}" --json) || exit $?
-SPRINT_EXECUTION_CONTEXT=$(printf '%s' "$SPRINT_CONTEXT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+SPRINT_EXECUTION_CONTEXT=$(printf '%s' "$SPRINT_CONTEXT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 ```
 
 **循环伪代码**（Claude 必须严格按此执行）：

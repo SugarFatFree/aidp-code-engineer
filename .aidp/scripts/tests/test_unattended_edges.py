@@ -202,6 +202,14 @@ class UnattendedEdgeTests(unittest.TestCase):
         for rel in ('sprint-autopilot/phase-3-8.md', 'version/release-6.md'):
             self.assertLess((ROOT / '.aidp/flows' / rel).stat().st_size, 20200)
 
+    def test_no_flow_fragment_is_within_100_bytes_of_the_hard_limit(self):
+        """分片贴着 20480B 硬上限时，任何一行增补都会越界；须在余量耗尽前先二次切分或压缩。"""
+        exempt = {'invariants.md', 'usage-guard.md', 'rationale.md', 'output-examples.md', 'README.md'}
+        tight = sorted(f'{path.relative_to(ROOT / ".aidp/flows")} 余{20480 - path.stat().st_size}B'
+                       for path in (ROOT / '.aidp/flows').rglob('*.md')
+                       if path.name not in exempt and 20480 - path.stat().st_size < 100)
+        self.assertEqual(tight, [], '分片余量不足 100B，先切分/压缩再改：' + '、'.join(tight))
+
     def test_old_gitignore_locations_are_labelled_as_legacy(self):
         text = (ROOT / 'skills/aidp-code-engineer/sources/root/gitignore.tpl').read_text()
         for filename in ('memory/.autopilot-ceremony-ledger.json', 'memory/.autopilot-stop-guard-count',

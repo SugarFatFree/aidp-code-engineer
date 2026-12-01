@@ -99,7 +99,7 @@ python3 {{AIDP_HOME}}/scripts/notify.py --node "#4" --auto --header-color red \
 eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"
 BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"; V="${TARGET_VERSION:?}"
 RETEST_PROBE=$(python3 {{AIDP_HOME}}/scripts/autopilot_unfreeze.py --aiauto-probe "$V" --json) || exit 1
-CAN_UNFREEZE=$(printf '%s' "$RETEST_PROBE" | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("unfreeze") is True))') || exit 1
+CAN_UNFREEZE=$(printf '%s' "$RETEST_PROBE" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get unfreeze --flag) || exit 1
 [ "$CAN_UNFREEZE" = 1 ] || { echo "复测配额仍冻结：无有效恢复证据"; exit 0; }
 # ★ 冻结四件套 + retest-cap 专属三件，成套清；⛔ 尤其不能漏 auto_retest_streak：
 #   它是累加型字段，不归零则人工介入后恒 = cap，

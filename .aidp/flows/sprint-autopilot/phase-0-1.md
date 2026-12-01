@@ -93,6 +93,8 @@ echo "🔧 无人值守信号：LOOP_UNATTENDED=$LOOP_UNATTENDED（loop=$IS_LOOP
 # ★ 判定口径：**yield 是一种"托付给下一 tick"的动作，没有受托人就不许 yield**（见 phase-3-5.md 步骤 1）。
 if [ "$IS_LOOP_CONTEXT" = "1" ] || [ "$HAS_NO_LOOP_FLAG" = "1" ]; then
   HAS_WAKE_SOURCE=1                                   # /loop 守护 或 OS cron —— 有下一 tick，可分 tick 续跑
+  # ⚠️ 前提：--no-loop 须由 OS 调度或 agent_loop.sh 驱动（agent_loop 唤起时 IS_LOOP_CONTEXT 已为 1）；手动会话单带它 = 无人续跑。
+  [ "$IS_LOOP_CONTEXT" = "1" ] || echo "⚠️ --no-loop 未经 agent_loop 唤起：假定已有调度器续跑；先 aidp_scheduler.py status 确认，否则 yield 后无人叫醒" >&2
 else
   HAS_WAKE_SOURCE=0                                   # 交互式单次 / 裸 --unattended —— ⛔ 无人叫醒，禁止 yield
 fi

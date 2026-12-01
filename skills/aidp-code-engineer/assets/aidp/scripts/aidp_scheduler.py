@@ -569,6 +569,11 @@ def do_install(root, a):
             "未记录用户持续执行指令：无头 autopilot tick 没有可追溯的授权来源，每轮将以 UNVERIFIED 写告警并停止"
             "（kind=loop-no-authorization）。请在用户明确要求持续运行后用 `install --authorization-text \"<用户原话>\"` 重装；"
             "模板默认或配置存在不构成授权。")
+    if auth_text and not auto_renew:
+        res["warnings"].append(
+            "未授权自动续额（auto-renew-budget=0）：autopilot 累计预算（elapsed_seconds / retries 等）耗尽后将冻结，"
+            "只能由用户原话续额；多 Sprint 长周期版本不承诺 0 人工。续额次数 N 只能来自用户本次明确授权，AI 不得自选，"
+            "获授权后用 `install --authorization-text \"<用户原话>\" --auto-renew-budget N` 重装。")
     if plat == "systemd":
         files = render_systemd(root, agent, intervals)
         res["files"] = files

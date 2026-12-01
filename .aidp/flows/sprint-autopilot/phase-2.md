@@ -175,7 +175,7 @@ eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command autopilo
 ROOT_CTX=$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py get autopilot.execution_context --default '') || exit $?
 FORK_JSON=$(python3 {{AIDP_HOME}}/scripts/entry_context.py fork-version --root . \
   --execution-context "${ROOT_CTX:?缺少真实根任务}" --version "${PRE_RELEASE_VERSION:?}" --json) || exit $?
-PRERELEASE_EXECUTION_CONTEXT=$(printf '%s' "$FORK_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+PRERELEASE_EXECUTION_CONTEXT=$(printf '%s' "$FORK_JSON" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 printf '%s\n' "$PRERELEASE_EXECUTION_CONTEXT"
 ```
 

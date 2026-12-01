@@ -110,7 +110,7 @@ NEXT=$(python3 {{AIDP_HOME}}/scripts/check_sprint_numbering.py next)   # 形如 
 取得原流程真实 Sprint 号后，在任何 start/子命令派发前绑定或派生 formal 上下文。版本/批次父身份不绑定单个 Sprint；单 Sprint 的 full 无号上下文才 bind。绑定/派生不是开工批准，后续契约与 start 门照旧。`NEXT` 必须是上方原取号结果，工具调用不共享 shell 时显式重绑该结果，禁止再取一次号。
 
 ```bash
-CONTEXT_ENTRY=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["entry"])' "$EXECUTION_CONTEXT") || exit $?
+CONTEXT_ENTRY=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get entry --file "$EXECUTION_CONTEXT") || exit $?
 case "$CONTEXT_ENTRY" in
   sprint-autopilot|sprint-batch|version) CONTEXT_OPERATION=fork ;;
   *) CONTEXT_OPERATION=bind-sprint ;;
@@ -131,7 +131,7 @@ ACTIONS
 fi
 SPRINT_CONTEXT_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py "$CONTEXT_OPERATION" --root . \
   --execution-context "$EXECUTION_CONTEXT" --sprint "${NEXT:?原流程已分配的Sprint号缺失}" "${SPRINT_POLICY_ARGS[@]}" --json) || exit $?
-EXECUTION_CONTEXT=$(printf '%s' "$SPRINT_CONTEXT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+EXECUTION_CONTEXT=$(printf '%s' "$SPRINT_CONTEXT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 ```
 
 **派生后重新绑定当前任务（fork / bind-sprint 均执行）**：上方返回的子路径才是后续代码任务。读取工作分支策略，再由 `entry_gate.py bind --if-writable` 检查 implement 授权与有效写集（优先 `authorization_scope`，否则 `write_set`）；所有有效任务均选择当前身份；仅可写任务放行编辑，其余明确返回 `skipped=true, ok=false`，宿主提供 `AIDP_SESSION_ID` 时显式透传，无会话时使用任务标记。不得用父上下文或任意近期任务替代。

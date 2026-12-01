@@ -57,7 +57,7 @@ PENDING_FILE=$(ls 99_待澄清问题清单.md 2>/dev/null | wc -l)
 #   该脚本三类元素**一个都没识别到**时 return 0，`--json` 里 `skipped:true`。标题形态一漂移，
 #   整道 Critical 溯源门就静默全绿。判定必须「退出码 0 **且** skipped != true」。
 UPS_JSON=$(python3 "$REPO_ROOT/{{AIDP_HOME}}/skills/dev-logic-architect/scripts/check_upstream_reference.py" . --json 2>/dev/null); UPS_EXIT=$?
-UPS_SKIPPED=$(printf '%s' "$UPS_JSON" | python3 -c "import json,sys;print(1 if json.load(sys.stdin).get('skipped') else 0)" 2>/dev/null || echo -1)
+UPS_SKIPPED=$(printf '%s' "$UPS_JSON" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get skipped --flag 2>/dev/null || echo -1)
 
 cd -
 ```

@@ -26,7 +26,7 @@ else
   [ -z "${EXPLICIT_SPRINT:-}" ] || [ -n "${EXECUTION_CONTEXT:-}" ] || CONTEXT_ARGS+=(--sprint "$EXPLICIT_SPRINT")
   CONTEXT_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py resolve --root . --entry sprint-dev \
     "${CONTEXT_ARGS[@]}" --json) || exit $?
-  EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+  EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
   ROUTE_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-dev \
     --execution-context "$EXECUTION_CONTEXT" --phase dev --json) || exit $?
   python3 {{AIDP_HOME}}/scripts/aidp_config.py branch-policy --root . >&2 || exit $?
@@ -35,7 +35,7 @@ else
   python3 {{AIDP_HOME}}/scripts/entry_gate.py bind --if-writable --root . \
     --execution-context "$EXECUTION_CONTEXT" "${BIND_ARGS[@]}" >/dev/null || exit $?
 fi
-EXECUTION_CONTEXT=$(printf '%s' "$ROUTE_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+EXECUTION_CONTEXT=$(printf '%s' "$ROUTE_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 printf '%s\n' "$ROUTE_RESULT"
 ```
 

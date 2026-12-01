@@ -73,7 +73,7 @@ ACTIONS
    SPRINT_POLICY_ARGS=(); read -ra SPRINT_POLICY_ARGS <<< "$SPRINT_ALLOW"
    SPRINT_CONTEXT_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py fork --root . \
      --execution-context "${EXECUTION_CONTEXT:?当前版本formal上下文缺失}" --sprint "$SPRINT_NO" "${SPRINT_POLICY_ARGS[@]}" --json) || exit $?
-   SPRINT_EXECUTION_CONTEXT=$(printf '%s' "$SPRINT_CONTEXT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+   SPRINT_EXECUTION_CONTEXT=$(printf '%s' "$SPRINT_CONTEXT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
    ```
 
    用 `Agent({run_in_background:false})` 派子 Agent 跑

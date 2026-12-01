@@ -15,7 +15,7 @@ else
 fi
 CONTEXT_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py resolve --root . --entry sprint-requirements \
   "${CONTEXT_ARGS[@]}" --json) || exit $?
-EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . \
   --execution-context "$EXECUTION_CONTEXT" --phase route --json || exit $?
 ```

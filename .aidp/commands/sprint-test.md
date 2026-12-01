@@ -19,7 +19,7 @@ else
 fi
 CONTEXT_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py resolve --root . --entry sprint-test \
   "${CONTEXT_ARGS[@]}" --json) || exit $?
-EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 # 消费 resolve 返回的 execution_context 为 EXECUTION_CONTEXT，再路由。
 python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-test \
   --execution-context "$EXECUTION_CONTEXT" --phase test --json
@@ -226,8 +226,8 @@ python3 {{AIDP_HOME}}/scripts/test_ledger.py run-scope --root . --execution-cont
   --scope-file "docs/testing/{version}/sprint-{NNN}/sprint-{NNN}-unit-scope.json" \
   --env-id "$TEST_ENV_ID" --input "docs/design/detail/{version}/_sprint-{NNN}-契约卡.md" \
   > "$RUN_SET_FILE" || exit $?
-SCOPE_HASH=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scope_hash"])' "docs/testing/{version}/sprint-{NNN}/sprint-{NNN}-unit-scope.json") || exit $?
-RUN_IDS=$(python3 -c 'import json,sys;print(*json.loads(open(sys.argv[1]).readlines()[-1])["run_ids"])' "$RUN_SET_FILE") || exit $?
+SCOPE_HASH=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get scope_hash --file "docs/testing/{version}/sprint-{NNN}/sprint-{NNN}-unit-scope.json") || exit $?
+RUN_IDS=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get run_ids --file "$RUN_SET_FILE" --last-line --join ' ') || exit $?
 RUN_ARGS=()
 for R in $RUN_IDS; do RUN_ARGS+=(--run-id "$R"); done
 python3 {{AIDP_HOME}}/scripts/test_ledger.py verify --root . --execution-context "$EXECUTION_CONTEXT" --env-id "$TEST_ENV_ID" "${RUN_ARGS[@]}" \
@@ -244,7 +244,7 @@ EXECUTION_CONTEXT="${EXECUTION_CONTEXT:?从父入参重绑}"
 python3 {{AIDP_HOME}}/scripts/execution_policy.py require-action --root . \
   --execution-context "$EXECUTION_CONTEXT" --action review || exit $?
 RUN_SET_FILE="docs/testing/{version}/sprint-{NNN}/sprint-{NNN}-run-set.json"  # 与上一围栏同一路径（每个围栏独立，须重新定义）
-SCOPE_HASH=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scope_hash"])' "docs/testing/{version}/sprint-{NNN}/sprint-{NNN}-unit-scope.json") || exit $?
+SCOPE_HASH=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get scope_hash --file "docs/testing/{version}/sprint-{NNN}/sprint-{NNN}-unit-scope.json") || exit $?
 RUN_ARGS=(); for R in $(python3 -c 'import json,sys; print(" ".join(json.loads(sys.stdin.read().strip().splitlines()[-1])["run_ids"]))' < "$RUN_SET_FILE"); do RUN_ARGS+=(--run-id "$R"); done
 python3 {{AIDP_HOME}}/scripts/test_ledger.py record-review --root . --execution-context "$EXECUTION_CONTEXT" \
   --name "{version}-sprint-{NNN}" --env-id "$TEST_ENV_ID" "${RUN_ARGS[@]}" \

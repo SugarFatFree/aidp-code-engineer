@@ -65,7 +65,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . \
   --entry "{实际子命令名}" --execution-context "$EXECUTION_CONTEXT" --phase "{当前阶段}" --json
 ```
 
-phase 取 `prepare/dev/test/repair/close/route`。消费 `route/actions/authorized_actions/not_requested_actions`；只执行返回动作，不能按下文旧步骤补齐未授权检查。失败立即返回原因。同一开发/测试任务后续增加受管动作时，主流程通过 revise 增加 grant 并更新 revision；写集扩大同样 revise。普通提交/推送/部署请求不因此新增 grant 或重建任务，也不重新跑开发验收；autopilot 编排仍消费其既有交付 grant。不手改 JSON、不保留旧证据假装新修订已完成：
+phase 取 `prepare/dev/test/repair/close/route`。消费 `route/actions/authorized_actions/not_requested_actions`；只执行返回动作，不能按下文旧步骤补齐未授权检查。失败立即返回原因。同一开发/测试任务后续增加受管动作时，主流程通过 revise 增加 grant 并更新 revision；写集扩大同样 revise。普通提交/推送/部署请求不因此新增 grant、重建任务或重跑开发验收；autopilot 编排仍消费既有交付 grant。不手改 JSON、不保留旧证据假装新修订已完成：
 
 ```bash
 EXECUTION_CONTEXT="${EXECUTION_CONTEXT:?当前任务}"
@@ -83,7 +83,7 @@ Sprint派发的实际fork围栏见 `/sprint-batch` Step3：重复allow-action仅
 
 ## 执行围栏、预算与失败
 
-本节开发/测试与 autopilot 受管动作先核父action并预留资源（`scanned_files`/`elapsed_seconds`/`selected_tests`/`retries`；`agents`/`processes` 是并发硬限，改用 `acquire-slot`/`release-slot`，`reserve-budget` 对它们只做累计统计），包装器已预留则不重复；普通交付只按「close」独立分支执行，不新增 grant/预算记录。直接工具/Agent按下方配方；prompt带context/revision/action/剩余budget/真实输入hash/写集/业务验收，并行写集不交叉，共享状态主流程串行写。并行判定见 `light-parallel.md`。
+本节开发/测试与 autopilot 受管动作先核父action并预留资源（`scanned_files`/`elapsed_seconds`/`selected_tests`/`retries`；`agents`/`processes` 是并发硬限，改用 `acquire-slot`/`release-slot`，`reserve-budget` 对它们只做累计统计），包装器已预留则不重复；普通交付只按「close」独立分支执行，不新增 grant/预算记录。直接工具/Agent按下方配方；prompt带context/revision/action/剩余budget/输入hash/写集/业务验收，并行写集不交叉，共享状态主流程串行写（并行判定见 `light-parallel.md`）。
 
 ```bash
 EXECUTION_CONTEXT="${EXECUTION_CONTEXT:?父路径}"
@@ -98,7 +98,7 @@ RESERVATION_JSON=$(python3 {{AIDP_HOME}}/scripts/execution_policy.py reserve-bud
   --resource "$RESOURCE" --cost "$COST" --input-hash "$INPUT_HASH") || exit $?
 # 实际动作结束后据真实结果登记；不是用登记替代执行。
 if [ "$RESOURCE" = elapsed_seconds ]; then
-  RESERVATION_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["reservation_id"])' <<< "$RESERVATION_JSON") || exit $?
+  RESERVATION_ID=$(printf '%s' "$RESERVATION_JSON" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get reservation_id) || exit $?
   ACTUAL_SECONDS="${ACTUAL_SECONDS:?执行体monotonic结束减开始的实际耗时}"
   python3 {{AIDP_HOME}}/scripts/execution_policy.py settle-elapsed --root . \
     --execution-context "$EXECUTION_CONTEXT" --reservation-id "$RESERVATION_ID" \
@@ -137,7 +137,7 @@ python3 {{AIDP_HOME}}/scripts/development_scope.py --root . \
 
 ## static：按项目工具链验证
 
-先 Read `{{AIDP_HOME}}/flows/sprint-dev/verification-inputs.md`，执行其中的只读 `plan-validation`，再按实际项目配置选择检查。该片统一定义输入细化、真实读取成本、缓存与结果摘要；不从旧宽目录展开无关文件，不以哈希代替验证。消费实际命令产出的 `evidence_file`，缺工具/失败/未执行如实保留。普通static不创建unit-scope、run-set或review报告；单测另按授权进入下节。
+先 Read `{{AIDP_HOME}}/flows/sprint-dev/verification-inputs.md`，执行其中的只读 `plan-validation`，再按实际项目配置选择检查。该片统一定义输入细化、读取成本、缓存与结果摘要；不从宽目录展开无关文件，不以哈希代替验证。消费实际命令产出的 `evidence_file`，缺工具/失败/未执行如实保留。普通static不创建unit-scope、run-set或review报告；单测另按授权进入下节。
 
 ## test：只执行授权分支
 
@@ -160,8 +160,8 @@ python3 {{AIDP_HOME}}/scripts/test_scope.py --root . \
 python3 {{AIDP_HOME}}/scripts/test_ledger.py run-scope --root . \
   --execution-context "$EXECUTION_CONTEXT" --scope-file "$SCOPE_FILE" \
   --env-id "$TEST_ENV_ID" --max-parallel "${TEST_MAX_PARALLEL:-1}" > "$RUN_SET_FILE" || exit $?
-SCOPE_HASH=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scope_hash"])' "$SCOPE_FILE") || exit $?
-RUN_IDS=$(python3 -c 'import json,sys;print(*json.loads(open(sys.argv[1]).readlines()[-1])["run_ids"])' "$RUN_SET_FILE") || exit $?
+SCOPE_HASH=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get scope_hash --file "$SCOPE_FILE") || exit $?
+RUN_IDS=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get run_ids --file "$RUN_SET_FILE" --last-line --join ' ') || exit $?
 RUN_ARGS=()
 for R in $RUN_IDS; do
   RUN_ARGS+=(--run-id "$R")
@@ -189,8 +189,8 @@ TEST_ENV_ID="${TEST_ENV_ID:?本轮真实环境标识}"
 CTX_DIR=$(dirname "$EXECUTION_CONTEXT")
 SCOPE_FILE="$CTX_DIR/unit-scope.json"
 RUN_SET_FILE="$CTX_DIR/run-set.json"
-SCOPE_HASH=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scope_hash"])' "$SCOPE_FILE") || exit $?
-RUN_IDS=$(python3 -c 'import json,sys; print(*json.loads(open(sys.argv[1]).readlines()[-1])["run_ids"])' "$RUN_SET_FILE") || exit $?
+SCOPE_HASH=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get scope_hash --file "$SCOPE_FILE") || exit $?
+RUN_IDS=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get run_ids --file "$RUN_SET_FILE" --last-line --join ' ') || exit $?
 RUN_ARGS=()
 for R in $RUN_IDS; do RUN_ARGS+=(--run-id "$R"); done
 python3 {{AIDP_HOME}}/scripts/entry_context.py check --root . \
@@ -202,7 +202,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py check --root . \
 
 **普通交付请求**：只做尚未完成的 commit→push→项目现有部署入口；不建 context/grant/回执文件、不为纯交付调用 check/complete。commit 前跑 `commit_gate.py --quiet`，push 按约定31.5「普通推送」独立只读观察；未启用 CICD 不观察，已启用不要求 version/context，不写 baseline。不重放成功动作，不新增备份或部署后核验，不因仅 SHA 变化全重验；真实执行结果直接汇报。
 
-**已有开发/编排任务收口**：当前上下文已持有交付 grant 且任务要求这些动作时，才以真实成功回执 `--action-evidence "commit=<回执路径>"`（push/deploy同形）传 check/complete；无交付 grant 不传回执。不能用 AUTHORIZED 代替真实 argv/result 或提供方 receipt，不为日志写部署 Markdown/追加提交。该已有任务缺必要回执才返回 PENDING_ACTIONS 并继续父任务，纯交付请求不因此建记录或变成开发欠账。formal 继续原关闭归档门，complete 不替代正式关闭；受限请求可 action_completed，仍非 development_completed。
+**已有开发/编排任务收口**：当前上下文已持有交付 grant 且任务要求这些动作时，才以真实成功回执 `--action-evidence "commit=<回执路径>"`（push/deploy同形）传 check/complete；无交付 grant 不传回执。不能用 AUTHORIZED 代替真实 argv/result 或提供方 receipt，不为日志写部署 Markdown/追加提交。已有任务缺必要回执才返回 PENDING_ACTIONS 并继续父任务；纯交付请求不因此建记录或变成开发欠账。formal 继续原关闭归档门，complete 不替代正式关闭；受限请求可 action_completed，仍非 development_completed。
 
 full-regression仅真实autopilot经 `fork-test-build --manifest` 委派的当前version/build；清单与基线缺失阻塞，禁止project-wide/system-wide/历史全集和缺清单fallback。真实调用见 `flows/sprint-aiauto-test/phase-2-unit.md`。full-evidence逐run核环境/inputs、完整当前版本测试及必要依赖，不用相关scope冒充。
 

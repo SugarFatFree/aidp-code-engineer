@@ -22,7 +22,7 @@ else
   INPUT="$BTR/.build-input-$BUILD.json"
   UNIT_RESULT="memory/.aidp/build-unit/$TARGET_VERSION/$BUILD/result.json"
   [ ! -f "memory/$TARGET_VERSION/aiauto-unit-$BUILD.json" ] || UNIT_RESULT="memory/$TARGET_VERSION/aiauto-unit-$BUILD.json"
-  BUILD_COMMIT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1],encoding="utf-8"))["commit"])' "$INPUT") || exit 1
+  BUILD_COMMIT=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get commit --file "$INPUT") || exit 1
   # 主协调者保存的部署身份；emit 再与 baseline push_commit 精确校验，standalone 由 settle 校冻结部署计划。
   python3 - "$INPUT" "$BTR/build-$BUILD" <<'BROWSER_SUMMARY'
 import json, subprocess, sys

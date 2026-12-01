@@ -49,6 +49,35 @@ class EntryContextTests(unittest.TestCase):
         return self.resolve("--authorization-source", json.dumps({"kind": "user-text", "request_id": "static-exception",
             "text": "仅实现与静态检查，本次明确跳过相关测试", "skip_actions": ["related-test"]}), *args)
 
+    def autopilot_root(self):
+        source = {"kind": "explicit-command", "request_id": "handoff-root", "command": "/sprint-autopilot"}
+        return self.cli("resolve-autopilot-root", "--version", "V1.0.0", "--authorization-source", json.dumps(source))
+
+    def write_handoff_record(self, **fields):
+        baseline = self.root / "memory/.sprint-autopilot-baseline.json"
+        baseline.parent.mkdir(parents=True, exist_ok=True)
+        baseline.write_text(json.dumps({"versions": {"V1.0.0": fields}}), encoding="utf-8")
+
+    def test_verify_report_handoff_cli_soft_mismatch_and_rejections_on_a_real_root(self):
+        root = self.autopilot_root()["execution_context"]
+        args = ("verify-report-handoff", "--version", "V1.0.0", "--execution-context", root)
+        self.write_handoff_record(aiauto_handoff_run_id="run-1")
+        soft = self.cli(*args, "--run-id", "other-run", "--soft")
+        self.assertEqual(soft, {"report_handoff": False})  # 普通入口：run 不匹配只是“不是交接”，不报错
+        strict = self.cli(*args, "--run-id", "other-run", expected=2)
+        self.assertEqual(strict["status"], "UNVERIFIED")
+        # run 匹配但记录的原根不是这个 canonical 根 → 拒绝，不新建根、不放行
+        before = sorted(p.name for p in (self.root / "memory/.aidp").rglob("context.json"))
+        self.write_handoff_record(aiauto_handoff_run_id="run-1", aiauto_handoff_root_context=str(self.root / "elsewhere.json"))
+        forged = self.cli(*args, "--run-id", "run-1", "--soft", "--route", expected=2)
+        self.assertEqual(forged["status"], "UNAUTHORIZED")
+        self.assertEqual(before, sorted(p.name for p in (self.root / "memory/.aidp").rglob("context.json")))
+        # 根匹配但缺固定来源 child 上下文 → 仍拒绝（退出码 2），不当作交接
+        self.write_handoff_record(aiauto_handoff_run_id="run-1", aiauto_handoff_root_context=root,
+                                  aiauto_handoff_from_build="V1.0.0_build1001")
+        missing = self.cli(*args, "--run-id", "run-1", expected=2)
+        self.assertFalse(missing.get("report_handoff", False))
+
     def test_light_all_phases_without_sprint_files(self):
         resolved = self.resolve("--write-set", "app.py", "--acceptance", "answer updated")
         ctx = self.context(resolved)
@@ -1003,6 +1032,112 @@ class EntryContextTests(unittest.TestCase):
         result = self.cli("complete", "--execution-context", resolved["execution_context"], "--pending-authorization", "deploy production", expected=2)
         self.assertEqual(result["status"], "UNVERIFIED")  # 未授权deploy不阻塞；此处仍缺真实static证据。
         self.assertEqual(self.context(resolved)["status"], "active")
+
+
+class ReportHandoffVerifyTests(unittest.TestCase):
+    """verify_report_handoff 是命令入口与 R-1 铸号共用的唯一授权校验；每条拒绝分支单独守住。"""
+
+    def setUp(self):
+        import entry_context
+        import execution_policy
+        from unittest import mock
+        self.ec, self.policy, self.mock = entry_context, execution_policy, mock
+        self.temp = tempfile.TemporaryDirectory(prefix="aidp-handoff-verify-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.canonical = str(self.ec._context_path(self.root, "root-task"))
+        self.parent = {"task_id": "root-task", "mode": "formal", "entry": "sprint-autopilot",
+                       "version": "V1", "allowed_actions": ["static", "live-tests", "full-regression"]}
+        self.old = {"task_id": "old-child", "parent_task_id": "root-task", "version": "V1",
+                    "build_id": "V1_build1001", "allowed_actions": ["static", "live-tests"],
+                    "task_scope": {"acceptance": ["tests/a.py"]}}
+        self.record = {"aiauto_handoff_run_id": "run-1", "aiauto_handoff_root_context": self.canonical,
+                       "aiauto_handoff_from_context": "old.json", "aiauto_handoff_from_build": "V1_build1001",
+                       "current_build": "V1_build1001"}
+        self.calls = []
+
+    def verify(self, *, parent=None, old=None, record=None, soft=False, context=None, run="run-1",
+               action_error=None, delegable_error=None):
+        parent = self.parent if parent is None else parent
+        old = self.old if old is None else old
+        record = self.record if record is None else record
+        def load(root, path, migrate=True):
+            return old if str(path) == "old.json" else parent
+        def require_action(ctx, action):
+            self.calls.append(("action", ctx["task_id"], action))
+            if action_error and ctx["task_id"] == action_error:
+                raise self.policy.PolicyError("UNAUTHORIZED", "no live-tests")
+        def require_delegable(ctx, action):
+            self.calls.append(("delegable", ctx["task_id"], action))
+            if delegable_error:
+                raise self.policy.PolicyError("UNAUTHORIZED", "not delegable")
+        with self.mock.patch.object(self.ec, "load_context", side_effect=load), \
+                self.mock.patch.object(self.policy, "require_action", side_effect=require_action), \
+                self.mock.patch.object(self.policy, "require_delegable", side_effect=require_delegable):
+            return self.ec.verify_report_handoff(self.root, context or self.canonical, "V1", run,
+                                                 record=record, soft=soft)
+
+    def rejected(self, status, **kwargs):
+        with self.assertRaises(self.policy.PolicyError) as caught:
+            self.verify(**kwargs)
+        self.assertEqual(caught.exception.status, status)
+
+    def test_fixed_source_success_requires_delegable_full_regression(self):
+        result = self.verify()
+        self.assertTrue(result["report_handoff"])
+        self.assertEqual((result["from_build"], result["root_task_id"], result["target_only"]),
+                         ("V1_build1001", "root-task", False))
+        self.assertIn(("action", "root-task", "live-tests"), self.calls)
+        self.assertIn(("delegable", "root-task", "full-regression"), self.calls)
+
+    def test_run_mismatch_is_soft_for_entry_but_rejected_for_mint(self):
+        self.assertEqual(self.verify(run="other", soft=True), {"report_handoff": False})
+        self.rejected("UNVERIFIED", run="other")
+        self.rejected("UNVERIFIED", record={k: v for k, v in self.record.items() if k != "aiauto_handoff_run_id"})
+
+    def test_root_must_be_the_original_formal_autopilot_root(self):
+        for field, value in (("mode", "light"), ("entry", "sprint-aiauto-test"), ("parent_task_id", "someone")):
+            with self.subTest(field=field):
+                self.rejected("UNAUTHORIZED", parent=dict(self.parent, **{field: value}))
+
+    def test_recorded_root_and_passed_root_must_both_be_canonical(self):
+        other = str(self.root / "elsewhere/context.json")
+        self.rejected("UNAUTHORIZED", record=dict(self.record, aiauto_handoff_root_context=other))
+        self.rejected("UNAUTHORIZED", record={k: v for k, v in self.record.items() if k != "aiauto_handoff_root_context"})
+        self.rejected("UNAUTHORIZED", context=other)
+
+    def test_fixed_source_must_match_root_version_and_build(self):
+        for label, old in (("父不符", dict(self.old, parent_task_id="forged")),
+                           ("版本不符", dict(self.old, version="V2")),
+                           ("build不符", dict(self.old, build_id="V1_build0999"))):
+            with self.subTest(label):
+                self.rejected("UNAUTHORIZED", old=old)
+        self.rejected("UNAUTHORIZED", record={k: v for k, v in self.record.items() if k != "aiauto_handoff_from_build"})
+
+    def test_target_only_limits_source_permissions_and_skips_full_regression(self):
+        record = dict(self.record, aiauto_handoff_target_only=True)
+        result = self.verify(record=record)
+        self.assertTrue(result["target_only"])
+        self.assertNotIn("full-regression", [c[2] for c in self.calls if c[0] == "delegable"])
+        self.assertIn(("action", "old-child", "live-tests"), self.calls)
+        for label, old in (("版本不符", dict(self.old, version="V2")),
+                           ("无验收目标", dict(self.old, task_scope={})),
+                           ("越权动作", dict(self.old, allowed_actions=["static", "live-tests", "deploy"]))):
+            with self.subTest(label):
+                self.rejected("UNAUTHORIZED", record=record, old=old)
+
+    def test_build_drift_and_missing_authority_are_rejected(self):
+        self.rejected("BUILD_CHANGED", record=dict(self.record, current_build="V1_build1999"))
+        self.verify(record=dict(self.record, aiauto_handoff_to_build="V1_build1002", current_build="V1_build1002"))
+        self.rejected("UNAUTHORIZED", action_error="root-task")
+        self.rejected("UNAUTHORIZED", delegable_error=True)
+
+    def test_cli_exposes_the_single_entry(self):
+        proc = subprocess.run([sys.executable, str(SCRIPT), "verify-report-handoff", "--help"],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for flag in ("--version", "--run-id", "--soft", "--route"):
+            self.assertIn(flag, proc.stdout)
 
 
 if __name__ == "__main__":

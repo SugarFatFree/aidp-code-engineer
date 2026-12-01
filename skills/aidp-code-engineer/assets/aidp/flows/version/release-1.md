@@ -74,7 +74,7 @@
 
 ```bash
 RELEASE_SCOPE_JSON=$(python3 {{AIDP_HOME}}/scripts/release_scope.py --root . --version "{version}" --json) || exit 2
-PREV=$(printf '%s' "$RELEASE_SCOPE_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("prev_released_tag") or "")') || exit 2
+PREV=$(printf '%s' "$RELEASE_SCOPE_JSON" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get prev_released_tag --default '') || exit 2
 ```
 
 `PREV` 始终保留原始 tag 名，用于 `git log`/diff 等 Git 引用。展示时可另取 `PREV_DISPLAY=$(printf '%s' "$PREV" | sed -E 's/^release-//; s/^v/V/')`，禁止用展示名替换 Git ref。首次发布时 `PREV` 为空，显示 `（首版）`，提交范围取整个 HEAD 历史。
@@ -99,7 +99,7 @@ PREV=$(printf '%s' "$RELEASE_SCOPE_JSON" | python3 -c 'import json,sys; print(js
 
   ```bash
   UNSETTLED=$(python3 {{AIDP_HOME}}/scripts/check_version_audit_landed.py --version {version} --json \
-    | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("unsettled_handoffs", [])))')
+    | python3 {{AIDP_HOME}}/scripts/aidp_json.py get unsettled_handoffs --len --default 0)
   echo "规划期 QR 移交未结清：${UNSETTLED:-?} 份"
   ```
 

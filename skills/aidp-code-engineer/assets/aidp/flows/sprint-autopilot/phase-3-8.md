@@ -31,19 +31,19 @@
 
 1. **finalize 本 build 执行数据（结果态）+ 收尾 build**（数据文件已在 Phase 3.1.5 以计划态创建；本步补全结果态字段。★ **骨架**：dev/部署步骤 `actualStatus` 填实际、`testSummary` **占位待测**；真实测试结论的 finalize + 报告交付登记 + #3 通知见下方 **1.6 R-4 分流**——不在本步发）：
 
-   ⛔ **RED FLAG**：AI 执行报告唯一形态 = **离线 HTML**（index.html 结果 + plan.html 计划，与 AI测试报告同构，多 build 共享 `AI执行报告/index.html` + `plan.html`）。**禁止**生成 `Build{N}_AI执行结果.md` / `AI执行计划_Build{N}.md` 等任何 markdown 报告；正确动作 = **补全 `data/${BUILD}.js` 数据 → 确认已注册 `<script>` 到两页**（计划由 plan.js、结果由 app.js 从同一份数据渲染）。
+   ⛔ **RED FLAG**：AI 执行报告唯一形态 = **离线 HTML**（多 build 共享 `AI执行报告/index.html` 结果 + `plan.html` 计划）。**禁止**生成任何 markdown 报告（如 `Build{N}_AI执行结果.md`）；正确动作 = **补全 `data/${BUILD}.js` → 确认已注册 `<script>` 到两页**（plan.js、app.js 从同一份数据渲染）。
 
    **1.1 补全 build 执行数据（结果态）**：按 `{{AIDP_HOME}}/templates/reports/AI执行报告/data/示例_build1001.js` 数据契约，把 Phase 3.1.5 计划态数据补全为结果态（`overview`/`steps[].actualStatus`/`features[].status`；`testSummary` 此步仍占位待测）后，**仍经 `emit-report.py` 确定性写盘 + 注册**（不手改文件）：序列化完整结果态对象到本报告目录下的 `docs/reports/$V/AI执行报告/.build-input-${BUILD}.json`（不放 `memory/` 根；目录已存在，无需再 mkdir）→ `python3 {{AIDP_HOME}}/scripts/emit-report.py --kind exec --version "$V" --build "$BUILD" --data "docs/reports/$V/AI执行报告/.build-input-${BUILD}.json" --record-baseline 0`（骨架 finalize 带 `--record-baseline 0`，不写 `report_deliveries` 交付台账，交付登记留 R-4；emit-report 用完自动删该输入）。
-   - **★ `links` 内相对路径以 `AI执行报告/index.html` 为基准**（目录已拍平，index.html 直接在 `AI执行报告/` 下）。**★ 不写 `testReport` / `reportLink` 兄弟报告路径**——AI测试报告链接由 `app.js`/`plan.js` 按当前页所在目录【运行时推导】（本地中文目录 `AI测试报告` / 静态托管英文 slug `ai-test-report` 两端都通），写死中文目录会在发布到英文 slug 后 404。**不再有 `planDoc`**——执行计划由同目录 `plan.html#/build/${BUILD}` 承载，app.js 按 build 自动拼链接。
+   - **★ `links` 相对路径以 `AI执行报告/index.html` 为基准**。**★ 不写 `testReport` / `reportLink` 兄弟报告路径**——AI测试报告链接由 `app.js`/`plan.js` 按当前页目录【运行时推导】（中文目录 / 英文 slug 两端都通），写死中文目录发布后会 404。**无 `planDoc`**——计划由同目录 `plan.html#/build/${BUILD}` 承载。
    - 字段：
    - **执行概览（overview）**：`statusKind` / `featureRate` / `testPassRate` / `coverage` / `pendingCount`（待人工决策数）/ `autoFixedCount`（自动修复缺陷数）/ `riskLevel`（+ 可选 `riskBasis`）
    - **步骤执行结果（steps[].actualStatus）**：把 Phase 3.1.5 计划态步骤（**含已回填 done 的 0/1/2 步**）对照实际跑的结果填 `actualStatus`（`done/doing/fail/pend/skip`）+ 实际 `duration` + `output`
    - **需求功能（features[].status）**：把 Phase 3.1.5 写的 features（`status:pend`）**逐功能点**对照实际刷新为 `done/doing/fail/skip`（plan.html 与 index.html 同源渲染本数组）；**严禁**只填 Sprint 级粗粒度 → 否则"哪些功能点已完成"无法逐条对照
    - **测试摘要（testSummary）**：★ **骨架阶段占位**——将有浏览器测试时填 `{total:0, pass:0, fail:0, passRate:null, coverage:null, pendingBrowserTest:true}`；`overview.testPassRate` 同置 `null`/待测。**真实数值由 build 关闭方 finalize 回填**（测试链路 #F 后 / 静态-only 时 autopilot 1.6）。 / **缺陷（defects）** / **风险与建议（`risks: [{id, level:"高|中|低", title, what, risk, advice}]` —— ★ 数组，等级写在每项 `level` 字段里，严禁按 `{high, medium, low}` 分组，否则 app.js `.map` 抛错致执行报告整页白屏、且被 emit-report.py 校验拒绝）** / **异常处置（incidents）** / **剩余待办（`todos: [{title[, detail]}]` —— ★ 对象数组，非裸字符串数组）** / **关联链接（links）★ 不写 `testReport`/兄弟报告路径——AI测试报告链接由 app.js/plan.js 按当前页目录运行时推导（本地中文目录 / 静态托管英文 slug 两端都通），写死中文目录会在发布后 404**
 
-   **1.2 确保已注册到两页**：`data/${BUILD}.js` 应已在 Phase 3.1.5 注册到 `AI执行报告/index.html`（`assets/app.js` 之前）与 `AI执行报告/plan.html`（`assets/plan.js` 之前）；若任一页缺该注册行则补追加（`src` 相对各页面仍是 `data/${BUILD}.js`，因 data 与两页同在 `AI执行报告/`）。同一 build 重跑则**覆盖** data 文件、不重复注册。
+   **1.2 确保已注册到两页**：`data/${BUILD}.js` 应已在 Phase 3.1.5 注册到 `index.html`（`assets/app.js` 之前）与 `plan.html`（`assets/plan.js` 之前）；任一页缺注册行则补追加（`src` 仍是 `data/${BUILD}.js`）。同一 build 重跑**覆盖** data 文件、不重复注册。
 
-   **1.3 确认 steps/features 已刷新为实际态**：本步只需把 1.1 的 `steps[].actualStatus` / `features[].status` 对照实际结果刷新到这一份 data——plan.html 读 `plannedStatus` 看计划态、index.html 读 `actualStatus`/`status` 看实际态，**同源无双写（不再刷任何计划 md）**。未在 `code/` 落地的功能点 `status` 标 `fail`（严禁"列了即完成"）。
+   **1.3 确认 steps/features 已刷新为实际态**：本步只需把 1.1 的 `steps[].actualStatus` / `features[].status` 对照实际结果刷新到这一份 data——plan.html 读 `plannedStatus` 看计划态、index.html 读 `actualStatus`/`status` 看实际态，**同源无双写**。未在 `code/` 落地的功能点 `status` 标 `fail`（严禁"列了即完成"）。
 
    **1.4 回写 baseline**：`versions.{V}.current_build` 对应的 `builds[]` 条目 `status: "dev_done"` + `finished_at`（测试结果待 aiauto-test 回填）。★ **同时标 `frontend_changed`（部署覆盖度信号）**：本 build 是否改动 `code/frontend/**`——`git diff --name-only <build 起始 commit>..HEAD | grep -q '^code/frontend/'`（取不到起始 commit 则按本轮开发是否触碰前端目录判）；`true` 且 Step D 情形③前端探针已过则同置 `frontend_deploy_verified: true`。二者供 `autopilot-ceremony-gate.py` 3e「部署覆盖度」校验半截部署（前端有改动却无前端部署证据 → FAIL）。
 

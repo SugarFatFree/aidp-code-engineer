@@ -23,7 +23,7 @@
    WILL_BROWSER_TEST=$($BE --version "$V" get will_browser_test --default 0)
    EXECUTION_CONTEXT=$($BE --version "$V" get execution_context --default "") || exit $?
    AUTH_ROUTE=$(python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --execution-context "${EXECUTION_CONTEXT:?父上下文缺失}" --phase route --json) || exit $?
-   LIVE_ALLOWED=$(printf '%s' "$AUTH_ROUTE" | python3 -c 'import json,sys; print(int("live-tests" in json.load(sys.stdin)["authorized_actions"]))') || exit $?
+   LIVE_ALLOWED=$(printf '%s' "$AUTH_ROUTE" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get authorized_actions --contains live-tests) || exit $?
    if [ "$LIVE_ALLOWED" != 1 ]; then
      WILL_BROWSER_TEST=0
      $BE --version "$V" set will_browser_test 0
@@ -148,7 +148,7 @@
    WILL_BROWSER_TEST=$($BE --version "$V" get will_browser_test --default 0)
    EXECUTION_CONTEXT=$($BE --version "$V" get execution_context --default "") || exit $?
    AUTH_ROUTE=$(python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --execution-context "${EXECUTION_CONTEXT:?父上下文缺失}" --phase route --json) || exit $?
-   LIVE_ALLOWED=$(printf '%s' "$AUTH_ROUTE" | python3 -c 'import json,sys; print(int("live-tests" in json.load(sys.stdin)["authorized_actions"]))') || exit $?
+   LIVE_ALLOWED=$(printf '%s' "$AUTH_ROUTE" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get authorized_actions --contains live-tests) || exit $?
    if [ "$LIVE_ALLOWED" != 1 ]; then
      WILL_BROWSER_TEST=0
      $BE --version "$V" set will_browser_test 0

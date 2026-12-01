@@ -147,6 +147,7 @@ run "test_unattended_edges.py（报告取证、参数透传与兼容路径）" p
 run "test_dispatch_retry.py（派发退避上限与成功清零）" python3 .aidp/scripts/tests/test_dispatch_retry.py
 run "test_cicd_deployment.py（部署监听、降级与即时冻结）" python3 .aidp/scripts/tests/test_cicd_deployment.py
 run "test_planning_orchestration.py（版本规划编排层：计量 / 移交 / 并行回填 / PRD 行对账）" python3 .aidp/scripts/tests/test_planning_orchestration.py
+run "test_aidp_json.py（JSON 单字段取值工具与禁止手写取值）" python3 .aidp/scripts/tests/test_aidp_json.py
 run "test_aidp_scheduler.py（7×24 操作系统调度）" python3 .aidp/scripts/tests/test_aidp_scheduler.py
 run "test_agent_sync_router.py（原生命令生成 + 参数保真）" python3 .aidp/scripts/tests/test_agent_sync_router.py
 run "test_runtime_and_vcs.py（运行根解析 + VCS 能力降级）" python3 .aidp/scripts/tests/test_runtime_and_vcs.py

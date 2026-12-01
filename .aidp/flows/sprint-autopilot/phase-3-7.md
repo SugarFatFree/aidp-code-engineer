@@ -159,7 +159,7 @@ case "${PROBE_PASSED:-0}" in true|True|TRUE|1) PROBE_PASSED=1 ;; *) PROBE_PASSED
 BUILD_CS=$($BE --version "$V" get current_build --default "")
 PUSH_BASE=$([ -n "$BUILD_CS" ] && $BE --version "$V" --build "$BUILD_CS" get push_base_ref --default "" || echo "")
 PUSH_HEAD=$([ -n "$BUILD_CS" ] && $BE --version "$V" --build "$BUILD_CS" get push_commit --default "" || echo "")
-DECISION=$(python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$PUSH_BASE" ${PUSH_HEAD:+--head "$PUSH_HEAD"} --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("decision"))') || DECISION=watch
+DECISION=$(python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$PUSH_BASE" ${PUSH_HEAD:+--head "$PUSH_HEAD"} --json 2>/dev/null | python3 {{AIDP_HOME}}/scripts/aidp_json.py get decision) || DECISION=watch
 if [ "$DECISION" = "skip" ]; then
   $BE --version "$V" run-state "3.2.1-probe" "3.3-audit" "done" \
     --summary "本 push 无正式代码变更（现场分类 skip），无部署可探，直接进 Phase 3.3" --pending ""

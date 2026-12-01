@@ -5,11 +5,11 @@
 
 ## Phase 2 · 2.0.5u.0 主协调入口：同一 build 的两路独立派发
 
-**触发**：仅真实 autopilot 用 `fork-test-build --manifest` 委派当前 version/build 时进入本节；独立 aiauto、batch Step 6、命令名/无人值守标记都不授予全量。先按 `{{AIDP_HOME}}/flows/sprint-dev/light-context.md` 校验父链、冻结清单及预算；缺项阻塞，禁止 project-wide/system-wide/历史全集或缺清单 fallback。主协调者先执行 Phase 0.0.0 的 tick begin/parse 并保管 token，固定 `MAIN_ROOT`、`TARGET_VERSION`、`BUILD`、`BUILD_COMMIT`，冻结输入并核动作/预算，再在**同一批Agent调用中**派出所有已授权且尚需执行的worker（两路并行）；未请求支线NOT_REQUESTED，不派worker、不伪造PASS或pending。
+**触发**：仅真实 autopilot 用 `fork-test-build --manifest` 委派当前 version/build 时进入本节；独立 aiauto、batch Step 6、命令名/无人值守标记都不授予全量。先按 `{{AIDP_HOME}}/flows/sprint-dev/light-context.md` 校验父链、冻结清单及预算；缺项阻塞，禁止 project-wide/system-wide/历史全集或缺清单 fallback。主协调者先执行 Phase 0.0.0 的 tick begin/parse 并保管 token，固定 `MAIN_ROOT`、`TARGET_VERSION`、`BUILD`、`BUILD_COMMIT`，冻结输入并核动作/预算，再在**同一批Agent调用中**派出所有已授权且尚需执行的worker；未请求支线NOT_REQUESTED，不派worker、不伪造PASS或pending。
 
 1. 常规 build 从 baseline 本版本 `builds[]` 按 `build` 精确读取 `push_commit`（`baseline_edit.py ... get push_commit`）；不得用 `HEAD`、分支名、缩写 SHA 或相邻 build 代替。独立目标实测不进入本节。
 2. 主协调者在浏览器环境、账号、权限、用例清单、已测去重等实测前置门之前双路派发。这些门只约束实测子 Agent；纯后端、无浏览器适用面、无实测用例、实测已完成、浏览器不可用、登录失败都不能取消单测子 Agent。
-3. 两路均已授权且有部署baseline的build，派发前由主协调者运行 `python3 {{AIDP_HOME}}/scripts/aiauto_test_join.py begin --root . --version "{version}" --build "{BUILD}" --commit "{部署完整SHA}"`，声明两路在途；准发布等待此状态，不用旧的实测 PASS 提前放行。先读单测 `status`：同 build 的 `RUNNING` 只接续观察，已有终态直接接收，尚未启动才派 unit worker；并发 tick 即使同时派，执行器也只允许一个进入真实执行。
+3. 两路均已授权且有部署baseline的build，派发前由主协调者运行 `python3 {{AIDP_HOME}}/scripts/aiauto_test_join.py begin --root . --version "{version}" --build "{BUILD}" --commit "{部署完整SHA}"`，声明两路在途；准发布等待此状态，不用旧的实测 PASS 提前放行。先读单测 `status`：同 build 的 `RUNNING` 只接续观察，已有终态直接接收，尚未启动才派 unit worker；并发 tick 同时派也只有一个进入真实执行。
 仅一路获授权时不调用begin/settle；按父context记录实际支线证据与另一支NOT_REQUESTED，不伪装双路验收。
 
 4. 子 Agent 不递归调用 `/sprint-aiauto-test`、不启动双路协调、不调用 finalize、不发报告通知、不写共享 baseline。主协调者负责两路汇总、baseline 串行更新、BUG 登记及 Phase 3 finalize。
@@ -36,7 +36,7 @@ for ACTION in "${DISPATCH_ACTIONS[@]}"; do
   # rc=2 且 status=QUEUED=并发已满：稍后重试或降串行，不继续派发
   SLOT_JSON=$(python3 {{AIDP_HOME}}/scripts/execution_policy.py acquire-slot --root . \
     --execution-context "$EXECUTION_CONTEXT" --action "$ACTION" --kind agent --wait-seconds 300) || exit $?
-  SLOT_IDS+=("$(printf '%s' "$SLOT_JSON" | python3 -c 'import json,sys;print(json.load(sys.stdin)["slot"]["slot_id"])')")
+  SLOT_IDS+=("$(printf '%s' "$SLOT_JSON" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get slot.slot_id)")
 done
 # worker 全部返回后，对 SLOT_IDS 逐个 release-slot --slot-id "$id"
 ```
@@ -75,7 +75,7 @@ done
 
 **冻结入口**：`phase-0-6b.md` 委派/换绑前运行 `build_unit_test.py freeze`，继承原 autopilot 根与本 build 的 `push_commit`。来源缺省 `docs/testing/{version}/test-plan.json` 或 `docs/testing/test-plan.json`；必填 `unit_tests`，可选 `case_tests:{TC-ID:[测试文件]}`、`dependencies`；未映射用例归浏览器路，`needs_review` 拒绝冻结。产物在 `memory/.aidp/version-freeze/{version}/{build}/`；同 build 异清单不覆盖；失败退出3，记账不委派。
 
-**部署前生成来源**：`build_unit_test.py plan-init --root --version [--execution-context] [--test PATH]` 只采用本版索引明确引用的测试路径，或同版本授权任务起点以来实际改动的测试文件；宽目录授权不等于版本归属。`--test` 只能收窄已有依据候选。按每个测试所在实际模块识别配置和 cwd；未知归属/运行器标 `needs_review`；原授权开发 Agent 在部署前按 `review_notes` 补可追溯关联（含未改动测试），重跑后再提交，不能无依据清标记或转成人工必需。已有文件不覆盖。
+**部署前生成来源**：`build_unit_test.py plan-init --root --version [--execution-context] [--test PATH]` 只采用本版索引明确引用的测试路径，或同版本授权任务起点以来实际改动的测试文件；宽目录授权不等于版本归属，`--test` 只收窄已有候选。按每个测试所在实际模块识别配置和 cwd；未知归属/运行器标 `needs_review`；原授权开发 Agent 在部署前按 `review_notes` 补可追溯关联（含未改动测试），重跑后再提交，不能无依据清标记或转成人工必需。已有文件不覆盖。
 
 
 每个 suite 的字段为：
@@ -91,9 +91,9 @@ done
 | `env` | 可选字符串映射，须来自冻结配置；只声明测试所需变量，不写凭据；可指定预装工具链 PATH；不得引用主工作区源码/依赖或覆盖 HOME/PWD/TMPDIR/Git 工作区位置 |
 | `junit_xml` | 可选，本次运行新生成的 XML 路径（相对 worktree 根），执行前必须不存在；项目应把报告目录声明为忽略产物，否则账本判定测试改动输入树。缺失/损坏时 `UNVERIFIED` |
 
-执行器用 `git show` 读取来源并核对原始字节摘要和套件全集；主工作区同名配置、代码、未跟踪文件的后续改动不参与测试；不复制主仓 `node_modules`、虚拟环境或未提交源码。向外符号链接和未装配 submodule 记未核验，不自动下载/安装。
+执行器用 `git show` 读取来源并核对原始字节摘要和套件全集；主工作区同名配置、代码、未跟踪文件的后续改动不参与测试；不复制主仓 `node_modules`、虚拟环境或未提交源码。向外符号链接、未装配 submodule 记未核验，不自动下载/安装。
 
-执行环境只保留受控系统 PATH、语言环境和独立 HOME/TMPDIR，禁用 Python 用户 site，不继承部署连接串、PYTHONPATH 等宿主变量。`external_dependencies` 是冻结配置的声明，执行器不是网络沙箱；未满足隔离返回 `UNVERIFIED`，不安装、不构建、不启动部署服务。
+执行环境只保留受控系统 PATH、语言环境和独立 HOME/TMPDIR，禁用 Python 用户 site，不继承部署连接串、PYTHONPATH 等宿主变量。`external_dependencies` 只是冻结声明，执行器不是网络沙箱；未满足隔离返回 `UNVERIFIED`，不安装、不构建、不启动部署服务。
 
 ## Phase 2 · 2.0.5u.2 确定性执行器 API
 
@@ -103,9 +103,9 @@ done
 UNIT_PLAN="${1:?须传本次派单冻结计划路径}"
 EXECUTION_CONTEXT="${2:?须传主仓父execution_context绝对路径}"
 MAIN_ROOT="$(pwd -P)"
-UNIT_VERSION=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$UNIT_PLAN") || exit 2
-UNIT_BUILD=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["build"])' "$UNIT_PLAN") || exit 2
-UNIT_COMMIT=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"])' "$UNIT_PLAN") || exit 2
+UNIT_VERSION=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get version --file "$UNIT_PLAN") || exit 2
+UNIT_BUILD=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get build --file "$UNIT_PLAN") || exit 2
+UNIT_COMMIT=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get commit --file "$UNIT_PLAN") || exit 2
 AIAUTO_UNIT_TIMEOUT_SECONDS="${AIAUTO_UNIT_TIMEOUT_SECONDS:?读取父预算内实际批准的执行上限}"
 UNIT_TIMEOUT_SECONDS="$AIAUTO_UNIT_TIMEOUT_SECONDS"
 UNIT_COMMAND=(python3 {{AIDP_HOME}}/scripts/build_unit_test.py run \
@@ -120,15 +120,15 @@ python3 {{AIDP_HOME}}/scripts/test_command_guard.py wrap --allow-full \
 
 ```bash
 UNIT_PLAN="${1:?须传本次派单冻结计划路径}"
-UNIT_VERSION=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$UNIT_PLAN") || exit 2
-UNIT_BUILD=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["build"])' "$UNIT_PLAN") || exit 2
+UNIT_VERSION=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get version --file "$UNIT_PLAN") || exit 2
+UNIT_BUILD=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get build --file "$UNIT_PLAN") || exit 2
 python3 {{AIDP_HOME}}/scripts/build_unit_test.py status \
   --root . --version "$UNIT_VERSION" --build "$UNIT_BUILD"
 ```
 
-工具或隔离依赖恢复后，在父full-regression授权、根因/输入已变且retry预算允许时，主协调者才可对同计划重试 `UNVERIFIED` / `TIMEOUT`（原 `run` 加 `--retry`）。默认不重跑终态；`PASS` 传 `--retry` 也不执行，真实 `FAIL` 进入修复/新 build；commit/计划变更用新 build。重试保留此前 attempt 的结果和日志。
+工具或隔离依赖恢复后，在父full-regression授权、根因/输入已变且retry预算允许时，主协调者才可对同计划重试 `UNVERIFIED` / `TIMEOUT`（原 `run` 加 `--retry`）。默认不重跑终态；`PASS` 传 `--retry` 也不执行，真实 `FAIL` 进入修复/新 build；commit/计划变更用新 build；重试保留此前 attempt 的结果与日志。
 
-Python API：`run_build(root, version, build, commit, plan, timeout=3600, retry=False, execution_context=None)`（plan 为 dict 或 JSON 路径；execution_context 仅指主仓策略）、`read_status(root, version, build)`。执行 API 修改本进程信号/环境/输出 fd，只能在专用执行器进程主线程调用。
+Python API：`build_unit_test.py::run_build` / `read_status`（签名见源码；plan 为 dict 或 JSON 路径，execution_context 仅指主仓策略）。该 API 改本进程信号/环境/输出 fd，只能在专用执行器进程主线程调用。
 
 **生命周期保证**：
 
@@ -161,7 +161,7 @@ Python API：`run_build(root, version, build, commit, plan, timeout=3600, retry=
 ## Phase 2 · 2.0.5u.4 汇总与发布边界
 
 - 双路汇总仅适用于两路均已授权；任一NOT_REQUESTED不进入要求双路证据的settle/finalize。两路完成或分别超时后，主协调者把执行器结果保存/引用为 `memory/{version}/aiauto-unit-{BUILD}.json`。报告 `emit test` 带 `--unit-result <结果路径> --commit <部署完整SHA>` 合并两路结果；纯后端没有浏览器适用面时再带 `--browser-na-reason <明确原因>`，可输出空实测 cases 报告，但单测不可省略。unit worker 只维护其本地独占目录。
-- 主协调者按 Phase 3.3 `failureTriage` 契约分类缺陷/澄清/环境未核验，写 `memory/.aidp/test-triage-${BUILD}.json`；`emit test` 带 `--failure-triage <该文件>`，`REPORT_DATA` 指向该 build 的 `data.js`。执行 `python3 {{AIDP_HOME}}/scripts/aiauto_test_join.py settle --root "$MAIN_ROOT" --version "$TARGET_VERSION" --build "$BUILD" --report "$REPORT_DATA" --triage "memory/.aidp/test-triage-${BUILD}.json"`（无待分流问题可省略分类文件与参数），由它验证 `unitTests` / `build.commit`，合并 baseline 的 `result` / `overall_status` / `unit_failed`，并幂等登记单测 FAIL 到 `docs/bugfix/{version}/bugfix-unit-{BUILD}.md`；不手工登记同批单测 BUG。
+- 主协调者按 Phase 3.3 `failureTriage` 契约分类缺陷/澄清/环境未核验，写 `memory/.aidp/test-triage-${BUILD}.json`；`emit test` 带 `--failure-triage <该文件>`，`REPORT_DATA` 指向该 build 的 `data.js`。执行 `python3 {{AIDP_HOME}}/scripts/aiauto_test_join.py settle --root "$MAIN_ROOT" --version "$TARGET_VERSION" --build "$BUILD" --report "$REPORT_DATA" --triage "memory/.aidp/test-triage-${BUILD}.json"`（无待分流问题可省略分类文件与参数），由它验证 `unitTests` / `build.commit`、合并 baseline 的 `result` / `overall_status` / `unit_failed`，并幂等登记单测 FAIL 到 `docs/bugfix/{version}/bugfix-unit-{BUILD}.md`（不手工登记）。
 - 主协调者校验结果的 version/build/commit 与本轮部署一致再 finalize。无结果、RUNNING 或残留异常不能伪装通过；未核验不 freeze、不写 `aiauto_tested_at`。发布链路读 join 的 `release-state`（pending/pass/failed/legacy）处理门禁，不能只看浏览器 PASS。允许跨 tick 接续。
 - 报告 HTML 中「全量实测」与「全量单测」分别列适用状态；纯后端无浏览器适用面明确 N/A，单测仍展示实际结论（命令、run_id、已知计数/未知标记、失败用例、首要错误、日志）。通知仅由主协调者一次发出。
 - `/sprint-test` 的开发期单测经 `test_scope.py`/`run-scope` 记为 `scope=sprint`（工作区验收与部署前门）；本文件只服务真实委派的已部署 build 的 `scope=version`，二者账本不可互相冒充。

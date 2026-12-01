@@ -26,11 +26,11 @@ if [ "$FREEZE_CODE" != 0 ]; then
     --threshold "${HANDOFF_FAIL_THRESHOLD:-3}" --why "版本全量冻结清单未形成：$FREEZE_WHY"
   [ "$?" = 3 ] && exit 3; exit 2
 fi
-VERSION_MANIFEST=$(printf '%s' "$FREEZE_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["manifest"])') || exit $?
+VERSION_MANIFEST=$(printf '%s' "$FREEZE_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get manifest) || exit $?
 TEST_CHILD_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py fork-test-build --root . \
   --execution-context "$EXECUTION_CONTEXT" --version "$TARGET_VERSION" --build-id "$BUILD" \
   --manifest "$VERSION_MANIFEST" --json) || exit $?
-TEST_EXECUTION_CONTEXT=$(printf '%s' "$TEST_CHILD_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+TEST_EXECUTION_CONTEXT=$(printf '%s' "$TEST_CHILD_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 python3 {{AIDP_HOME}}/scripts/baseline_edit.py set aiauto.execution_context "$TEST_EXECUTION_CONTEXT" || exit $?
 printf '测试委派上下文：%s\n' "$TEST_EXECUTION_CONTEXT"
 ```
@@ -88,8 +88,8 @@ require_action(parent, "live-tests")
 print(json.dumps({"root_context":str(parent_path), "target_only":target_only}))
 HANDOFF
 ) || exit $?
-HANDOFF_ROOT_CONTEXT=$(printf '%s' "$HANDOFF_SOURCE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["root_context"])') || exit $?
-HANDOFF_TARGET_ONLY=$(printf '%s' "$HANDOFF_SOURCE" | python3 -c 'import json,sys; print(str(json.load(sys.stdin)["target_only"]).lower())') || exit $?
+HANDOFF_ROOT_CONTEXT=$(printf '%s' "$HANDOFF_SOURCE" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get root_context) || exit $?
+HANDOFF_TARGET_ONLY=$(printf '%s' "$HANDOFF_SOURCE" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get target_only --lower) || exit $?
 HANDOFF_FLAGS=(--skip-dev --target "$TARGET_VERSION" --preflight-run-id "$PREFLIGHT_RUN_ID" --execution-context "$HANDOFF_ROOT_CONTEXT")
 RETURN_FLAGS=(--target "$TARGET_VERSION" --preflight-run-id "$PREFLIGHT_RUN_ID")
 if [ "${HAS_ONCE_FLAG:-0}" = 1 ]; then
@@ -197,11 +197,11 @@ else
   FREEZE_RESULT=$(python3 {{AIDP_HOME}}/scripts/build_unit_test.py freeze --root . --version "$TARGET_VERSION" \
     --build "$HANDOFF_TO_BUILD" --commit "${TO_COMMIT:?新build缺push_commit}" --execution-context "$HANDOFF_ROOT_CONTEXT" ${TEST_PLAN_SOURCE:+--source "$TEST_PLAN_SOURCE"}) \
     || { printf '%s\n' "$FREEZE_RESULT"; exit 2; }
-  VERSION_MANIFEST=$(printf '%s' "$FREEZE_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["manifest"])') || exit $?
+  VERSION_MANIFEST=$(printf '%s' "$FREEZE_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get manifest) || exit $?
   REBIND_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py fork-test-build --root . \
     --execution-context "$HANDOFF_ROOT_CONTEXT" --version "$TARGET_VERSION" --build-id "$HANDOFF_TO_BUILD" \
     --manifest "$VERSION_MANIFEST" --json) || exit $?
-  HANDOFF_REBOUND_CONTEXT=$(printf '%s' "$REBIND_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+  HANDOFF_REBOUND_CONTEXT=$(printf '%s' "$REBIND_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
   python3 {{AIDP_HOME}}/scripts/baseline_edit.py set aiauto.execution_context "$HANDOFF_REBOUND_CONTEXT" || exit $?
 fi
 RETURN_ARGS=$($BE get aiauto_handoff_return_args --default '') || exit $?

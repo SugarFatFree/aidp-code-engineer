@@ -19,7 +19,7 @@ else
 fi
 CONTEXT_RESULT=$(python3 {{AIDP_HOME}}/scripts/entry_context.py resolve --root . --entry version \
   "${CONTEXT_ARGS[@]}" --json) || exit $?
-EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["execution_context"])') || exit $?
+EXECUTION_CONTEXT=$(printf '%s' "$CONTEXT_RESULT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit $?
 # 消费 resolve 返回的 execution_context 为 EXECUTION_CONTEXT，再路由。
 python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry version \
   --execution-context "$EXECUTION_CONTEXT" --phase route --json

@@ -24,9 +24,9 @@
 - **非前端 web 项目** / `deployment.mode=none` → 跳过本预检
 - 与 0.5/0.6 的关系：0.5/0.6 收 PRD `deployment` 部署配置；本步收**测试方案 chrome-devtools-mcp 段 + 连接/账号信息**，两者互补不重复，但**同属"Phase 0 一次性收齐、禁止中途阻塞"铁律**
 
-> ★ **本步只补"测试方案的 chrome-mcp 段 + 连接/账号"，不校验"测试用例是否存在"**：测试用例（研发自测用例）由 **Phase 3.1 `/version` 规划阶段**经 Step 2.4.3.5 `/sprint-selftest` 调 `dev-manual-testcase` SKILL 生成——规划尚未跑时用例本就不存在，故 Phase 0 不设"用例存在性"门（否则与"规划阶段才产出用例"自相矛盾）。用例的实际存在性 + 来源优先级（测试人员正式用例为主 / 研发自测查漏为补）由 `/sprint-aiauto-test` Phase 2.0 在测试链路统一判定，命令端不前移、不复算。
+> ★ **本步只补"测试方案的 chrome-mcp 段 + 连接/账号"，不校验"测试用例是否存在"**：研发自测用例由 **Phase 3.1 `/version` 规划阶段**经 Step 2.4.3.5 `/sprint-selftest` 调 `dev-manual-testcase` 生成，规划未跑时本就不存在，故 Phase 0 不设"用例存在性"门。实际存在性 + 来源优先级（人工正式用例为主 / 研发自测为补）由 `/sprint-aiauto-test` Phase 2.0 统一判定，命令端不前移、不复算。
 
-> 🔧 **chrome-devtools-mcp 安装预检（测试方案声明用 chrome-mcp 时执行，不阻塞开发链路）**：当下版**测试方案明确使用 chrome-devtools-mcp**（`autopilot_decisions.test_strategy=chrome-mcp`，即前端 web 项目走浏览器实测）时，本步**核验驱动就绪**——**委派 `python3 {{AIDP_HOME}}/scripts/chrome-mcp-doctor.py check-cli --json`**（检测单一信源，两命令共用；★ 它探**真实 cli 命令 `chrome-devtools`**（非 `chrome-devtools-cli`——那只是技能名）+ 四独立信号 `CLI_OK/NPM_PKG_OK/CHROME_BIN_OK/REMOTE`，**不再把"npm 包在"当"cli 可用"等价**，正是本次下游"包在但探错名 → 误判 cli 不可用 → 静默降级 MCP"的根因修复）：
+> 🔧 **chrome-devtools-mcp 安装预检（测试方案声明用 chrome-mcp 时执行，不阻塞开发链路）**：当下版**测试方案明确使用 chrome-devtools-mcp**（`autopilot_decisions.test_strategy=chrome-mcp`，即前端 web 项目走浏览器实测）时，本步**核验驱动就绪**——**委派 `python3 {{AIDP_HOME}}/scripts/chrome-mcp-doctor.py check-cli --json`**（检测单一信源，两命令共用；探**真实 cli 命令 `chrome-devtools`**（非技能名 `chrome-devtools-cli`）+ 四独立信号 `CLI_OK/NPM_PKG_OK/CHROME_BIN_OK/REMOTE`，**不把"npm 包在"当"cli 可用"**，避免误判后静默降级 MCP）：
 >   - ✅ 已安装 → 仅记一行 INFO，继续。
 >   - ❌ 未安装 → **就地打印安装引导**（让用户在挂 `/loop 5m /sprint-aiauto-test --unattended --no-loop` 前装好，否则测试链路会卡在其 Phase 0.1 安装门）：
 >     ```
@@ -46,7 +46,7 @@
 >     - **远程 MCP 已加载** → `🔭 远程 chrome MCP 已就绪，测试将走远程`。`chrome_preflight=remote-ready`。
 >     - **远程未加载（需重启）但本机可兜底** → `⚠️ 远程 chrome MCP 未加载（需重启 Claude Code 才生效）；本机有 chrome → 测试阶段会按 /sprint-aiauto-test B0 处理（交互式给你 3 分钟重启窗口，超时/无人值守自动切本机无头 cli 兜底）。开发现在照常进行`。`chrome_preflight=needs-restart-has-fallback`。
 >     - **★ 本机有 chrome、cli 不可用、远程不可用**（`CHROME_BIN_OK && !CLI_OK && 远程不可用`，check-cli 判 `local-chrome-no-cli`）→ `⚠️ 本机 cli 命令 chrome-devtools 不可用（多半 npm 全局 bin 未在 PATH，见 check-cli 诊断）→ 测试阶段先按 check-cli 修 PATH/装包回落 cli；短期修不了则降级 mcp-plugin-fallback（同插件 MCP 协议、须显式声明 driver）继续测、不阻塞`。`chrome_preflight=local-chrome-no-cli`。**照常委派测试链路**（不终止；plugin-fallback 由 /sprint-aiauto-test 承担、须把 driver 如实填 `mcp-plugin-fallback`）。
->     - **⛔ 远程未加载（需重启）+ 本机无 chrome 可兜底（极端）** → `⛔ 远程 chrome MCP 需重启且本机无 chrome 兜底 → 本会话内无法执行浏览器测试`。`chrome_preflight=blocked-no-fallback`。**按用户既定策略：开发照常进行，开发完成后经里程碑通知（#4）告知原因再退出，绝不在 dev 前/后空等重启**（落地见 Phase 3 末段「chrome_preflight=blocked-no-fallback 终止处理」，含安装命令）。**★ 现在就一并提示彻底解法**（趁开发这几分钟装好、dev 完成即可走本机无头 cli 兜底、无需重启）——在 **运行 Claude Code 的这台设备** 装 Chrome 浏览器 + chrome-devtools-mcp 并**原样打印安装命令**：`npm i chrome-devtools-mcp@latest -g`（npm 全局包自带 chrome-devtools-cli；本机无头 cli 免 MCP 注册、免重启；Chrome 无 GUI 也能跑无头）。
+>     - **⛔ 远程未加载（需重启）+ 本机无 chrome 可兜底（极端）** → `⛔ 远程 chrome MCP 需重启且本机无 chrome 兜底 → 本会话内无法执行浏览器测试`。`chrome_preflight=blocked-no-fallback`。**按用户既定策略：开发照常进行，开发完成后经里程碑通知（#4）告知原因再退出，绝不在 dev 前/后空等重启**（落地见 Phase 3 末段「chrome_preflight=blocked-no-fallback 终止处理」，含安装命令）。**★ 现在就提示彻底解法**（趁开发期装好，dev 完成即走本机无头 cli 兜底、无需重启）——在 **运行 Claude Code 的这台设备** 装 Chrome 浏览器 + chrome-devtools-mcp 并**原样打印安装命令**：`npm i chrome-devtools-mcp@latest -g`（npm 全局包自带 chrome-devtools-cli；本机无头 cli 免 MCP 注册、免重启；Chrome 无 GUI 也能跑无头）。
 >   - ⛔ **本预判只读不连、绝不阻塞开发**：五类结果**都不拦 Phase 2/3**，开发链路照常跑；预判仅用于"提前告知 + 为极端类标记终止策略"。`test_strategy=static-only` / 非前端 web → 跳过本预判。
 
 >   - **★ 两项判定必须【落盘】**（不落盘 = 零写入者 → 0.7 钢门读回恒空：
@@ -57,7 +57,7 @@
 > eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"   # 取回 TARGET_VERSION（分片间 shell 变量不持久）
 > # chrome_preflight：值域直接取 check-cli 的 category（与上面五类一一对应）
 > CAT=$(python3 {{AIDP_HOME}}/scripts/chrome-mcp-doctor.py check-cli --json 2>/dev/null \
->       | awk '/^\{/,0' | python3 -c "import json,sys;print(json.load(sys.stdin).get('category',''))" 2>/dev/null)
+>       | awk '/^\{/,0' | python3 {{AIDP_HOME}}/scripts/aidp_json.py get category --default '' 2>/dev/null)
 > [ -n "$CAT" ] && python3 {{AIDP_HOME}}/scripts/baseline_edit.py set chrome_preflight "$CAT"
 > # test_strategy：真源在 PRD autopilot_decisions；PRD 大目录取 baseline prd_root（可被项目覆盖）
 > # ⛔ 检索面必须限定到**本轮目标版本**（别的版本的值会写进 baseline 顶层键，致 chrome 预检误判跳过；详见 `rationale.md`「test_strategy 检索面」）

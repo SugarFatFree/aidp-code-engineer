@@ -9,7 +9,7 @@
 
 ## Phase 1：PRD 变化检测（监听核心 — 仍属准备阶段）
 
-> ★ Phase 1 仍属「执行前准备」：只做 PRD baseline 监听判定；检测命中后才进入第二部分「执行主流程（Phase 2/3）」（见 1.4）。
+> ★ Phase 1 仍属「执行前准备」：只做 PRD baseline 监听判定；命中后才进入「执行主流程（Phase 2/3）」（见 1.4）。⛔ **进入前提**：命令「执行身份前置路由」（0.3.4a）已执行，即 `baseline_edit.py get autopilot.execution_context` 非空；为空先回去执行该围栏，不得继续。
 
 ### 1.1 Baseline 文件位置（★ 项目级多版本字典）
 
@@ -17,9 +17,7 @@
 memory/.sprint-autopilot-baseline.json
 ```
 
-> ★ **baseline 为项目级存储**（命令自动跨多版本工作）；版本状态键为 `versions.{V}`（**项目级共享，不按用户分桶**——本文件团队共享、入库，**绝不记录任何 git 用户名**，autopilot 写哪个版本、aiauto-test 就在同一 `versions.{V}` 读得到，跨用户/跨机也共享一致）。
->
-> ★ **本文件入库提交、团队共享**：只存**可共享**内容——版本状态机 + 通知开关 `notify_enabled`，**不含机器/个人特定字段**（远程 Chrome 地址存项目根 `.mcp.json` 的 `chrome-{git_user}`）。敏感的测试账号单独存 gitignored 的 `memory/.sprint-autopilot-credentials.json`。
+> ★ **baseline 项目级、入库提交、团队共享**：版本状态键 `versions.{V}`（**不按用户分桶，绝不记录 git 用户名**；autopilot 与 aiauto-test 在同一 `versions.{V}` 读写，跨用户/跨机一致）。只存**可共享**内容——版本状态机 + 通知开关 `notify_enabled`，**不含机器/个人特定字段**（远程 Chrome 地址存 `.mcp.json` 的 `chrome-{git_user}`；敏感测试账号存 gitignored 的 `memory/.sprint-autopilot-credentials.json`）。
 
 格式：
 

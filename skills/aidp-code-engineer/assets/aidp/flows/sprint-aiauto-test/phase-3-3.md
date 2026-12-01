@@ -130,7 +130,7 @@ for f in bad[:5]: print('   ⛔', '[%s] %s' % (f.get('level') or '?', str(f.get(
 >   [ "${REPORT_ENABLED:-0}" = "1" ] || JOIN_ARGS+=(--standalone)
 >   python3 {{AIDP_HOME}}/scripts/aiauto_test_join.py settle --root . --version "$TARGET_VERSION" \
 >     --build "$BUILD" --report "$REPORT_DATA" "${JOIN_ARGS[@]}" > "memory/.aidp/test-join-$BUILD.json" || exit 1
->   CONVERGED=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["converged"]))' "memory/.aidp/test-join-$BUILD.json") || exit 1
+>   CONVERGED=$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get converged --as-int --file "memory/.aidp/test-join-$BUILD.json") || exit 1
 >   python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py set --command aiauto-test CONVERGED "$CONVERGED"
 > else
 > OPEN_BUGS=$(grep -rE '\|[[:space:]]*待修复[[:space:]]*\|' \

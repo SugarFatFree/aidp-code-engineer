@@ -84,6 +84,8 @@
 | **辅助** | `/memory-sync` | 记忆同步 | - | [`{{AIDP_HOME}}/commands/memory-sync.md`](../../{{AIDP_HOME}}/commands/memory-sync.md) |
 | | `/health-check` | 健康检查 | - | [`{{AIDP_HOME}}/commands/health-check.md`](../../{{AIDP_HOME}}/commands/health-check.md) |
 
+> ★ **7×24 的预算边界**：`/sprint-autopilot` 的 `elapsed_seconds` / `retries` 等累计预算默认约 2 小时 Agent 时间，耗尽即冻结待用户续额。要真正 0 人工，须由用户明确授权续额次数：`aidp_scheduler.py install --authorization-text "<原话>" --auto-renew-budget N`（N 只能取自用户，AI 不得自选；缺省 0 = 耗尽即停）。
+
 ## 3. 四种执行模式
 
 ### 模式 1：批量执行（★ 首次全量跑推荐）

@@ -87,7 +87,7 @@ fi
 > #   PRE_RELEASE 上的三类（deploy-unreachable / unconverged / config-missing）永远探不到。
 > #   ⛔ 只调 probe-all 不消费它的 `unfreezable[]` 等于没探 —— 它只打印、不写盘。
 > for _v in $(python3 {{AIDP_HOME}}/scripts/autopilot_unfreeze.py --aiauto-probe-all --json 2>/dev/null \
->             | python3 -c "import json,sys;print(' '.join((json.load(sys.stdin).get('unfreezable') or [])))" 2>/dev/null); do
+>             | python3 {{AIDP_HOME}}/scripts/aidp_json.py get unfreezable --join ' ' --default '' 2>/dev/null); do
 >   # ⛔ 不要在这里手抄 del 清单：本文件三处解冻各抄一份、字段集互不相同，
 >   #   漏掉 auto_retest_streak / retest_cap_frozen_at 一类计数 = **刚解冻下一 tick 又达阈重冻**。
 >   #   `--manual` 一次清干净冻结四件套 + needs_human_kind + retest_cap_frozen_at + 全部 STREAK_FIELDS，
@@ -160,3 +160,5 @@ esac
   「有 PRE_RELEASE / TARGET=null → 仅跑 Phase 2」那一档结构上不可达，实际落到
   「TARGET = PRE_RELEASE（`auto_fixable_pending` 非真）」= 数据冲突熔断那一档。
   **本步不落盘，下游就是空** —— 上面那道自检正是为此而设。
+
+**→ 下一步（0.3.4a）**：本步落盘 `TARGET_VERSION` / `PRE_RELEASE_VERSION` 后，立即执行命令正文「执行身份前置路由」围栏（写 `autopilot.execution_context`；无目标则输出 `NO_TARGET` 结束本 tick），再进 0.3.4bis / Phase 1。

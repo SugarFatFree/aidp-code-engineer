@@ -1181,7 +1181,7 @@ e1_r1=$(awk '/^## (biz_|表 )/{f=NR} f && NR<=f+8 && /研发需求来源|PRD 来
 - 汇率字段使用浮点类型(FLOAT/DOUBLE/DECIMAL)且无倍数化处理说明
 - 数据表存在金额字段但 DDL 中无 DEFAULT 值,且 NOT NULL,可能在 INSERT 时报错(同时违反核心原则 8 字段宽容原则)
 
-**自动化辅助:** `scripts/check_money_field.py` 扫描详细设计 `.md` 文件中的 SQL DDL,识别疑似金额字段(中英文关键词)并核验类型(BIGINT 通过 / FLOAT&DOUBLE Critical / DECIMAL 需降级理由 / INT 32 位风险)、COMMENT 单位声明。支持 `--json` 输出供 Agent 解析。
+**自动化辅助:** `scripts/check_money_field.py` 扫描详细设计 `.md` 文件中的 SQL DDL(```sql / ~~~sql 围栏)与 Markdown 字段表格(两种写法共用一套解析、同名表合并,详见 `flow-money-field.md`),识别疑似金额字段(中英文关键词)并核验类型(BIGINT 通过 / FLOAT&DOUBLE Critical / DECIMAL 需降级理由 / INT 32 位风险)、COMMENT 单位声明。支持 `--json` 输出供 Agent 解析。
 
 ```bash
 # 单文件

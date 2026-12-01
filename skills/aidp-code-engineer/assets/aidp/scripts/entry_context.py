@@ -29,7 +29,7 @@ import uuid
 _script_dir = str(Path(__file__).resolve().parent)
 if _script_dir not in sys.path:
     sys.path.insert(0, _script_dir)
-from aidp_paths import ensure_runtime_dir, runtime_dir
+from aidp_paths import baseline, ensure_runtime_dir, runtime_dir
 import execution_policy as policy
 
 SCHEMA = 1
@@ -820,6 +820,53 @@ def route_context(root, execution_context, phase="route", entry=None, action=Non
                 execution_budget=ctx["execution_budget"], verification_level=ctx["verification_level"],
                 forbidden_actions=forbidden, preserve_formal_gates=ctx["mode"] == "formal",
                 completion_requires="authorized-task-evidence", optional_status="NOT_REQUESTED")
+
+
+def verify_report_handoff(root, execution_context, version, run_id, *, record=None, soft=False):
+    """report-handoff 授权的唯一校验入口；命令入口与 R-1 铸号共用，拒绝分支只此一处维护。
+
+    record 缺省读 baseline 的版本节点；R-1 在 LockedBaseline 内传入锁内节点，使校验与写入同事务。
+    soft=True 时 run 不匹配返回 report_handoff=False（普通入口放行）；否则一律按 UNVERIFIED 拒绝。
+    """
+    root = _root(root)
+    parent = load_context(root, execution_context, migrate=False)
+    if record is None:
+        path = Path(baseline(root))
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        record = data.get("versions", {}).get(version, {})
+    if record.get("aiauto_handoff_run_id") != run_id:
+        if soft:
+            return {"report_handoff": False}
+        raise policy.PolicyError("UNVERIFIED", "report handoff run变化")
+    canonical = _context_path(root, parent["task_id"])
+    if parent["mode"] != "formal" or parent.get("parent_task_id") or parent["entry"] != "sprint-autopilot":
+        raise policy.PolicyError("UNAUTHORIZED", "report handoff需要原正式授权根")
+    recorded = record.get("aiauto_handoff_root_context")
+    if not isinstance(recorded, str) or Path(recorded).resolve() != Path(canonical).resolve() \
+            or Path(execution_context).resolve() != Path(canonical).resolve():
+        raise policy.PolicyError("UNAUTHORIZED", "report handoff原根不匹配")
+    old = load_context(root, record.get("aiauto_handoff_from_context", ""), migrate=False)
+    before = record.get("aiauto_handoff_from_build")
+    target_only = record.get("aiauto_handoff_target_only") is True
+    if target_only:
+        if old["version"] != version or not old["task_scope"].get("acceptance") \
+                or set(old["allowed_actions"]) - {"static", "live-tests"}:
+            raise policy.PolicyError("UNAUTHORIZED", "report handoff目标/权限不符")
+        policy.require_action(old, "live-tests")
+    elif not before or (old.get("parent_task_id"), old["version"], old.get("build_id")) != (parent["task_id"], version, before):
+        raise policy.PolicyError("UNAUTHORIZED", "report handoff固定来源不匹配")
+    permitted = {before}
+    if record.get("aiauto_handoff_to_build"):
+        permitted.add(record["aiauto_handoff_to_build"])
+    if record.get("current_build") not in permitted:
+        raise policy.PolicyError("BUILD_CHANGED", "report handoff不能认领任意漂移")
+    policy.require_action(parent, "live-tests")
+    if not target_only:
+        policy.require_delegable(parent, "full-regression")
+    return {"report_handoff": True, "handoff_version": version, "handoff_run_id": run_id,
+            "from_build": before, "to_build": record.get("aiauto_handoff_to_build") or "",
+            "target_only": target_only, "root_task_id": parent["task_id"],
+            "entry": parent["entry"], "root_context": str(canonical)}
 
 
 def revise_context(root, execution_context, write_set=None, *, additional_grants=None,
@@ -2295,7 +2342,7 @@ def complete_context(root, execution_context, **evidence):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("resolve", "route", "revise", "fork", "bind-sprint", "fork-version", "fork-test-build", "resolve-autopilot-root", "resolve-test-root", "plan-validation", "static", "equivalent", "check", "complete"):
+    for command in ("resolve", "route", "revise", "fork", "bind-sprint", "fork-version", "fork-test-build", "resolve-autopilot-root", "resolve-test-root", "verify-report-handoff", "plan-validation", "static", "equivalent", "check", "complete"):
         item = sub.add_parser(command)
         item.add_argument("--root", default=".")
         item.add_argument("--json", action="store_true")
@@ -2337,6 +2384,11 @@ def main(argv=None):
         if command == "fork-test-build":
             item.add_argument("--build-id", required=True)
             item.add_argument("--manifest", required=True)
+        if command == "verify-report-handoff":
+            item.add_argument("--version", required=True)
+            item.add_argument("--run-id", required=True)
+            item.add_argument("--soft", action="store_true", help="run 不匹配时返回 report_handoff=false 而非拒绝")
+            item.add_argument("--route", action="store_true", help="通过后附带 route 结果（命令入口使用）")
         if command == "route":
             item.add_argument("--phase", choices=tuple(LIGHT_ACTIONS), default="route")
             item.add_argument("--action")
@@ -2374,6 +2426,10 @@ def main(argv=None):
         elif args.command in ("resolve-autopilot-root", "resolve-test-root"):
             operation = resolve_autopilot_root if args.command == "resolve-autopilot-root" else resolve_test_root
             result = operation(args.root, args.version, args.execution_context, args.authorization_source, existing_only=args.existing_only)
+        elif args.command == "verify-report-handoff":
+            result = verify_report_handoff(args.root, args.execution_context, args.version, args.run_id, soft=args.soft)
+            if args.route and result["report_handoff"]:
+                result.update(route_context(args.root, result["root_context"], phase="route", entry=result["entry"]))
         elif args.command == "route":
             result = route_context(args.root, args.execution_context, args.phase, args.entry, args.action)
         elif args.command == "revise":

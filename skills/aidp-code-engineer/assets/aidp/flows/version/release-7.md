@@ -203,7 +203,7 @@ if [ -z "$PUSH_AT" ] || [ "$($BE --version "$VERSION" get release_push_commit --
   $BE --version "$VERSION" set release_push_commit "$PUSH_COMMIT" release_push_at "$PUSH_AT" || exit 1
 fi
 # 现场只读分类（classify_push.py 不落盘）；仅明确 skip 才免监听，失败/缺字段 fail-closed 按正式代码
-DECISION=$(python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$BASE_REF" --head "$PUSH_COMMIT" --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("decision"))') || DECISION=watch
+DECISION=$(python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$BASE_REF" --head "$PUSH_COMMIT" --json 2>/dev/null | python3 {{AIDP_HOME}}/scripts/aidp_json.py get decision) || DECISION=watch
 CICD_SKIPPED=false
 [ "$DECISION" = "skip" ] && CICD_SKIPPED=true
 if [ "$CICD_SKIPPED" = "true" ]; then

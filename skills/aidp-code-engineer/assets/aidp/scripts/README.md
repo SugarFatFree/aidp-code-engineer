@@ -34,6 +34,8 @@
 
 `plan-validation` 按当前工作范围读取项目工具链并给出只读候选与预算预估；`revise --replace-write-set` 可安全细化工作集，原授权、实际改动和历史消耗保留。工具选择、输入证据及简短输出的配方见 `{{AIDP_HOME}}/flows/sprint-dev/verification-inputs.md`，不新增任务卡或部署报告。
 
+`verify-report-handoff --version V --run-id R --execution-context 原授权根 [--soft] [--route]` 是 report-handoff 授权的**唯一校验入口**（`/sprint-autopilot` 路由块与 R-1 铸号 `phase-3-4a.md` 共用；铸号在 LockedBaseline 内以锁内记录复验）：原正式 autopilot 根 / 记录的根路径 / 固定来源 build / target-only 权限 / 现 build 未漂移 / `live-tests` 与 `full-regression` 授权，任一不符退出码 2。`--soft` 令 run 不匹配时返回 `report_handoff=false`，`--route` 通过后附带 route 结果。
+
 ## verification_tools.py — 项目验证工具选择
 
 供 `entry_context.py` 调用 `inspect_command`、`discover_checks`、`bind_environment`，识别项目已有 lint、类型检查、编译与相关测试职责。只读 shell/容器按实际内层命令判断；可变镜像的环境探测由执行器计入预算后实跑，固定真实镜像身份，不自动拉取工具。模块只分析和绑定事实，不执行验证命令、不新增授权；语法兜底不冒充单测或完整质量验收。
@@ -300,6 +302,10 @@ AIDP 级联恒「版本内单向向下」，约定 34 补了反向清算。它�
 Phase 1「PRD 变化检测」的确定性程序。内联 bash 的常见失效是拿 `sha256sum` 的**文本行**哈希去比 baseline 里 `tracked_files` **JSON 串**的哈希——两种不可比的表示、永不相等，`SHOULD_RUN` 恒为 1、每 tick 空转。本脚本**两侧归一到同一 JSON 结构后比对**，并处理 PRD 目录不存在、时间戳比较、回写与判据同口径。
 判定顺序：无 PRD 文件 → skip(`no-prd-files`)；无 baseline/该版本无记录 → run(`no-baseline`)；`last_commit_hash` 变 → run(`new-commit`)；`tracked_files` 归一后不等 → run(`uncommitted-change`)；其余 → skip(`no-change`)。
 用法：`python3 {{AIDP_HOME}}/scripts/autopilot-prd-watch.py --version <V> [--json|--shell]` 检测（只读）；`--commit` 命中后加锁回写 `tracked_files`/`last_commit_hash`/`last_trigger_at`。
+
+## aidp_json.py — 命令/流程里的 JSON 单字段取值
+
+替代手写 `python3 -c 'import json,sys; print(json.load(sys.stdin)["x"])'`：缺字段退出码 2 并说明（手写 `.get()` 会静默打印 `None`）。`get PATH`（`.` 分隔、数字段按下标）配 `--default` / `--contains V` / `--len` / `--flag`（恰为 true 才 1）/ `--join SEP` / `--lower`；读 stdin 或 `--file`。多字段组合判断仍写小脚本，别堆在一行里。`test_aidp_json.py` 会拦截新增的手写单字段取值。
 
 ## autopilot_tick_flags.py — 两条 loop 的「本 tick 变量」解析 / 落盘 / 读回
 

@@ -71,6 +71,10 @@ class TemporaryProject(unittest.TestCase):
             "cases": [{"id": "TC-ONE", "test_files": ["test_sample.py"]}],
             "case_index": {"path": index.relative_to(self.root).as_posix(),
                            "sha256": hashlib.sha256(index.read_bytes()).hexdigest()}}), encoding="utf-8")
+        # 用例册/索引必须是已提交内容（用例校验按冻结 commit 读取，未提交的册等于不存在）。
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-qm", "cases", "--allow-empty"],
+                       check=True, capture_output=True)
         commit = subprocess.run(["git", "-C", str(self.root), "rev-parse", "HEAD"], check=True,
                                 capture_output=True, text=True).stdout.strip()
         runner = {"suffixes": [".py"], "argv": [sys.executable, "-m", "unittest", "-v", "{tests}"],

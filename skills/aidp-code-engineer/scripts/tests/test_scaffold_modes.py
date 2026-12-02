@@ -784,6 +784,26 @@ class UpgradeStateReportTest(unittest.TestCase):
                 self.assertIn(key, warnings)
                 self.assertIn(needle, warnings)
 
+    def test_reinterpretation_notes_only_for_projects_upgrading_from_below_the_start_version(self):
+        have = ("execution_policy:\n  execution_budget:\n    agents: 8\n    processes: 24\n    scanned_files: 5000\n"
+                "cicd:\n  auto_trigger: true\n")
+        def report(project_version):
+            rep = S.Report()
+            with H.TempRepo() as root:
+                S.report_config_state(root, have, rep, project_version)
+            return "\n".join(rep.warnings)
+        below_all = report("V1.1.0")
+        self.assertIn("execution_budget.agents", below_all)
+        self.assertIn("cicd.auto_trigger", below_all)
+        between = report("V1.2.0")  # 已过 auto_trigger 的 V1.2.0，仍低于 V1.2.5 的预算语义变化
+        self.assertIn("execution_budget.agents", between)
+        self.assertNotIn("cicd.auto_trigger", between)
+        for already_new in ("V1.2.5", "V1.2.6"):  # 已在新版本上的项目：--force 重复升级不再重复告警
+            warnings = report(already_new)
+            self.assertNotIn("含义自", warnings, already_new)
+        self.assertIn("execution_budget.agents", report(None))  # 原版本未知：保守出示
+        self.assertIn("execution_budget.agents", report("not-a-version"))
+
     def test_inline_budget_and_guard_state_are_reported_without_changing_config(self):
         with H.TempRepo() as root:
             config = root / "memory/aidp-config.yaml"
@@ -1277,16 +1297,12 @@ class MemoryBodyConflictTest(unittest.TestCase):
 
 class BranchPolicyTest(unittest.TestCase):
     def setUp(self):
-        # 使用最新配置真源，不要求为这组定向测试先修改仓库 bundle。
+        # 随包模板必须就是最新配置真源的渲染结果（镜像一致时恒成立）；不再把 CONFIG_TPL_REL 补丁成越出
+        # 受管边界的绝对路径——生产里它始终是相对路径，snapshot_config_template 的包含性检查必须保持严格。
         from mirror_to_bundle import render_config_tpl
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        template = Path(directory.name) / "config.tpl"
-        template.write_text(render_config_tpl((H.REPO / "memory/aidp-config.yaml").read_text(
-            encoding="utf-8")), encoding="utf-8")
-        patch = mock.patch.object(L, "CONFIG_TPL_REL", str(template))
-        patch.start()
-        self.addCleanup(patch.stop)
+        want = render_config_tpl((H.REPO / "memory/aidp-config.yaml").read_text(encoding="utf-8"))
+        have = (L.SKILL_DIR / L.CONFIG_TPL_REL).read_text(encoding="utf-8")
+        self.assertEqual(have, want, "随包 aidp-config.yaml.tpl 落后于 memory/aidp-config.yaml，先跑 mirror_to_bundle.py")
 
     def options(self, mode="init", policy=None):
         return Namespace(mode=mode, agent="claude", user="alice", json=True,
@@ -3657,6 +3673,57 @@ class VerifyIsolationTest(unittest.TestCase):
             (root / "docs/plans/V0.1.0").rmdir() if not any((root / "docs/plans/V0.1.0").iterdir()) else None
             H.run_script("verify.py", root, "V0.1.0", "tester", "--no-guards", check=False)
             self.assertTrue((root / "docs/plans/V0.1.0").is_dir(), "当前版本 × 本机开发者仍发现即修")
+
+
+class MemoryFreshnessVerifyTest(unittest.TestCase):
+    """同版本 fill 不刷新记忆正文；verify 只读地提示模板已变而项目记忆还停在旧合并基线。"""
+
+    def verify_text(self, root):
+        return H.run_script("verify.py", root, "V0.1.0", "tester", "--no-guards", "--read-only", check=False).stdout
+
+    def test_stale_merge_baseline_warns_without_touching_files(self):
+        with H.TempRepo() as root:
+            scaffold(root, "--version", "V0.1.0", "--agent", "claude")
+            self.assertNotIn("合并基线与当前脚手架模板指纹不一致", self.verify_text(root))
+            ledger = root / ".aidp-user-fillable.json"
+            data = json.loads(ledger.read_text(encoding="utf-8"))
+            self.assertIn("template:main-memory", data)
+            data["template:main-memory"] = "0" * 64  # 模拟：项目上次合并时的模板不同于现在的模板
+            ledger.write_text(json.dumps(data), encoding="utf-8")
+            memory_before = (root / "AGENTS.md").read_bytes() if (root / "AGENTS.md").exists() else (root / "CLAUDE.md").read_bytes()
+            ledger_before = ledger.read_bytes()
+            text = self.verify_text(root)
+            self.assertIn("合并基线与当前脚手架模板指纹不一致", text)
+            self.assertIn("upgrade --force", text)
+            after = (root / "AGENTS.md").read_bytes() if (root / "AGENTS.md").exists() else (root / "CLAUDE.md").read_bytes()
+            self.assertEqual(memory_before, after, "verify 只提示，不得改记忆文件")
+            self.assertEqual(ledger_before, ledger.read_bytes())
+            # 同版本 fill：upgrade 自己也要说清“记忆正文没刷新、要加 --force”，不能只靠 verify
+            upgraded = scaffold(root, "--mode", "upgrade", "--agent", "claude")
+            self.assertTrue(any("同版本 fill 不刷新记忆正文" in w for w in upgraded.get("warnings", [])), upgraded.get("warnings"))
+            self.assertEqual(memory_before, (root / "AGENTS.md").read_bytes() if (root / "AGENTS.md").exists() else (root / "CLAUDE.md").read_bytes())
+
+
+class VerifyHintsUseRealRuntimeHomeTest(unittest.TestCase):
+    """下游安装后没有 .aidp/：修复提示必须写真实运行根，照写死的路径去找会找不到。"""
+
+    def test_missing_script_hint_names_the_installed_runtime_home(self):
+        with H.TempRepo() as root:
+            scaffold(root, "--version", "V0.1.0", "--agent", "claude")
+            home = ".claude"
+            self.assertTrue((root / home / "scripts").is_dir())
+            self.assertFalse((root / ".aidp").exists())
+            name = V.REQUIRED_SCRIPTS[0]
+            (root / home / "scripts" / name).unlink()
+            out = H.run_script("verify.py", root, "V0.1.0", "tester", "--no-guards", "--read-only", check=False).stdout
+            self.assertIn(f"缺失脚本: {home}/scripts/{name}", out)
+            self.assertNotIn(f"缺失脚本: .aidp/scripts/{name}", out)
+
+    def test_guard_fix_hints_use_the_runtime_home_helper(self):
+        with H.TempRepo() as root:
+            scaffold(root, "--version", "V0.1.0", "--agent", "claude")
+            self.assertEqual(V._home_rel(root), ".claude")
+        self.assertEqual(V._home_rel(H.REPO_ROOT if hasattr(H, "REPO_ROOT") else Path(__file__).resolve().parents[4]), ".aidp")
 
 
 class MigrateTest(unittest.TestCase):

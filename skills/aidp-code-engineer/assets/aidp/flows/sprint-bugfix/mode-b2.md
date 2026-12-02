@@ -53,9 +53,9 @@ python3 {{AIDP_HOME}}/scripts/execution_policy.py require-action --root . \
    `/sprint-requirements {version} --execution-context "$EXECUTION_CONTEXT" --ledger-cascade [--unattended]` 编排 → **就地改** `01_研发需求.md`。
    ⚠️ 级联的**最上游一层**；漏它即命中约定 22 的典型漏项「只补了详细设计、把需求与自测用例留在旧口径」。
 3. **设计**：经 `/sprint-design {version} --execution-context "$EXECUTION_CONTEXT" --ledger-cascade --scale={档位} [--unattended]` 编排（增量 prompt 驱动 `dev-logic-architect` 做根因分析 + 派生设计）→ **就地改** `docs/design/detail/{version}/` 下的 `01_详细设计.md`·`02_数据库设计.md`·`03_接口设计.md`（按实际范围）。⛔ **不直调 SKILL、⛔ 不新建 `NN_<业务主题>.md` 分册**（落点门 `check_cascade_landing.py` 见到新建 NN_ 即判 exit 1）
-4. 如有架构级变更 → 按 `/sprint-design` Step 4.1–4.3 由 **Architect Agent** 增量更新 `docs/architecture/{技术选型,架构约束}.md`；**同时按 CLAUDE.md 约定 8「ADR 必记」追加架构决策记录到 `memory/systemPatterns.md`**（记录：决策点、上下文、替代方案、影响范围、回归路径）
+4. 如有架构级变更 → 按 `/sprint-design` Step 4.1–4.3 由 **Architect Agent** 增量更新 `docs/architecture/{技术选型,架构约束}.md`；**同时按 `reference/core-conventions.md` 约定 8「ADR 必记」追加架构决策记录到 `memory/systemPatterns.md`**（记录：决策点、上下文、替代方案、影响范围、回归路径）
 5. 如新增/变更表 → 追加到 `memory/databaseBaseline.md` + 新增 `docs/deployment/{version}/sql/增量/{NN}_<中文名>.sql`（序号续当前版本最大序号 +1；99_ 保留给回滚；详见 /sprint-design Step 3）
-6. **研发执行计划**：如影响后续 Sprint 任务 → 经 `/sprint-plan {version} --execution-context "$EXECUTION_CONTEXT" --ledger-cascade --scale={档位} [--unattended]` 编排 → **就地改** `01_研发执行计划.md`（⛔ **不直调 `dev-execution-planner`**——会绕过 `/sprint-plan` Step 1.5 三脚本回检 / 1.6 SQL 路径回写 / 2 关联文档注入；⛔ 不新建分册；也不能挂 `/sprint-design`——它不产计划）
+6. **研发执行计划**：如影响后续 Sprint 任务 → 经 `/sprint-plan {version} --execution-context "$EXECUTION_CONTEXT" --ledger-cascade --scale={档位} [--unattended]` 编排 → **就地改** `01_研发执行计划.md`（⛔ **不直调 `dev-execution-planner`**——会绕过 `/sprint-plan` Step 1.5 脚本回检 / 1.6 SQL 路径回写 / 2 关联文档注入；⛔ 不新建分册；也不能挂 `/sprint-design`——它不产计划）
 7. **★ L4 自测用例**：经 `/sprint-selftest {version} --execution-context "$EXECUTION_CONTEXT" --ledger-cascade --scale={档位} [--unattended]` → **就地改**既有用例册（⛔ 不得跳过，bug 修复恰是最该产回归用例的场景）
 8. **刷 `00_索引.md` 生成时间**（主文档动了、索引时间戳就该动；⛔ 不登记「类型=补充」——本路径不产分册）
 

@@ -144,7 +144,7 @@ python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install                       # 
 | `--role <name>` | all | 只用指定角色登录测，不轮所有 user_roles |
 | `--skip-login` | 关 | 跳过登录，仅测无需登录的页面（适合登录页 / 注册页 / 公开页）|
 | `--select <mode>` | `all` | **执行选集（深度维度）**：`all` 全量 / `smoke` 仅 P0（上游把 P0 定义为「核心功能正向(冒烟)」）/ `regression` 仅带 `[回归]` 标记的用例。在清单范围内透传给 `tasks_state.py init --select`（目录输入必须带清单或 `--select`，否则 rc=2），**复用既有优先级与回归标记、不新造标签**。仅真实版本全量委派时all=当前冻结清单全部；独立目标不扩围 |
-| `--free-scan` | 关 | ★ **自由巡检**：全部模块用例跑完后，对「菜单可达但本轮无用例覆盖」的页面逐个导航 + 拉运行时错误（用例集永远穷举不了页面，这类页面的接口 500 / JS 报错否则完全测不出）。透传 run-context `free_scan=true`；页数上限 `free_scan_max_pages`（默认 20，超限**不静默截断**、由 SKILL 单写一条 block 巡检项列明被跳过页面）。巡检项以 `entry_kind="free-scan"` + `case_id` 前缀 `运行时-` 落 results，**不计入用例统计、不自动记 bug**，单列报告 §2.6 由人确认后再转 bug（口径见 SKILL） |
+| `--free-scan` | 关 | ★ **自由巡检**：全部模块用例跑完后，对「菜单可达但本轮无用例覆盖」的页面逐个导航 + 拉运行时错误（范围口径以 SKILL `execution-methodology.md` 12.3 为准：`observe` 可达入口清单 − 已覆盖集合；用例集穷举不了页面，这类页面的接口 500 / JS 报错否则测不出）。透传 run-context `free_scan=true`；页数上限 `free_scan_max_pages`（默认 20，超限**不静默截断**、由 SKILL 单写一条 block 巡检项列明被跳过页面）。巡检项以 `entry_kind="free-scan"` + `case_id` 前缀 `运行时-` 落 results，**不计入用例统计、不自动记 bug**，单列报告 §2.6 由人确认后再转 bug（口径见 SKILL） |
 | `--capture-warnings` | 关 | 记录 `severity=P3` 的告警类运行时错误（框架废弃警告 / devtools 提示）。默认关——它们不改变 pass/fail，恒记录会让每条用例挂一串 P3、显著抬高报告体积与 token。透传 run-context `capture_warnings=true`；**P1/P2 恒记录，不受本开关影响** |
 | `--skip-mcp-check` | 关 | 跳过 chrome-devtools-mcp 检测（无意义，命令会退出，仅供 debug）|
 | `--reset-chrome-ip` | 关 | 删项目根 `.mcp.json` 的 `chrome-{git_user}` 条目，重收 |

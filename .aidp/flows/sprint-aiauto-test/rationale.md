@@ -496,7 +496,7 @@ Phase 3.3 才写 `aiauto_tested_at`。位于它**之前**的门若裸 `exit 1`�
 | `probe-timeout` | 环境类 | 新部署；或环境类自动复探到期放行（`autopilot_unfreeze.py --env-reprobe`：冻结后 20min × 2^n、单次间隔封顶 4h、最多 10 次，用尽转人工）|
 | `deploy-unreachable` | 环境类 | 同上 |
 | `chrome-unavailable` | 环境类 | 同上 |
-| `pipeline-unknown` | 环境类 | 同上（流水线对照表变化后复探即可能唯一命中）|
+| `pipeline-unknown` | 环境类 | 同上（流水线对照表变化后复探即可能唯一命中）；`memory/aidp-config.yaml` 在冻结后被改动则**立即**复探，不等退避间隔 |
 | `cicd-run-vanished` | 环境类 | 同上 |
 | `cicd-unreachable` | 环境类 | 同上（CICD 平台不可达 / 触发或重试被平台拒绝；按 `cicd_unreachable_streak` 连续 3 次才冻结）|
 | `cicd-cli-unavailable` | 环境类 | 同上（CICD 提供方 CLI 未安装 / 未登录 / 凭据失效；按 `cicd_cli_fail_streak` 连续 3 次才冻结；装好或重新登录后复探即放行）|
@@ -509,7 +509,7 @@ Phase 3.3 才写 `aiauto_tested_at`。位于它**之前**的门若裸 `exit 1`�
 | `manifest-missing` | 配置类 | 待测版本无可信测试委派/清单缺失（`aidp_scheduler.py` 的 tick-check 标记 `aiauto_blocked_reason=manifest-missing@V`，开发链路达阈冻结）。恢复证据 = 测试委派重新可核验（`test_handoff_context` 通过）。⛔ 不认心跳（测试链路每 tick 都刷）也不认 mtime |
 | `budget-exhausted` | 交接类 | 根任务执行预算耗尽（`budget.json` 的 `exhausted` 事实经 tick-check 冻结）。仅用户经 `autopilot_unfreeze.py --renew-budget`（user-text 真实来源 + 新绝对上限）续额且覆盖耗尽项后自动解冻；⛔ `--manual` 不重置预算，探针也不认心跳/新部署 |
 | `unconverged` | 收敛类 | 新部署 或 人工 |
-| `plan-transient` | 收敛类 | **HEAD 变更**（有人推了新提交 ⇒ 具备重试价值）或 人工。`/version` 规划因**派发失败 / 网络抖动 / 超时**等瞬态原因未走完时用它，⛔ 别再回落 `release-blocked`——那是交接类、仅人工，把一次重试就能过去的事钉成必须人来救，而 `needs_human_reason` 还会把人指向一份根本没有 Critical 的审计报告 |
+| `plan-transient` | 环境类 | **环境类自动复探到期放行**（`--env-reprobe`：冻结后 20min × 2^n、封顶 4h、最多 10 次，用尽转人工）；或 **HEAD 变更**（有人推了新提交）或 人工。⛔ 不能只认 HEAD 变更：7×24 夜间无人提交，规划期 30 分钟以上的模型/网络故障会让版本永久停摆。`/version` 规划因**派发失败 / 网络抖动 / 超时**等瞬态原因未走完时用它，⛔ 别再回落 `release-blocked`——那是交接类、仅人工，把一次重试就能过去的事钉成必须人来救，而 `needs_human_reason` 还会把人指向一份根本没有 Critical 的审计报告 |
 | `release-blocked` | 交接类 | **仅人工**（发布期验收阻塞，须人清 P0 后重跑发布）|
 | `audit-critical` | 交接类 | **仅人工**（累进路径增量审计检出 Critical，须人裁决 + 回对应 SKILL 补齐文档后重跑；无任何自动信号能证明它已解决）|
 | `handoff-exhausted` | 交接类 | 仅人工 |

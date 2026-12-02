@@ -472,8 +472,8 @@ autopilot 现有熔断（`dev_fail_streak` / `probe_fail_streak` / `test_loop_mi
 
 ## check_convention_dup.py — 核心约定「主行双写」护栏（确定性）
 
-核心约定二分落点的守卫：**决策要点主行**只许在**主行文件**「核心约定」段（常驻上下文、唯一权威），`{{AIDP_HOME}}/reference/约定细则-N.md` 只放该条的**子项 / Why / 示例**。分片一旦原样复制主行就形成双写——两处各自演进悄悄漂移、"见约定 N"以哪份为准全靠猜（典型：同一约定两处文本已不同）。脚本从主行取**首句探针**（切到首个句末标点、不足 40 字符则续取），与各细则分片**归一化**（去 `*`、折叠空白）后子串匹配；`### 约定 N — …` 小节标题行**排除**在扫描面外（标题是分片的自解释锚点、取自主行粗体标题，属保留项）。
-★ **主行文件按形态探测**：先取「核心约定」正文所在的项目记忆文件（`AGENTS.md`，Claude Code 单独使用时为 `CLAUDE.md`；`CLAUDE.md` 仅为 `@AGENTS.md` 薄壳时取 `AGENTS.md`）。写死单一文件名会让另一形态的项目 **100% SKIP、exit 0**——那是假通过而非不适用。
+核心约定二分落点的守卫：**决策要点主行**只许在**主行文件**（`reference/core-conventions.md`，唯一权威；旧安装回退到项目记忆文件的「核心约定」段），`{{AIDP_HOME}}/reference/约定细则-N.md` 只放该条的**子项 / Why / 示例**。分片一旦原样复制主行就形成双写——两处各自演进悄悄漂移、"见约定 N"以哪份为准全靠猜（典型：同一约定两处文本已不同）。脚本从主行取**首句探针**（切到首个句末标点、不足 40 字符则续取），与各细则分片**归一化**（去 `*`、折叠空白）后子串匹配；`### 约定 N — …` 小节标题行**排除**在扫描面外（标题是分片的自解释锚点、取自主行粗体标题，属保留项）。
+★ **主行文件按形态探测**：先取运行根的 `reference/core-conventions.md`；旧安装才回退到「核心约定」正文所在的项目记忆文件（`AGENTS.md`，Claude Code 单独使用时为 `CLAUDE.md`；`CLAUDE.md` 仅为 `@AGENTS.md` 薄壳时取 `AGENTS.md`）。写死单一文件名会让另一形态的项目 **100% SKIP、exit 0**——那是假通过而非不适用。
 另报**主行超长**（> 600 字符，JSON `overlong[]`，WARN、不进退出码）：主行只留决策要点 + 详规指针，Why / 实证 / 回检细节放细则分片或 `rules/*.md`。
 用法：`python3 {{AIDP_HOME}}/scripts/check_convention_dup.py [--root <仓库根>] [--json]`。退出码：`0`=无重复（或不适用）/ `1`=检出重复 / `2`=用法或读取错误。JSON 带 `skip_kind` 区分跳过原因（`not-aidp` / `no-conventions` / `no-detail-fragments`）。
 **执行链入口** = `verify.py::check_convention_main_line_dup`（三模式末尾 + `aidp-compliance` Agent 都会跑到）；`no-conventions` 报 WARN、其余跳过报 INFO 并说明原因。

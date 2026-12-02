@@ -61,6 +61,16 @@ def _contract_root(root: Path) -> Path:
     return homes.get("shared", homes.get("claude", root / ".aidp"))
 
 
+def _home_rel(root: Path, template: bool = False) -> str:
+    """修复提示里的运行根真实名：模板仓库是 .aidp，下游是 .claude / .agents（没有 .aidp/，照写死的路径找不到）。"""
+    if template:
+        return ".aidp"
+    try:
+        return _contract_root(root).relative_to(root).as_posix() or ".aidp"
+    except ValueError:
+        return ".aidp"
+
+
 def _contract_path(root: Path, relative: str, template: bool = False) -> Path:
     if not template and relative.startswith(".aidp/"):
         return _contract_root(root) / relative[len(".aidp/"):]
@@ -280,13 +290,13 @@ REQUIRED_DOCS_INIT = ("README.md", "00_AIDP范式主文档.md", "01_初始化输
 def check_files(root: Path, template: bool, r: VerifyResult):
     for name in REQUIRED_SCRIPTS:
         if not _contract_path(root, f".aidp/scripts/{name}", template).is_file():
-            r.error(f"缺失脚本: .aidp/scripts/{name}")
+            r.error(f"缺失脚本: {_home_rel(root, template)}/scripts/{name}")
     if not _contract_path(root, ".aidp/hooks/autopilot-stop-guard.py", template).is_file():
-        r.error("缺失 hook: .aidp/hooks/autopilot-stop-guard.py")
+        r.error(f"缺失 hook: {_home_rel(root, template)}/hooks/autopilot-stop-guard.py")
     if not _contract_path(root, ".aidp/hooks/pretool-guard.py", template).is_file():
-        r.warn("缺失 hook: .aidp/hooks/pretool-guard.py（入口协议 / 测试范围 PreToolUse 护栏；升级后补齐）")
+        r.warn(f"缺失 hook: {_home_rel(root, template)}/hooks/pretool-guard.py（入口协议 / 测试范围 PreToolUse 护栏；升级后补齐）")
     if not _contract_path(root, ".aidp/agents/aidp-compliance.md", template).is_file():
-        r.warn("缺失合规 Agent: .aidp/agents/aidp-compliance.md")
+        r.warn(f"缺失合规 Agent: {_home_rel(root, template)}/agents/aidp-compliance.md")
     for name in REQUIRED_DOCS_INIT:
         if not (root / "docs/init" / name).is_file():
             r.error(f"缺失范式文档: docs/init/{name}")
@@ -363,13 +373,32 @@ def check_memory_file(root: Path, r: VerifyResult):
         c = L.read_text(root / "CLAUDE.md")
         if not L.is_shell(c):
             r.error("AGENTS.md 与 CLAUDE.md 同时承载正文（两份正文会漂移）；CLAUDE.md 应为一行 `@AGENTS.md` 薄壳"
-                    " → 跑 `python3 .aidp/scripts/agent_sync.py`")
+                    f" → 跑 `python3 {_home_rel(root)}/scripts/agent_sync.py`")
     for heading in ("## 当前状态", "核心约定"):
         if heading not in text:
             r.error(f"{mf} 缺少必需区域「{heading.strip('# ')}」")
     if L.CUSTOM_HEADING not in text:
         r.note(f"{mf} 无「项目自定义」段（项目特有约定建议写在该段，升级时保留）")
     r.note(f"项目记忆文件 = {mf}（Agent：{','.join(agents)}，来源 {env.get('source')}）")
+
+
+def check_memory_freshness(root: Path, r: VerifyResult):
+    """记忆正文新鲜度（只提示，不改文件）：同脚手架版本下契约正文变了，普通 upgrade（fill）不会刷新记忆正文。
+
+    账本 `template:main-memory` 记的是项目记忆上次合并时所用模板的指纹；与当前脚手架模板指纹不同，
+    说明模板正文在那之后变过，而 fill 分支只补缺失文件、不重合并受管部分 → 项目拿不到新规则。
+    """
+    recorded = L._uf_load(root).get("template:main-memory")
+    template = L.SKILL_DIR / L.MEMORY_TPL_REL
+    if not recorded or not template.is_file():
+        return  # 无合并基线（未装/手写记忆）：形态检查另有提示，不在此重复
+    if recorded != L.sha256(template.read_bytes()):
+        queued = "；改写队列未清空，先处理队列再升级" if L.queue_entries(root) else ""
+        r.warn("项目记忆正文的合并基线与当前脚手架模板指纹不一致（模板在上次合并后变更，或本机脚手架版本与项目安装版本不同）；"
+               "普通 upgrade（fill）不会刷新记忆正文 → 确认脚手架版本后跑 `aidp-code-engineer upgrade --force`"
+               "（受管部分三方合并，保留「项目自定义」段与状态值），再核对差异" + queued)
+    else:
+        r.note("项目记忆正文与当前脚手架模板的合并基线一致")
 
 
 def _link_points_into_aidp(root: Path, path: Path) -> bool:
@@ -449,8 +478,9 @@ def check_agent_adapters(root: Path, mode_override, r: VerifyResult):
         return
     if p.returncode == 1:
         acts = [f"{a['op']} {a['path']}" for a in data.get("actions") or []]
-        r.error(f"Agent 适配层与 .aidp/ 漂移 {len(acts)} 处：{_head(acts)}"
-                f" → 跑 `python3 .aidp/scripts/agent_sync.py --mode {mode}`")
+        home = _home_rel(root)
+        r.error(f"Agent 适配层与 {home}/ 漂移 {len(acts)} 处：{_head(acts)}"
+                f" → 跑 `python3 {home}/scripts/agent_sync.py --mode {mode}`")
     elif p.returncode == 0:
         r.note(f"Agent 适配层一致（{','.join(data.get('agents') or [])}，mode={mode}）")
     else:
@@ -887,7 +917,7 @@ def check_scripts_readme_coverage(root: Path, r: VerifyResult):
         return
     missing = sorted(p.name for p in d.glob("*.py") if p.name not in text)
     if missing:
-        r.warn(f".aidp/scripts/README.md 漏登 {len(missing)} 个脚本：{_head(missing, 8, '、')}")
+        r.warn(f"{_home_rel(root)}/scripts/README.md 漏登 {len(missing)} 个脚本：{_head(missing, 8, '、')}")
 
 
 def check_flow_slice_size(root: Path, r: VerifyResult):
@@ -1088,7 +1118,7 @@ def _make_guard(name, script, label, keys, default, extra, applicable_key):
                 if lv == "WARN" and script in WARN_AS_INFO:
                     lv = "INFO"
                 buckets[lv].append(it)
-        fix = f" → `python3 .aidp/scripts/{script}.py{' ' + ' '.join(extra) if extra else ''}` 看详情"
+        fix = f" → `python3 {_home_rel(root)}/scripts/{script}.py{' ' + ' '.join(extra) if extra else ''}` 看详情"
         if buckets["ERROR"]:
             r.error(f"{label}：{len(buckets['ERROR'])} 处不通过（{_head(map(_loc, buckets['ERROR']))}）{fix}")
         if buckets["WARN"]:
@@ -1118,7 +1148,7 @@ def check_design_goals(root: Path, r: VerifyResult):
     errs = data.get("errors") or []
     if errs:
         r.error(f"设计目标棘轮未通过（{len(errs)} 项）：{_head(str(e.get('anchor')) for e in errs)}"
-                f" → 确因需求变化改目标后由人跑 `python3 .aidp/scripts/check_design_goals.py --update-baseline`")
+                f" → 确因需求变化改目标后由人跑 `python3 {_home_rel(root)}/scripts/check_design_goals.py --update-baseline`")
     else:
         r.note(f"设计目标 {data.get('goals', 0)} 条：指纹与 baseline 一致")
 
@@ -1137,7 +1167,7 @@ def check_cicd_watch_selftest(root: Path, r: VerifyResult):
         return
     bad = [c.get("case") for c in (data.get("cases") or []) if not c.get("ok")]
     if bad:
-        r.error(f"cicd_watch.py 自检未通过：{_head(bad, 3)} → `python3 .aidp/scripts/cicd_watch.py --selftest`")
+        r.error(f"cicd_watch.py 自检未通过：{_head(bad, 3)} → `python3 {_home_rel(root)}/scripts/cicd_watch.py --selftest`")
     else:
         r.note(f"cicd_watch 离线自检通过（{len(data.get('cases') or [])} 项）")
 
@@ -1358,6 +1388,7 @@ def main(argv=None) -> int:
         check_template_memory(root, r)
     else:
         check_memory_file(root, r)
+        check_memory_freshness(root, r)
     if template:
         r.note("模板项目不携带 Agent 适配层（.claude/.codex/.dsh/.agents 由脚手架在下游按实际 Agent 生成）")
     else:

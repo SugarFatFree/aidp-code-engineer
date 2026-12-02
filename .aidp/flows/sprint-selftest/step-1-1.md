@@ -25,7 +25,7 @@
 > ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 > ```
 
-使用 `Skill` 工具调用 `dev-manual-testcase`，由 skill 自主完成研发自测方案 + 自测用例生成 + 内置多维度独立 Agent 检查 + 当前有效qr_level内的最低生成自检，不额外启动未授权语义QR。**SKILL 内规则为单一信源**，命令端按 CLAUDE.md 约定 21 不复述、不修改，仅做编排和项目级补充。
+使用 `Skill` 工具调用 `dev-manual-testcase`，由 skill 自主完成研发自测方案 + 自测用例生成 + 内置多维度独立 Agent 检查 + 当前有效qr_level内的最低生成自检，不额外启动未授权语义QR。**SKILL 内规则为单一信源**，命令端按 `reference/core-conventions.md` 约定 21 不复述、不修改，仅做编排和项目级补充。
 
 > 详细规则查 `{{AIDP_HOME}}/skills/dev-manual-testcase/SKILL.md`；命令端只负责传入路径上下文 + 输出位置 override。
 

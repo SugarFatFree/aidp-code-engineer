@@ -45,14 +45,14 @@ Step 0: ★ UI 视觉来源判定 + L1/L2 二层分级
           - **交互式（默认，用户在场）**：用 `AskUserQuestion` 询问用户："直接对齐原型(C) / 参考原型 + UI 规范优化(D)"二选一，**禁止 Agent 自行决策**
           - **★ `--unattended`（autopilot `/loop` 无人值守；GAP 兜底）**：**绝不弹窗**——读 PRD `autopilot_decisions.visual_baseline` **预声明消费**（`prototype-only`→C、`optimize-with-uispec`→D、`mockup-strict`→按情形 A）。这是**用户在 PRD 里预先显式选定**（非 Agent 自行决策，仍满足约定 4「C/D 用户显式选」），结果记入 Sprint UI 基线；PRD 未声明该字段 → 保守默认 C（直接对齐原型、不做 UI 规范再创作）+ 终端 WARN 提示补声明
   - 判定结果写入当前 Sprint UI 规范作为基线
-  - ★ **视觉对齐 L1/L2 二层分级（详见 CLAUDE.md 约定 4）**：
+  - ★ **视觉对齐 L1/L2 二层分级（详见 `reference/core-conventions.md` 约定 4）**：
       • **L1 大体页面样式（必须严格对齐 — 偏差 Critical）**：容器/版心、颜色 token（主色/品牌色/文字色/警告/成功/危险）、字号 h1~caption 体系、间距体系、圆角等级、阴影等级、字体、必须出现的元素 — 误差 ≤ 2px / 一阶色阶
       • **L2 组件内部细节（项目组件默认 — 偏差 Important 可非阻断 loop 推进，但验收仍不通过，仅 L1 偏差 Critical 强阻塞）**：表单类（el-input/select/checkbox/radio/date-picker/cascader/...）/ 反馈类（el-message/notification/dialog/drawer/popover/tooltip）/ 展示类（el-tag/badge/progress/card/skeleton/alert）/ 导航类（el-pagination/tabs/breadcrumb/steps/menu）的下拉箭头/日历视觉/弹窗动画/Tag 圆角/Progress 样式 — 项目组件默认实现，不强行覆写
       • **L2 主题 token 仍受 L1 约束**：`<el-tag type="success">` 的绿色 从 L1 体系取项目品牌绿，不用 Element Plus 默认浅绿；通过 `theme/variables.scss` / `--el-color-*` 统一覆写
       • **图标缺失**：原型用了项目图标库没有的图标款 → 拉 SVG 入 `src/assets/icons/`（详见 frontend.md 核心原则 10 配套流程），禁止为单图标引入完整图标库
       • **不确定时默认归 L1**（保守，避免视觉漂移）
       • `/sprint-test` `code-verification-loop`「代码质量」维度子项「视觉还原」按 L1/L2 分级回检：L1 偏差 Critical 强阻塞回 `/sprint-bugfix`；L2 偏差 Important 可非阻断 loop 推进，但验收仍不通过
-  - ★ **字段/列裁剪三件套（详见 CLAUDE.md 约定 4）**：原型可见的列表列/表单字段，若因接口不支持需裁剪/改名/被接口字段覆盖 → 禁止静默删除，必须 ① 在研发需求登记「原型字段→处置」对照表 ② 经产品确认（C/D 决策门）③ 触发约定 22 级联（统一走末段 Step X.0.0）。本 Step 仅做事前门提示，规则单一信源在约定 4，不复述
+  - ★ **字段/列裁剪三件套（详见 `reference/core-conventions.md` 约定 4）**：原型可见的列表列/表单字段，若因接口不支持需裁剪/改名/被接口字段覆盖 → 禁止静默删除，必须 ① 在研发需求登记「原型字段→处置」对照表 ② 经产品确认（C/D 决策门）③ 触发约定 22 级联（统一走末段 Step X.0.0）。本 Step 仅做事前门提示，规则单一信源在约定 4，不复述
 Step 0.3: ★ 设计令牌落地门（情形 B/C 必过 — 约定 4「情形 B/C 设计令牌提取铁律」；先令牌、后写页面）
   - **仅情形 B/C 触发**（无高保真、对齐原型）；情形 A/D 走高保真、本门退化为"从高保真核对 token"。
   - **① 取设计令牌**：读 `docs/design/detail/{version}/NN_设计令牌.md`（UI Agent 流程 A Step 4 已产出；`NN` 实际续编序号、见详细设计 `00_索引.md`，兼容历史裸名 `设计令牌.md`）→ **缺失则由 Frontend Agent 现场从原型 `code/` 提取补出**（主色/辅助色/文字色/背景色 + 字号阶梯/行高 + 间距刻度/圆角/阴影 + 字体，逐项标原型来源）。

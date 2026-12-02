@@ -217,7 +217,7 @@ echo "✅ 目录骨架核验通过（由 Phase 0 脚手架产出）"
 **Step 4.3：回填 AGENTS.md 的「当前状态」区**
 
 ⛔ **本文件不由本步生成**：Phase 0 的 `scaffold.py::sync_memory_file` 已 create-if-missing 从
-`AGENTS.md.tpl` 渲染出完整文件（核心约定 + Agent 路由 + reference/rules 指针）。照字面"生成"
+`AGENTS.md.tpl` 渲染出完整文件（会话入口 + 授权 + 当前状态 + 指向 `reference/core-conventions.md` / `task-routing.md` 的指针 + 「项目自定义」段）。照字面"生成"
 = 用手写近似版覆盖它，让主入口失去确定性生产者。路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取（只用 Claude Code 时为 `CLAUDE.md`）。
 
 本步**只定点回填**「当前状态」区的 `{version}` / `{user}` 两个字段，⛔ 不重写正文任何其他部分。

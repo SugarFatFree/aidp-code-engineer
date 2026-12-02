@@ -78,7 +78,7 @@
 
 | 想知道 | 去哪 |
 | :- | :- |
-| 项目全局规范 / 41 条核心约定 | 项目记忆文件（`AGENTS.md`，Claude Code 下为 `CLAUDE.md`） |
+| 项目全局规范 / 41 条核心约定 | `{{AIDP_HOME}}/reference/core-conventions.md`（项目记忆文件 `AGENTS.md` / `CLAUDE.md` 只放入口指针） |
 | 代码向详规（注释/目录/复杂度/Mock/死代码/运行时验证纪律） | `{{AIDP_HOME}}/rules/code.md`（编辑 `code/**` 时自动加载） |
 | 前端 UI 三层对齐 / 设计令牌 / L1·L2 分级 | `{{AIDP_HOME}}/rules/frontend.md` |
 | 后端热刷新 / DI 可解析性 | `{{AIDP_HOME}}/rules/backend.md` |

@@ -987,8 +987,12 @@ def _retire_config_keys(have: str, previous: str, incoming: str):
     return "".join(line for i, line in enumerate(lines) if i not in cut), removed, review
 
 
-def report_config_state(root: Path, have: str, rep: Report):
-    """只读核对语义变化、未知键与护栏关闭开关；复用运行解析器，兼容内联映射。"""
+def report_config_state(root: Path, have: str, rep: Report, project_version=None):
+    """只读核对语义变化、未知键与护栏关闭开关；复用运行解析器，兼容内联映射。
+
+    语义变化提示只对「项目升级前的脚手架版本低于该项起始版本」出示（原版本未知时保守出示），
+    已在新版本上的项目每次 --force 升级不再重复告警。
+    """
     data = aidp_config._parse(have)
     if not isinstance(data, dict):
         rep.warn("配置无法解析，未能核对配置键及护栏开关；请检查 memory/aidp-config.yaml，原文已保留")
@@ -997,7 +1001,7 @@ def report_config_state(root: Path, have: str, rep: Report):
         rep.warn("配置核对：" + warning)
     for path, since, note in L.CONFIG_KEY_REINTERPRETED:
         value = aidp_config._dig(data, ".".join(path))
-        if value is not None and value != "":
+        if value is not None and value != "" and L.config_note_applies(project_version, since):
             rep.warn(f"配置键 {'.'.join(path)} 的含义自 {since} 起变化（值已保留）：{note}")
     off = []
     for path in L.GUARD_OFF_CONFIG_KEYS:
@@ -1010,7 +1014,7 @@ def report_config_state(root: Path, have: str, rep: Report):
 
 
 def sync_config(root: Path, ctx: dict, rep: Report, bk: "Backup", agents=("claude",),
-                branch_policy=None, previous_template=None):
+                branch_policy=None, previous_template=None, project_version=None):
     aidp_config.validate_branch_policy(branch_policy)
     tpl = L.render((L.SKILL_DIR / L.CONFIG_TPL_REL).read_text(encoding="utf-8"), ctx)
     tpl = tpl.replace("{{AIDP_HOME}}", runtime_home_for(agents))
@@ -1062,7 +1066,7 @@ def sync_config(root: Path, ctx: dict, rep: Report, bk: "Backup", agents=("claud
             if removed:
                 detail.append("清理未修改的退休配置键：" + "、".join(removed))
             rep.act("update", "memory/aidp-config.yaml", "；".join(detail))
-        report_config_state(root, have, rep)
+        report_config_state(root, have, rep, project_version)
     save_branch_policy(root, branch_policy, rep, bk, backup=existed)
 
 
@@ -1199,6 +1203,10 @@ def sync_memory_file(root: Path, agents, ctx: dict, decision: str, was_aidp: boo
     is_aidp = L.looks_like_aidp_body(bodies[body_file])
     if is_aidp:
         if was_aidp and decision != "overwrite":
+            recorded = L._uf_load(root).get("template:main-memory")
+            if recorded and recorded != L.sha256(tpl_path.read_bytes()):
+                rep.warn("同版本 fill 不刷新记忆正文，而脚手架模板正文自上次合并后已变更：要拿到新规则请加 --force"
+                         "（受管部分三方合并，保留「项目自定义」段与状态值）；`verify.py` 也会提示")
             return
         # 先确定最终正文位，避免后续 agent_sync 把待办目标变为薄壳、误判为已改写。
         source_file = body_file
@@ -2515,7 +2523,7 @@ def _run_native_impl(root: Path, a, mode: str, agents: list, agent_source: str,
         _mkdir(root / rel, parents=True, exist_ok=True)
     sync_docs(root, bool(previous), rep, bk, agents)
     sync_config(root, ctx, rep, bk, agents, branch_policy=getattr(a, "branch_policy", None),
-                previous_template=config_template_before)
+                previous_template=config_template_before, project_version=previous)
     sync_memory(root, ctx, bool(previous), rep, bk, agents)
     sync_root_files(root, ctx, agents, rep, bk)
     if decision != "protect":

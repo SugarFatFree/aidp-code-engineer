@@ -28,7 +28,7 @@
 
    > ★ **增量文档命名（按约定 15）**：所有增量文档统一 `NN_<业务主题>.md`（NN 续编目录现存最大序号 +1，排除 `00_索引`/`98_`/`99_`）——**文件名不带"补充"字眼**；补充身份只记入 `00_索引.md`（类型=补充 + 更晚生成时间）。上游 SKILL 本就产出干净 `NN_<业务名>.md`（已禁"补充/追加"语义前缀，各 SKILL 的 `check_doc_split.py` 亦禁），命令端**只做序号续编校正、绝不回补"补充"字眼** + 维护 `00_索引.md`（脚本见 `{{AIDP_HOME}}/flows/version/planning-4.md`（`version.md` Step 2.4.4 现仅是一行指针））。下文括注（如"研发需求增量"）仅标识增量内容所属文档类型。
 
-   skill 内置的不中断原则、数据闭环完整性等会自动生效（沿用主文档 `Q-NNN` 编号空间往后递增，数据闭环孤立端用 `Q-FLOW-NNN`），命令端按 AGENTS.md 约定 21 不复述具体条款，详见 `{{AIDP_HOME}}/skills/ux-logic-extractor/SKILL.md`。
+   skill 内置的不中断原则、数据闭环完整性等会自动生效（沿用主文档 `Q-NNN` 编号空间往后递增，数据闭环孤立端用 `Q-FLOW-NNN`），命令端按 `reference/core-conventions.md` 约定 21 不复述具体条款，详见 `{{AIDP_HOME}}/skills/ux-logic-extractor/SKILL.md`。
 
 2.5. **★ 口述规模档位判定门（`sup_scale`）——开发前已生产，此处复核并传递**
 
@@ -46,7 +46,7 @@
 
 3bis. **★ 触发增量研发执行计划（独立一步，不能并进步骤 3）**：调 `/sprint-plan {version} --supplement={NN} --scale={档位} [--unattended]` 产出 `docs/plans/{version}/NN_<业务主题>.md`。
    > ⛔ **`/sprint-design` 不产研发执行计划**——它全文不涉及 `dev-execution-planner`，其补充模式产物只有 详细设计 / 接口设计 / 对外开放接口 / 数据库设计 / DDL SQL 五类。⛔ 因此**不得把"计划增量"并进步骤 3**——那会让下方硬门第 6 项（**不可 N/A 的必 Pass 项**）无人生产、恒 Fail。成因见 `{{AIDP_HOME}}/flows/sprint-dev/rationale.md`「计划增量为何必须独立一步」。
-   > 即便临场改为直调 `dev-execution-planner` 兜住，也会绕过 `/sprint-plan` 的 Step 1.5 三脚本回检、Step 1.6 SQL 路径回写、Step 2 关联文档注入——故必须走命令编排、不得直调 SKILL。
+   > 即便临场改为直调 `dev-execution-planner` 兜住，也会绕过 `/sprint-plan` 的 Step 1.5 脚本回检、Step 1.6 SQL 路径回写、Step 2 关联文档注入——故必须走命令编排、不得直调 SKILL。
 
 4. **★ 研发自测用例适用性（先判后生成）**：主流程执行 `check_case_ledger_pending.py --prepare` 读取真实外层意图，将读数交 docs；`required=true` 才生成正式用例，`false` 则双重登记欠账后跳到步骤 5。S 同样执行本判定，不能因为跳过成文配方而漏掉它。确需正式用例而缺增量计划时先通过既有生成链补齐必要上游输入，不能给 SKILL 假计划或拿卡的 AC 充正式用例。纯技术内部调整也必须留痕，不能只打印 WARN。
 
@@ -70,9 +70,9 @@
    - `code/` 已有代码
    - **★ 路径占位符显式传参**：必须显式传 `{测试文档目录}=docs/testing/`（覆盖 SKILL 默认 `docs/test/`；映射表见 `docs/init/06` §2.5.7）
 
-   skill 工作要求：仅针对本轮新增/修订的功能点输出新用例或修订用例，未变功能不重复；原型变更必须重新对齐"操作对象 + 预期现象"。skill 内置的数据一致性与溯源原则 + 上游引用规则会自动生效，命令端按 AGENTS.md 约定 21 不复述，详见 `{{AIDP_HOME}}/skills/dev-manual-testcase/SKILL.md`。
+   skill 工作要求：仅针对本轮新增/修订的功能点输出新用例或修订用例，未变功能不重复；原型变更必须重新对齐"操作对象 + 预期现象"。skill 内置的数据一致性与溯源原则 + 上游引用规则会自动生效，命令端按 `reference/core-conventions.md` 约定 21 不复述，详见 `{{AIDP_HOME}}/skills/dev-manual-testcase/SKILL.md`。
 
-   输出 `docs/testing/{version}/研发自测/<NN>_<业务主题>.md`（按 AGENTS.md 约定 15 统一数字前缀规则：NN = 目录现存最大序号 + 1、用例从 `02_` 起，文件名不带"补充"字眼；★ **一律在 `研发自测/` 同目录平铺续编、严禁再拆二级子目录**——SKILL「文件命名总则」要求同目录 `NN_` 前缀平铺，其硬门 `check_testcase_format.py` 只 `glob("*.md")` 非递归，落进子目录的用例会整体逃检），并在**研发自测专职索引** `00_索引.md`（及 `01_研发自测方案.md` 的「用例索引」段 / `02_自测用例-总览.md`）追加登记该增量（研发自测目录已对齐通用范式、导航锚 = `00_索引.md`，见约定 15）。新增用例 ID 全局唯一（继承原主文档编号空间，往后递增）。
+   输出 `docs/testing/{version}/研发自测/<NN>_<业务主题>.md`（按 `reference/core-conventions.md` 约定 15 统一数字前缀规则：NN = 目录现存最大序号 + 1、用例从 `02_` 起，文件名不带"补充"字眼；★ **一律在 `研发自测/` 同目录平铺续编、严禁再拆二级子目录**——SKILL「文件命名总则」要求同目录 `NN_` 前缀平铺，其硬门 `check_testcase_format.py` 只 `glob("*.md")` 非递归，落进子目录的用例会整体逃检），并在**研发自测专职索引** `00_索引.md`（及 `01_研发自测方案.md` 的「用例索引」段 / `02_自测用例-总览.md`）追加登记该增量（研发自测目录已对齐通用范式、导航锚 = `00_索引.md`，见约定 15）。新增用例 ID 全局唯一（继承原主文档编号空间，往后递增）。
 
    **延期终态**：`--prepare` 返回 `required=false` 即已把状态写入 baseline 和用例族增量册；不用额外重复 `--defer`。后续 `/sprint-aiauto-test` 必须先生成这些用例，不允许沿用该 false 跳过显式测试请求。
 

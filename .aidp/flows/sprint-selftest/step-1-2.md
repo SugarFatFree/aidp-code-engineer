@@ -90,7 +90,7 @@ echo "✅ Step 1 落盘核验通过（专职索引 + 用例 + 研发自测方案
 
 skill 工作要求：只针对本次变更涉及的功能点输出新增 / 修订用例，未变功能不重复；原型变更会改变用例的"操作对象"和"预期现象"，必须重点对齐
 
-★ 补充模式前置：SKILL 输出归一 + 主文档子目录化检查（按 CLAUDE.md 约定 15 铁律）
+★ 补充模式前置：SKILL 输出归一 + 主文档子目录化检查（按 `reference/core-conventions.md` 约定 15 铁律）
 
 调 SKILL 之前命令端必须执行：
 
@@ -134,7 +134,7 @@ skill 工作要求：只针对本次变更涉及的功能点输出新增 / 修�
     selftest_move "$f" "$MAIN_DIR/$(basename "$f")" || exit 1
   done
 
-落盘：docs/testing/{version}/研发自测/<NN>_<业务主题>.md（文件名不带"补充"字眼，按 CLAUDE.md 约定 15 统一数字前缀规则 — NN = 内容主文档目录现存最大序号 + 1，用例从 02_ 起续编）
+落盘：docs/testing/{version}/研发自测/<NN>_<业务主题>.md（文件名不带"补充"字眼，按 `reference/core-conventions.md` 约定 15 统一数字前缀规则 — NN = 内容主文档目录现存最大序号 + 1，用例从 02_ 起续编）
 ★ 一律在 研发自测/ 同目录平铺续编，严禁拆二级子目录：SKILL「文件命名总则」要求同目录 NN_ 前缀平铺，
   其硬门 check_testcase_format.py 只 glob("*.md") 非递归扫描，落进子目录的用例会整体逃检。
   用例数多时按 SKILL「多文件拆分」在同目录继续 03_/04_… 自增（拆分阈值与目标文件数以 SKILL 为准）。

@@ -9,7 +9,7 @@
 
 ### Step 3：生成 SQL 脚本
 
-路径：`docs/deployment/{version}/sql/增量/`（AIDP 项目级父约束，按版本隔离）；文件命名跟随 `dev-logic-architect` SKILL Module D + `dev-execution-planner` SKILL DDL Task 规范——**中文名 + 两位数字序号前缀**（`{NN}_<中文名>.sql`），DDL/DML 同一序号空间按执行顺序混排（不按文件类型分组），`99_回滚脚本.sql` 序号固定保留给本版本回滚。示例：`01_用户表DDL.sql` / `02_订单表DDL.sql` / `03_订单状态字典初始化.sql` / `99_回滚脚本.sql`。详细规则按 CLAUDE.md 约定 21 查 SKILL，命令端不复述。SKILL 已启用路径占位符自动发现（`{SQL脚本目录}` 等），AIDP 占位符↔项目路径映射见 `docs/init/06_版本与用户目录约定.md` §2.5.7。
+路径：`docs/deployment/{version}/sql/增量/`（AIDP 项目级父约束，按版本隔离）；文件命名跟随 `dev-logic-architect` SKILL Module D + `dev-execution-planner` SKILL DDL Task 规范——**中文名 + 两位数字序号前缀**（`{NN}_<中文名>.sql`），DDL/DML 同一序号空间按执行顺序混排（不按文件类型分组），`99_回滚脚本.sql` 序号固定保留给本版本回滚。示例：`01_用户表DDL.sql` / `02_订单表DDL.sql` / `03_订单状态字典初始化.sql` / `99_回滚脚本.sql`。详细规则按 `reference/core-conventions.md` 约定 21 查 SKILL，命令端不复述。SKILL 已启用路径占位符自动发现（`{SQL脚本目录}` 等），AIDP 占位符↔项目路径映射见 `docs/init/06_版本与用户目录约定.md` §2.5.7。
 
 #### Step 3.0：★ 历史 SQL 风格归纳（单一信源 = `dev-logic-architect` 核心原则 12 / 检查项 18）
 

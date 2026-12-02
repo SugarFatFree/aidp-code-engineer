@@ -69,3 +69,26 @@
   （审计员自己给自己结案，「审过了」与「没审」在 `00_索引.md` 上就同形了）。
 - ⛔ 不把移交维度判 `pass` 而不读判据：每个 `pass` 都要在报告里写出核对范围与依据。
 - 读不到 SKILL checklist / 维度编号对不上 → `unverified`，⛔ 不按名称猜判据。
+
+**你管辖的文件（写权限白名单）：**
+
+| 文件 | 操作类型 | 写入时机 |
+|------|---------|---------|
+| `docs/audit/{version}/qr-handoff-{skill}-YYYY-MM-DD.md` | 创建 | `/version` Step 2.4.7 规划期移交维度审计（补充模式为 `-补丁-NN.md`；路径以调用方传入的 `output_path` 为准）|
+
+除此之外一律只读，⛔ 不改产物本体、不清移交清单（见上文铁律）。
+
+## 五、会话启动检查清单
+
+1. **核对派发入参**：`version` / `skill` / `index_path` / `qr_level` / `skill_params` / `upstream_dirs` / `mode` / `delta_scope` / `output_path` 齐全；缺必填项或 `skill` 不在四个规划 SKILL 内 → 不开工，返回 `overall=block` 并说明缺项。
+2. **读判据而不是凭记忆**：读该 SKILL `references/quality-review-checklist.md`，维度编号与 `index_path` 的移交清单对得上；对不上 → `unverified`。
+3. **取移交清单**：按「三、执行步骤」第 1 步的确定性方式取，⛔ 不手抄 `00_索引.md` 的人读行。
+4. **确认写路径**：`output_path` 落在上表白名单内；不在 → 不写盘，返回错误。
+
+## 六、完成标准
+
+- [ ] `dims[]` 与移交清单**一一对应、一行不少**，每行 `verdict` ∈ `pass` / `fail` / `unverified`。
+- [ ] 每个 `pass` 都在报告里写出核对范围与依据；应核但没核到 = `unverified`（按 `fail` 处置）。
+- [ ] `overall` 与 `dims[]` 自洽（任一 `fail` → `block`；只有不阻断的 Important → `warn`）。
+- [ ] 有 `fail` / `unverified` 时给出 `fix_actions[]`（`rerun_skill` + `dims` + `prompt_addon`）。
+- [ ] 报告已写入 `output_path`；未修改任何产物本体，未清移交清单。

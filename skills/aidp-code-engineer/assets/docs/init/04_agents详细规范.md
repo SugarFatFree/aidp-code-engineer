@@ -134,6 +134,8 @@ PM（记录验收结论 + 归档）
 - **QA** 独占 `docs/testing/` + `docs/bugfix/` 下的 bug 发现与验证字段
 - **Reviewer** 独占 `docs/reports/{version}/` 走查报告（`review-*.md`）
 - **AIDP-Compliance** 仅可写 `docs/audit/合规检查-{YYYYMMDD}.md`，**禁止**修改任何 memory/、code/、docs/ 下其他文件（仅做读取 + 报告）
+- **Version-Auditor** 仅可写 `docs/audit/{version}/` 下的审计报告（`version-output-audit-*.md`、`incremental-audit-*.md`），不改它审计的 4 类产物（仅做读取 + 报告）
+- **QR-Handoff-Auditor** 仅可写 `docs/audit/{version}/qr-handoff-{skill}-*.md`，不改产物本体、不清 `00_索引.md` 的移交清单（只读审计角色）
 
 ### 4.3 跨 Agent 红线
 

@@ -58,7 +58,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . \
 
 **★ 设计占位预扫（调 skill 前）**：跑 `python3 {{AIDP_HOME}}/scripts/autopilot_design_placeholders.py --version "{version}"`；rc=1（详设含清单外维度的 `{待用户填写: <维度>}` 占位）→ 把维度清单写进本命令输出与 Task 的「⚠️ 设计待澄清」标注依据，⛔ 不自编该维度取值；交互式提示用户先回答 `99_待澄清问题清单.md` 的对应 D-NNN。**本命令不据此阻断**（无人值守冻结由 `/sprint-autopilot` Phase 3.1ter 负责，缘由见其 `rationale.md`「设计占位扫描门」）。
 
-使用 `Skill` 工具调用 `dev-execution-planner`，由 skill 自主完成执行计划生成 + 多维度独立 Agent 检查（详见 SKILL.md）+ 有效qr_level内的最低生成质量自检；不另启未授权非Critical语义QR或独立审计。**SKILL 内规则为单一信源**（含多用户判定 / AIDP 资源扫描 / 上游引用规则 / 核心原则 / 拆分控制 / 不中断原则 / 金额字段类型守恒等），命令端按 AGENTS.md 约定 21 不复述、不修改，仅做编排和项目级补充。
+使用 `Skill` 工具调用 `dev-execution-planner`，由 skill 自主完成执行计划生成 + 多维度独立 Agent 检查（详见 SKILL.md）+ 有效qr_level内的最低生成质量自检；不另启未授权非Critical语义QR或独立审计。**SKILL 内规则为单一信源**（含多用户判定 / AIDP 资源扫描 / 上游引用规则 / 核心原则 / 拆分控制 / 不中断原则 / 金额字段类型守恒等），命令端按 `reference/core-conventions.md` 约定 21 不复述、不修改，仅做编排和项目级补充。
 
 > 详细规则查 `{{AIDP_HOME}}/skills/dev-execution-planner/SKILL.md`；命令端只负责传入路径上下文 + Step 1.5 grep 回检（项目级补充）。
 > **项目级补充**（喂给 SKILL prompt 的本项目上游路径）：PRD=`docs/requirements/{version}/研发需求/`、原型=`docs/prototype/{version}/`、详设=`docs/design/detail/{version}/`。

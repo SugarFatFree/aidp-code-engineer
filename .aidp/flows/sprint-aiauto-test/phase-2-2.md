@@ -60,7 +60,7 @@ skill 在 Web 端的行为概要（详见 auto-test-runner `references/execution
 - **每条用例走感知-执行-校验-决策闭环**：`observe` 读页面态 → `act` 按用例四要素步骤操作（含等待，单步上限取 run-context 的 `OP_TIMEOUT`/`NAV_TIMEOUT`）→ `assert` 比对预期 → 决策 pass/fail/block。
 - **关键步骤 `capture` 取证**（登录/提交/状态变化/断言/报错）：**无头下截图是唯一执行证据**；证据按 skill 契约落 `build-${BUILD}/round-{M}/evidence/{TC-ID}-step{N}.{ext}`（实际路径以结果 JSON `evidence[].artifact` 为准）（命令端 Phase 3.2.5 再归集到报告 `screenshots/${BUILD}/`）。
 - **每条用例执行后附带拉一次 console/network**，写入 `results/{TC-ID}.json` 的 `runtimeErrors[]`（pass 用例也拉——页面能用但后台有 500/JS 报错供下游升级 bug）；命令端 Phase 2.4 直接消费该字段。
-> ✅ **「自由巡检」已由 auto-test-runner 支持**（run-context `free_scan`，默认关）：仅对用户明确目标/当前验收清单内授权页面导航 + 拉运行时错误，不发现全系统页面。命令端经 `--free-scan` 开启，**不自行实现**（约定 21）。
+> ✅ **「自由巡检」由 auto-test-runner 单一定义**（run-context `free_scan`，默认关）：范围 = `observe` 可达入口清单 − 已覆盖集合（SKILL `execution-methodology.md` 12.3），本文件与命令端**只做指针、不重述范围**，也不自行实现（约定 21）；经 `--free-scan` 开启，仍在本轮 `live-tests` 授权内执行。
 > 巡检项在 `results/` 里以 `entry_kind="free-scan"` + `case_id` 前缀 `运行时-` 落盘（`check_result.py` 校验二者一致）；页数超 `free_scan_max_pages`（默认 20）时 SKILL **不静默截断**，单写一条 block 巡检项列明被跳过页面——它同属巡检项，**不自动写入问题汇总清单**，只作为待确认项记入 AI 测试报告 §2.6 并在 #F 通知中列出（见 2.4），否则「巡检过了」名不副实。
 
 ### 2.2 chrome-devtools-mcp 调用（★ skill 内部行为示意 — 由 auto-test-runner「驱动适配层」（`references/driver-web.md`）执行）

@@ -1,6 +1,6 @@
 # light 并行分派（可拆分的独立子任务）
 
-> light 的 dev/repair 在已有 execution_context 下，先做并行判定，再实现。派发是已授权动作的执行方式，授权/预算以 `light-context.md`「执行围栏、预算与失败」与 AIDP-AGENTS.md 约定 36 为准。本片说明判定、受限子 context 与合并验证。
+> light 的 dev/repair 在已有 execution_context 下，先做并行判定，再实现。派发是已授权动作的执行方式，授权/预算以 `light-context.md`「执行围栏、预算与失败」与 AIDP-`reference/core-conventions.md` 约定 36 为准。本片说明判定、受限子 context 与合并验证。
 
 ## 固定前置：输出决定和理由
 

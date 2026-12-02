@@ -34,7 +34,7 @@ ls docs/requirements/PRD-*.md                    # 仅当上面为空时使用
 
 ### Step 1：调用 ux-logic-extractor skill（模式由 SKILL 按输入自判；本场景含 PRD 通常走融合增强 B，缺 PRD 时 SKILL 自降级 A）
 
-使用 `Skill` 工具调用 `ux-logic-extractor`，由 skill 自主完成 PRD 生成 + 多维度（详见 SKILL.md）独立 Agent 检查 + 当前有效qr_level内的最低生成自检，不额外启动未授权语义QR。**SKILL 内规则为单一信源**（含职责边界 / 上游引用规则 / 拆分数量控制 / 不中断原则 / 不臆造兜底 / 数据闭环完整性 / 复用优先维度等），命令端按 CLAUDE.md 约定 21 不复述、不修改，仅做编排和项目级补充。
+使用 `Skill` 工具调用 `ux-logic-extractor`，由 skill 自主完成 PRD 生成 + 多维度（详见 SKILL.md）独立 Agent 检查 + 当前有效qr_level内的最低生成自检，不额外启动未授权语义QR。**SKILL 内规则为单一信源**（含职责边界 / 上游引用规则 / 拆分数量控制 / 不中断原则 / 不臆造兜底 / 数据闭环完整性 / 复用优先维度等），命令端按 `reference/core-conventions.md` 约定 21 不复述、不修改，仅做编排和项目级补充。
 
 > 详细规则查 `{{AIDP_HOME}}/skills/ux-logic-extractor/SKILL.md`；命令端只负责传参 + 接收输出 + 下方 Step 1.5 的 AIDP 编排后处理。
 

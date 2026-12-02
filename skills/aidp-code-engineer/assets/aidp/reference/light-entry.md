@@ -68,6 +68,10 @@ python3 {{AIDP_HOME}}/scripts/light_task.py all --root . \
 - review / full-cvl / 等价证据 / 已授权 commit·push·deploy 收口 → 「test」「close」
 - 子命令嵌套、`bind-sprint`、fork → 「入口、继承与 grant revision」末段
 
+## 3b. 与 light 并行生效的常驻约定：约定 38
+
+light 默认不加载 `core-conventions.md`，但**约定 38**面向任意对话：用户随口给出环境访问地址 / 登录账号 / DB 连接 / 写操作授权时，本轮就按 `{{AIDP_HOME}}/reference/core-conventions.md` 第 38 条归档到当前版本 `研发自测/01_测试环境与账号.md`（生产 / UAT 凭据不入库）。`check_env_archive.py` 只在 `--capture` 与 autopilot 0.6bis 反向对账，**不是**每次 light 调用都会跑——所以靠这条指针而非靠脚本兜底。
+
 ## 4. 输出与退出码（`light_task.py`）
 
 stdout 末行恒为 JSON。退出码 0 = 已核验成功或明确 NOT_APPLICABLE；1 = 测试 FAIL / 存在新失败；2 = 输入错误、授权缺失、命令守卫拒绝或未核验。`report.verdict` 取值：`PASS`、`PASS_WITH_GAPS`、`KNOWN_FAILURE_ONLY`、`FAIL`、`UNVERIFIED`、`NOT_APPLICABLE`。

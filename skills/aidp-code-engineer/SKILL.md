@@ -179,7 +179,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
    |---|---|
    | 缺失，或低于脚手架版本，或 `--force` | `overwrite`：先备份，受版本门控目录（`scaffold_lib.py::GATED_DIRS`）全部覆盖到新版 |
    | 相等，且有 pending 或未清空队列 | `overwrite`：重跑完整同步 |
-   | 相等 | `fill`：保留既有契约正文，仅恢复旧 manifest 已登记但被删的文件；bundle 同版本新增的门控文件不补（升级输出 `unregistered_gated_additions` 与警告会列出，要对齐加 `--force`） |
+   | 相等 | `fill`：保留既有契约正文，仅恢复旧 manifest 已登记但被删的文件；bundle 同版本新增的门控文件不补（升级输出 `unregistered_gated_additions` 与警告会列出，要对齐加 `--force`）；**记忆正文同样不刷新**，模板已变更时升级输出会警告、`verify` 也会提示，同样加 `--force` 才合并新规则 |
    | 高于脚手架版本 | `protect`：不动契约，提示换用新版脚手架 |
 
    `overwrite` / `fill` 下执行：`{{AIDP_HOME}}/scripts/` 字节不同即覆盖，并清理旧 manifest 登记、新包已撤掉且非 `user_files` 的脚本（同版本也生效，输出删除与备份清单）；脚手架自身重新安装；`docs/init` 刷新；`memory/aidp-config.yaml` 补缺失配置段，依据可信旧模板清理未修改的退休默认项，保留用户修改和未知字段并提示；内联映射也参与预算语义与未知键告警；项目级 memory 与 `docs/architecture/` 三份约束骨架：装上后从没填过的（指纹台账 `.aidp-user-fillable.json` 与现文件一致）直接刷新为新版骨架，填过的只替换残留占位符、新版骨架变了才进语义改写队列；`.gitignore` 托管区（`# >>> AIDP-GITIGNORE-MANAGED` 标记之间）整块刷新、区外规则不动；`agent_sync.py` 重新装配。覆盖任何已有文件前都先备份到 `.aidp-backup-<时间戳>/`（输出 `backup`）。

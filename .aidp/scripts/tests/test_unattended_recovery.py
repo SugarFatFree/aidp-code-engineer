@@ -186,6 +186,55 @@ def test_env_reprobe():
           r["exhausted"] and not r["reprobe"] and (root / "memory/.aidp/alerts.jsonl").is_file())
     shutil.rmtree(root, ignore_errors=True)
 
+    root = _mk(_frozen("pipeline-unknown", 5 * 60))
+    r = U.env_reprobe(str(root), "V1.0.0", apply=True)
+    check("pipeline-unknown 冻结 5 分钟、配置未改 → 仍等退避", not r["reprobe"] and _bl(root)["versions"]["V1.0.0"]["needs_human"])
+    cfg = root / "memory/aidp-config.yaml"
+    cfg.write_text("cicd:\n  pipelines: {}\n", encoding="utf-8")
+    os.utime(cfg, (time.time() + 5, time.time() + 5))
+    r = U.env_reprobe(str(root), "V1.0.0", apply=True)
+    vn = _bl(root)["versions"]["V1.0.0"]
+    check("★ pipeline-unknown 冻结后改了 aidp-config.yaml → 不等退避立即复探放行",
+          r["applied"] and r.get("trigger") == "config-changed" and "needs_human" not in vn)
+    shutil.rmtree(root, ignore_errors=True)
+    root = _mk(_frozen("cicd-unreachable", 5 * 60))
+    cfg = root / "memory/aidp-config.yaml"
+    cfg.write_text("cicd: {}\n", encoding="utf-8")
+    os.utime(cfg, (time.time() + 5, time.time() + 5))
+    r = U.env_reprobe(str(root), "V1.0.0", apply=True)
+    check("阴性：其他环境类冻结不因配置变化提前复探", not r["reprobe"])
+    shutil.rmtree(root, ignore_errors=True)
+    root = _mk(_frozen("pipeline-unknown", 10 * 3600, env_reprobe_attempts=U.REPROBE_MAX_ATTEMPTS))
+    r = U.env_reprobe(str(root), "V1.0.0", apply=True)
+    check("pipeline-unknown 复探已用尽、配置未改 → 仍 exhausted 转人工", r["exhausted"] and not r["reprobe"])
+    shutil.rmtree(root, ignore_errors=True)
+    root = _mk(_frozen("pipeline-unknown", 5 * 60, env_reprobe_attempts=U.REPROBE_MAX_ATTEMPTS))
+    cfg = root / "memory/aidp-config.yaml"
+    cfg.write_text("cicd: {}\n", encoding="utf-8")
+    os.utime(cfg, (time.time() + 5, time.time() + 5))
+    r = U.env_reprobe(str(root), "V1.0.0", apply=True)
+    check("★ 复探次数用尽后用户修了配置 → 仍再放行一次（不必人工 --manual）",
+          r["applied"] and not r["exhausted"] and r.get("trigger") == "config-changed")
+    shutil.rmtree(root, ignore_errors=True)
+    check("★ plan-transient 归环境类：无人提交的夜间也有自愈路径（不只靠 HEAD 变更）", "plan-transient" in U.env_class_reasons())
+    dispatch = dict(subagent_retry_at="old", subagent_retry_round=3, subagent_retry_stage="exhausted",
+                    subagent_retry_phase="3.1-plan")
+    root = _mk(_frozen("plan-transient", 5 * 60, **dispatch))
+    r = U.env_reprobe(str(root), "V1.0.0", apply=True)
+    check("plan-transient 冻结 5 分钟 → 未到复探时刻、仍冻结", not r["reprobe"] and _bl(root)["versions"]["V1.0.0"]["needs_human"])
+    shutil.rmtree(root, ignore_errors=True)
+    root = _mk(_frozen("plan-transient", 25 * 60, **dispatch))
+    r = U.env_reprobe(str(root), "V1.0.0", apply=True)
+    vn = _bl(root)["versions"]["V1.0.0"]
+    check("★ plan-transient 冻结 25 分钟、无新提交 → 复探放行并清冻结字段与派发退避状态",
+          r["applied"] and "needs_human" not in vn and "freeze_reason" not in vn
+          and not any(key.startswith("subagent_retry_") for key in vn))
+    shutil.rmtree(root, ignore_errors=True)
+    import autopilot_fail_handle as FHM
+    check("★ plan-transient 冻结卡的恢复提示写明复探与手工命令",
+          "--env-reprobe" in FHM._recovery_hint("plan-transient", "V1.0.0")
+          and "--manual" in FHM._recovery_hint("plan-transient", "V1.0.0"))
+
     root = _mk(_frozen("handoff-exhausted", 10 * 3600))
     r = U.env_reprobe(str(root), "V1.0.0", apply=True)
     check("阴性：人工专属类不走自动复探", not r["reprobe"] and _bl(root)["versions"]["V1.0.0"]["needs_human"])

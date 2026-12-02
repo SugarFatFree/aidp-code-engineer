@@ -98,6 +98,13 @@ CONFIG_KEY_REINTERPRETED = (
     (("cicd", "auto_trigger"), "V1.2.0",
      "auto_trigger 是兼容旧键：单独设置不再改变行为，只有同时存在 auto_trigger_source 才拦截自动触发"),
 )
+
+def config_note_applies(project_version, since) -> bool:
+    """语义变化提示只对「从低于起始版本升上来」的项目出示一次；项目原版本未知时保守出示。"""
+    previous, start = parse_ver(project_version), parse_ver(since)
+    return previous is None or start is None or previous < start
+
+
 # 人工关闭护栏的逃生文件：升级后仍会静默生效，升级报告须点名（不自动删除）。
 GUARD_OFF_FILES = ("memory/.pretool-guard-off", "memory/.entry-guard-off", "memory/.test-guard-off",
                    "memory/.autopilot-stop-guard-off")

@@ -222,7 +222,7 @@ Step 5 之后只做 **UI 规范其余部分**（流程 A 的 Step 2~3）+ 对本
 
 **★ QR 变更范围裁剪协议接线（必须传，别让增量迭代付全量 QR 的代价）**：全量不传 `qr_delta_scope`、增量（`/version` 补充模式派发本命令并传入 `--supplement={NN}`）传本轮 `NN_<业务主题>.md` 的专题名 / 章节清单，⛔ 不自造 `qr_mode`；协议与「语义变更强制并入 Δ」规则见 `{{AIDP_HOME}}/reference/SKILL编排层接入.md` 第四节。
 
-使用 `Skill` 工具调用 `dev-logic-architect`，由 skill 自主完成详细设计生成 + 内置多维度独立 Agent 检查 + 有效qr_level内的最低生成质量自检；不另启未授权非Critical语义QR或独立审计。**SKILL 内规则为单一信源**，命令端按 AGENTS.md 约定 21 不复述、不修改，仅做编排和项目级补充。
+使用 `Skill` 工具调用 `dev-logic-architect`，由 skill 自主完成详细设计生成 + 内置多维度独立 Agent 检查 + 有效qr_level内的最低生成质量自检；不另启未授权非Critical语义QR或独立审计。**SKILL 内规则为单一信源**，命令端按 `reference/core-conventions.md` 约定 21 不复述、不修改，仅做编排和项目级补充。
 
 > 详细规则查 `{{AIDP_HOME}}/skills/dev-logic-architect/SKILL.md`；命令端只负责：① 传参（PRD/原型/前版基线/变更清单/`HAS_OPEN_API`+`HAS_THIRD_PARTY_DEP` 信号）② Step 1.5 落盘文件名 override（项目级中文文件名约定）③ Step 1.6~1.7.5 + SKILL 脚本复核 + 1.8 落盘后回检（统一派子 Agent 执行，脚本清单以 SKILL Quality Review 为单一信源）。
 
@@ -259,7 +259,7 @@ Step 5 之后只做 **UI 规范其余部分**（流程 A 的 Step 2~3）+ 对本
 
 **★ SKILL 路径占位符显式传参**：SKILL「路径占位符实施指南」会自动扫描项目目录，但首版/空项目可能扫不到匹配目录而降级到通用默认值。命令端**显式传** 5 个占位符（`{SQL脚本目录}` / `{文档目录}` / `{API文档目录}` / `{测试文档目录}` / `{配置目录}`）的 AIDP 实际路径，**禁止 SKILL 自动推断**——映射表权威 = `docs/init/06_版本与用户目录约定.md` §2.5.7。⚠️ `{SQL脚本目录}=code/sql/` 是**暂存位**：SKILL 原生生成到 `code/sql/v{版本号}/{NN}_<中文名>.sql`（带 `v` 前缀，见其「SQL 版本严格隔离铁律」），命令端 Step 3.2 按源文件跟踪状态搬迁到最终位置 `docs/deployment/{version}/sql/增量/{NN}_<中文名>.sql`。
 
-> SKILL.md 是单一信源（含「🔗 上游引用规则 L1-L3」/「拆分数量控制」/「字典/枚举三件套」/「不中断原则」/「对外接口文档强制要求」/「第三方接口职责边界」/「Mermaid ER + 禁 FK」/「货币金额整数化」/「历史 SQL 风格沿用」/「不臆造兜底」等所有规则）；命令端按 AGENTS.md 约定 21 不复述、不修改，仅传信号 + 路径 override + Step 1.6~1.7.5 +「SKILL 脚本兜底清单」 + 1.8 落盘后兜底回检。
+> SKILL.md 是单一信源（含「🔗 上游引用规则 L1-L3」/「拆分数量控制」/「字典/枚举三件套」/「不中断原则」/「对外接口文档强制要求」/「第三方接口职责边界」/「Mermaid ER + 禁 FK」/「货币金额整数化」/「历史 SQL 风格沿用」/「不臆造兜底」等所有规则）；命令端按 `reference/core-conventions.md` 约定 21 不复述、不修改，仅传信号 + 路径 override + Step 1.6~1.7.5 +「SKILL 脚本兜底清单」 + 1.8 落盘后兜底回检。
 
 > 命令端**仅在调用 prompt 中显式 override 输出路径/命名**——这是 skill 文档允许的"用户指定路径"机制，不构成对 skill 的修改。
 

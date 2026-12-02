@@ -139,7 +139,8 @@ _UNFREEZE_BY_BUDGET = {"budget-exhausted"}
 #   信号本就不是部署、是**有人推了修复代码**。故补一条 HEAD 变更判据：当前 HEAD ≠ 冻结时
 #   autopilot 推到的 HEAD ⇒ 有新提交 ⇒ 具备复测价值。
 # `plan-transient` 与 `unconverged` 同构：冻结后该版本被剔出部署候选，"新部署"这条证据
-# 永远不会出现；它的真实恢复信号是**有人推了新提交**（修了脚本 / 补了 PRD / 网络恢复后重推）。
+# 永远不会出现；人在场时的恢复信号是**有人推了新提交**。但无人提交的夜间不能只靠它：
+# 它同时在 rationale「冻结分类」表中归**环境类**，由 `--env-reprobe` 的退避复探兜底自愈。
 _UNFREEZE_BY_HEAD = {"unconverged", "plan-transient"}
 # `audit-critical`：累进路径增量审计检出 Critical（C-4/C-5/F/G/H）。归人工解冻类——
 # 它要的是「人裁决 + 回对应 SKILL 补齐文档」，没有任何自动信号（部署/心跳/配置 mtime）
@@ -483,6 +484,23 @@ def _clear_version(root, version, extra_fields=()):
     return failed
 
 
+# 环境类冻结里「恢复动作就是改某个配置文件」的少数几类：文件在冻结后被改过即立即复探（不等退避）。
+# 只认 mtime（与配置类解冻同一口径）；复探放行后重新冻结的 frozen_at 会晚于该 mtime，不会反复触发。
+ENV_CONFIG_TRIGGERS = {"pipeline-unknown": ("memory/aidp-config.yaml",)}
+
+
+def _config_changed_since(root, reason, frozen_at):
+    if not frozen_at:
+        return False
+    for rel in ENV_CONFIG_TRIGGERS.get(reason, ()):
+        try:
+            if os.path.getmtime(os.path.join(root, rel)) > frozen_at:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def env_reprobe(root, version, apply=False, now=None):
     """环境类冻结的自动复探：到期（冻结后 min(20min×2^n, 4h)）即放行一次，最多 10 次。"""
     import time as _t
@@ -507,7 +525,10 @@ def env_reprobe(root, version, apply=False, now=None):
     if last_at and _ts(vn.get("last_deployed_at")) > last_at:
         attempts = 0                    # 复探后环境已恢复过（有新部署）→ 退避重新计
     out["attempts"] = attempts
-    if attempts >= REPROBE_MAX_ATTEMPTS:
+    frozen_at = _ts(vn.get("aiauto_frozen_at")) or _ts(vn.get("probe_frozen_at"))
+    # 用户冻结后修了对应配置：即使退避次数已用尽，也再放行一次真实尝试（复探计数继续累加，仍有界）
+    config_changed = _config_changed_since(root, fr, frozen_at)
+    if attempts >= REPROBE_MAX_ATTEMPTS and not config_changed:
         out["exhausted"] = True
         out["note"] = "自动复探已用尽（%d 次），转人工：`autopilot_unfreeze.py --manual %s`" % (attempts, version)
         if apply and not vn.get("env_reprobe_exhausted_at"):
@@ -520,11 +541,13 @@ def env_reprobe(root, version, apply=False, now=None):
             except Exception:  # noqa: BLE001
                 pass
         return out
-    frozen_at = _ts(vn.get("aiauto_frozen_at")) or _ts(vn.get("probe_frozen_at"))
     wait = min(REPROBE_BASE_SECONDS * (2 ** attempts), REPROBE_MAX_INTERVAL)
     due = (frozen_at or now) + wait
     from datetime import datetime as _dt
     out["next_at"] = _dt.fromtimestamp(due).isoformat(timespec="seconds")
+    if now < due and config_changed:
+        out["trigger"] = "config-changed"      # 用户修了对应配置：不必再等退避间隔（最长 4 小时）
+        due = now
     if now < due:
         out["note"] = "未到复探时刻"
         return out

@@ -19,7 +19,7 @@
    eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"
    V="${TARGET_VERSION}"; B="${BUILD}"; BN="${BUILD_SEQ}"
    # 从 3.4-finish 续跑也要读版本级决定；无 Git 云部署不等待一条根本不会产生的测试交接。
-   VCS_MODE=$(python3 -c 'from pathlib import Path; import sys; sys.path.insert(0, "{{AIDP_HOME}}/scripts"); from vcs import detect_mode; print(detect_mode(Path.cwd()))') || exit 1
+   VCS_MODE=$(python3 {{AIDP_HOME}}/scripts/vcs.py mode) || exit 1
    WILL_BROWSER_TEST=$($BE --version "$V" get will_browser_test --default 0)
    EXECUTION_CONTEXT=$($BE --version "$V" get execution_context --default "") || exit $?
    AUTH_ROUTE=$(python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --execution-context "${EXECUTION_CONTEXT:?父上下文缺失}" --phase route --json) || exit $?

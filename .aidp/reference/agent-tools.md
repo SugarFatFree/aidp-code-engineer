@@ -80,7 +80,7 @@ python3 {{AIDP_HOME}}/scripts/aidp_config.py branch-policy
 **推荐形态 = 操作系统调度双进程**（三种 Agent 通用）：
 
 ```bash
-python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install [--agent claude|codex|dsh] [--dev-interval 10m] [--test-interval 5m]
+python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install [--agent auto|claude|codex|dsh] [--dev-interval 10m] [--test-interval 5m]
 python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py status       # 定时任务是否已装 + 两条链路心跳
 python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py uninstall
 ```

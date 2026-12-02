@@ -144,7 +144,7 @@ NO_JOINT_FREEZE
     exit 0
   fi
   $BE --version "$V" --build "$B" set ai_report_finalized true ai_report_finalized_at @now
-  VCS_MODE=$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, "{{AIDP_HOME}}/scripts"); from vcs import detect_mode; print(detect_mode(Path.cwd()))') || exit 1
+  VCS_MODE=$(python3 {{AIDP_HOME}}/scripts/vcs.py mode) || exit 1
   FROZEN_HEAD=""
   if [ "$VCS_MODE" = "git" ]; then
     FROZEN_HEAD="$(git rev-parse HEAD 2>/dev/null)" || exit 1

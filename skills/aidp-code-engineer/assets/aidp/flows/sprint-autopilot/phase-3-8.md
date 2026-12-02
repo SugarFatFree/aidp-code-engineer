@@ -55,7 +55,7 @@
    BEB="python3 {{AIDP_HOME}}/scripts/baseline_edit.py --version ${TARGET_VERSION:?} --build ${BUILD:?}"
    # 起始 commit 取 builds[].push_base_ref；不得凭 HEAD~1 推断本 build 前端改动。
    BUILD_BASE_COMMIT=$($BEB get push_base_ref --default "")
-   VCS_MODE=$(python3 -c 'from pathlib import Path; import sys; sys.path.insert(0, "{{AIDP_HOME}}/scripts"); from vcs import detect_mode; print(detect_mode(Path.cwd()))') || exit 1
+   VCS_MODE=$(python3 {{AIDP_HOME}}/scripts/vcs.py mode) || exit 1
    if [ "$VCS_MODE" = none ]; then
      # X.0.0 的逐文件哈希清单含新增/修改/删除；缺证据时保守置 true，让 3e 要求部署覆盖度复核。
      CHANGES_ROOT="memory/${TARGET_VERSION}"
@@ -86,7 +86,7 @@
    eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"
    # 将有浏览器测试 = 有本 build 就绪的部署（test-only 可复用已核实的部署）；mode 字段本身不是就绪证据。
    # 用户显式 --skip-aiauto-test 或 --skip-deploy 时不得交接浏览器测试。
-   VCS_MODE=$(python3 -c 'from pathlib import Path; import sys; sys.path.insert(0, "{{AIDP_HOME}}/scripts"); from vcs import detect_mode; print(detect_mode(Path.cwd()))') || exit 1
+   VCS_MODE=$(python3 {{AIDP_HOME}}/scripts/vcs.py mode) || exit 1
    BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"
    DEPLOYED_AT=$($BE --version "$TARGET_VERSION" get last_deployed_at --default "")
    HANDOFF_AT=$($BE --version "$TARGET_VERSION" get phase_beta_done_at --default "")

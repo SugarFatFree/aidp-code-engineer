@@ -411,7 +411,7 @@ STREAK_FIELDS = ["dev_fail_streak", "dev_fail_phase", "dev_fail_reason", "cicd_r
                  "prerelease_deploy_block_streak", "prerelease_test_hold_streak", "auto_retest_streak",
                  "test_loop_missing_streak", "cicd_unreachable_streak", "cicd_cli_fail_streak",
                  "aiauto_gate_fail_streak", "env_reprobe_attempts", "env_reprobe_last_at",
-                 "env_reprobe_exhausted_at"]
+                 "env_reprobe_exhausted_at", "auto_fix_in_progress_since"]
 
 
 def env_class_reasons(root=None):

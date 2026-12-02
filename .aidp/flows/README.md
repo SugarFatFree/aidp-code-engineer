@@ -60,7 +60,7 @@
 
 **已外置（薄命令 + flow 分片）** —— 判据：命令 ≥10KB 且存在 ≥120 行自包含大段：
 
-| 命令 | flow **执行分片**（数；不含 `rationale.md` / `invariants.md` / `usage-guard.md`）|
+| 命令 | flow **执行分片**（数；不含 `rationale.md` / `invariants.md` / `usage-guard.md` / `output-examples.md`）|
 |------|-----------|
 | `sprint-autopilot` | Phase 0/1/2/3 执行分片 **28 片**（phase-0×11〔含二次切分的 `phase-0-6b`、`phase-0-6b2`〕/ phase-1 / phase-2 / phase-3×15〔含二次切分的 `phase-3-3b`、`phase-3-4a`、`phase-3-4b`、`phase-3-5b`、`phase-3-6b`、`phase-3-9b`〕）|
 | `version` | 规划 planning×10〔含 3b / 7b〕 + 发布 release×10〔含 4b / 7b / 7c〕，**20 片** |

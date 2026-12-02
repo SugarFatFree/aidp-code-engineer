@@ -126,7 +126,7 @@ fi
    ```
 3. **分支处理**：
    - **deployment 段完整**（含 mode + 对应 mode 的 URL/等待时长 + 登录段（如需要））→ 用 `AskUserQuestion` 让用户在「**沿用当前配置 / 修改 / 跳过本次 AI 自动化测试**」三选一（命令带 `--auto-aiauto-test` → 直接走"沿用"）
-   - **deployment 缺失或字段不全** → 主动用 `AskUserQuestion` **分批收集**（deployment 字段清单以 `/sprint-aiauto-test` Phase 0.3 为单一信源，不在此复述具体字段名），收完写回 PRD 头部 `autopilot_decisions.deployment` 段并 `git add + commit`，commit 消息 `feat({version}): 补充 deployment 配置（sprint-batch Step 6.2）`
+   - **deployment 缺失或字段不全** → 主动用 `AskUserQuestion` **分批收集**（deployment 字段清单以 `/sprint-aiauto-test` Phase 0.3 为单一信源，不在此复述具体字段名），收完写回 PRD 头部 `autopilot_decisions.deployment` 段；仅在已获 commit 授权（约定 24 / 动作授权）时 `git add + commit`，否则只写回不提交；commit 消息 `feat({version}): 补充 deployment 配置（sprint-batch Step 6.2）`
    - **deployment.mode == none** → 由 6.0 判定门兜住，本步骤不会到这
    - **★ `--unattended` / `/loop` 无人值守（不弹窗铁律，勿只靠顶部 catch-all）**：deployment 段完整 → 直接"沿用"、不弹窗；字段不全 → 不弹窗收集，按已有字段跑、缺字段标 `{待用户填写}` 占位交测试链路（同 aiauto-test Phase 0.6 无人值守守卫口径），绝不因本步 `AskUserQuestion` 挂起。
 

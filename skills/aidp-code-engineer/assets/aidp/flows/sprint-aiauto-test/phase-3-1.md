@@ -185,7 +185,7 @@ fi   # ← SKIP_REPORT 守卫结束
   RD="docs/reports/${TARGET_VERSION}/AI测试报告/build-${BUILD}/round-${M}"
   python3 $S/tasks_state.py scan "$RD/tasks.md" --json            # tasks.md 不得残留 [ ]/[>]
   python3 $S/check_layer_isolation.py {{AIDP_HOME}}/skills/auto-test-runner --json   # 维度 1：传 SKILL 根目录
-  python3 $S/check_env_facts.py "$RD/env-facts.json" --json       # 环境取证：传 env-facts.json
+  # 环境取证（check_env_facts.py，须带 --report 才对账报告概况）等其余机检：命令行以清单各维度「自动化辅助」行为准，不在此抄
   python3 $S/tasks_state.py selftest --json
   ```
   再逐维度核；**只读，不改任何文件**

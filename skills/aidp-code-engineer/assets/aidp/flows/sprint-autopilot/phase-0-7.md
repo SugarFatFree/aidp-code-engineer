@@ -154,5 +154,5 @@ autopilot_decisions:
   | 模块边界确认 | 取 PRD 预声明；无则按项目既有目录约定确定性推断（约定 18/28） | PRD `autopilot_decisions` + 约定 28 |
   | **技术边界确认**（`dev-logic-architect` Phase 1，数据库必确认、严禁推断） | **⛔ 不推断**：只取 PRD `tech_boundary`，其次 `docs/architecture/技术选型.md` 已填行（唯一实现 `autopilot_tech_boundary.py`），已预确认则作为 `tech_boundary_preconfirmed` 清单传给 `/sprint-design`；两源皆无 → Phase 0.6 第 2bis 步冻结待人补声明 | PRD ⑧ + `reference/SKILL编排层接入.md` §六 |
   | test-intent 流程裁剪 | 保守默认 full、不裁剪（除非显式 `--skip-dev`） | Phase 0.1 |
-- **仍需人工的两类（收敛后的白名单 · 两种模式共用，见 D5）**：① 本轮必需的外部写动作所依赖的凭据失效且无降级路径（如部署脚本凭据过期）② 部署目标完全无法推断（`deployment.mode` / 部署源分支无上下文可推）**且** PRD `deployment` 段未预声明。**除这两类之外**：无人值守零 `AskUserQuestion`；交互式单次同样不得询问，一律取确定性默认继续 + 留痕。⛔ **「缺前置数据 / 缺测试账号」不在白名单内**——它由 Phase 0「用例前置资源对账门」（`phase-0-9.md` 0.6bis）在 Phase 0 一次性问清，此后以此为由暂停即违规（见 `phase-3-1.md` 非法跳过借口清单）。
+- **仍需人工的两类（收敛后的白名单 · 两种模式共用，见 D5）**：① 本轮必需的外部写动作所依赖的凭据失效且无降级路径（如部署脚本凭据过期）② 部署目标完全无法推断（`deployment.mode` / 部署源分支无上下文可推）**且** PRD `deployment` 段未预声明。**除这两类之外**：无人值守零 `AskUserQuestion`；交互式单次同样不得询问，一律取确定性默认继续 + 留痕。⛔ **「缺前置数据 / 缺测试账号」不在白名单内**——它由 Phase 0「用例前置资源对账门」（`phase-0-9.md` 0.6bis）在 Phase 0 一次性问清，此后以此为由暂停即违规（见 `phase-3-1.md` 非法跳过借口清单）。另：技术边界缺失、缺测试账号等**冻结待人**属 G-AUTOPILOT-6 的合法停下（带告警与恢复路径），不是「询问」，不受本白名单约束。
 

@@ -1,7 +1,7 @@
 # 设计目标棘轮 baseline —— `<锚点> <正文指纹>`，由 check_design_goals.py 维护。
 # ⛔ 不要手改本文件；改目标请改 `设计目标.md` 后由【人】跑 --update-baseline 定基。
 # `# RETIRED <锚点>` = 已退役、**编号永不复用**（老审计报告里还引着它）。
-G-AUTOPILOT-1 6f8ec1857b2e5842
+G-AUTOPILOT-1 bb5d243b2ddd25c5
 G-AUTOPILOT-5 f450839c5bc6d79b
 G-AUTOPILOT-6 5cc1f25f2d3e0f25
 G-AUTOPILOT-9 3078adaef7ab5d8a

@@ -164,10 +164,19 @@ def run(baseline: str, version: str, enter_threshold: int, age_seconds: int, app
     cur = rs.get("current_phase") or "?"
     age = int(datetime.now(timezone.utc).timestamp() - _to_epoch(first)) if first else 0
 
-    stuck = cnt >= enter_threshold and age > age_seconds
+    # ★ 合法等待豁免：准发布暂缓（pending=prerelease-hold）且当前 build 的测试仍在
+    #   RUNNING / UNVERIFIED / TIMEOUT 时，Phase 2 每 tick 重写 run-state 只是在「等测试」，
+    #   不是原地打转（测试自有超时与收敛路径）；不豁免会让长测试等待在 ≥8 tick 且 >2h 后被误冻成 stuck-phase。
+    pending = rs.get("pending_actions") or []
+    cur_build = node.get("current_build")
+    row = next((r for r in node.get("builds") or [] if isinstance(r, dict) and r.get("build") == cur_build), {})
+    join = (row.get("test_join") or {}).get("overall_status")
+    waiting_test = (pending == ["prerelease-hold"] and cur == "2-prerelease"
+                    and join in ("RUNNING", "UNVERIFIED", "TIMEOUT"))
+    stuck = cnt >= enter_threshold and age > age_seconds and not waiting_test
     out = {
         "applicable": True, "stuck": stuck, "version": version, "current_phase": cur,
-        "phase_enter_count": cnt, "phase_first_entered_at": first, "age_seconds": age,
+        "waiting_test": waiting_test, "phase_enter_count": cnt, "phase_first_entered_at": first, "age_seconds": age,
         "pending_actions": rs.get("pending_actions") or [],
         "enter_threshold": enter_threshold, "age_threshold": age_seconds,
     }

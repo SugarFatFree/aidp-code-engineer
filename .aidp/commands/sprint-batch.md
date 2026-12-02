@@ -438,20 +438,20 @@ AI 自动化测试不询问直接跑：`/sprint-batch --auto-aiauto-test`
 ## 使用示例
 
 ```bash
-# 场景 1：版本规划刚完成，一键跑完所有 Sprint + 自动询问跑 AI 自动化测试（★ 默认）
+# 场景 1：版本规划刚完成，一键跑完所有 Sprint（默认 development 组合，不自动询问部署/实测）
 /version V0.1.0 "M1 MVP"         # 生成需求+设计+计划+研发自测方案+自测用例
 /sprint-batch                    # development组合；Step 6仅按已有授权执行
 # → 本批全部关闭、验收通过且明确发布 → /version V0.1.0 --release
 # → 未关闭 → 同 Sprint 已授权修复或返回具体阻塞；实测复验显式传版本与失败用例范围
 
-# 场景 2：先跑前 3 个 Sprint（仍触发 Step 6 — 测试 Sprint-003 完成后的产物）
+# 场景 2：先跑前 3 个 Sprint（Step 6 仍仅按父授权执行）
 /sprint-batch 001-003
 
 # 场景 3：跳过外层补救 + 跳过 AI 自动化测试；验收残项仍阻塞当前 Sprint，不跳号
 /sprint-batch skip-bugfix --skip-aiauto-test
 # 后续：按具体阻塞恢复同 Sprint；需独立实测时显式传版本和目标用例
 
-# 场景 4：无人值守模式 — AI 自动化测试自动跑不询问
+# 场景 4：已授权 deploy/live-tests 时 AI 自动化测试沿用既有 deployment 配置、不询问
 /sprint-batch --auto-aiauto-test
 # 适合 deployment 配置已完整 + 部署模式 local 的本地循环验证
 

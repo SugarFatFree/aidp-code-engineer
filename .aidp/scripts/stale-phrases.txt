@@ -16,3 +16,4 @@ implement \+ static(?!\s*\+\s*related-test) | **/*.md | 普通开发/修复默�
 三脚本回检 | **/*.md | Step 1.5 脚本回检（不写死脚本个数，数字会随脚本增减再次过期） | V1.2.6
 (?:`?(?:AGENTS|CLAUDE)\.md`?)(?: ?/ ?`?(?:AGENTS|CLAUDE)\.md`?)? ?约定 ?\d+ | {{AIDP_HOME}}/commands/**/*.md;{{AIDP_HOME}}/flows/**/*.md;{{AIDP_HOME}}/agents/*.md;{{AIDP_HOME}}/rules/*.md;{{AIDP_HOME}}/reference/*.md | 约定 1–41 正文只在 reference/core-conventions.md；项目记忆文件只放入口指针，写「见 reference/core-conventions.md 约定 N」 | V1.2.6
 内联了全部核心约定|核心约定段只保留[^\n]{0,20}一行索引锚点 | **/*.md | 项目记忆文件不再内联核心约定：正文在 reference/core-conventions.md，记忆只放会话入口 / 当前状态 / 项目自定义 | V1.2.6
+from vcs import detect_mode[^\n]{0,40}Path\.cwd|detect_mode\(Path\.cwd\(\)\)|developer_identity\(Path\.cwd\(\)\) | {{AIDP_HOME}}/commands/**/*.md;{{AIDP_HOME}}/flows/**/*.md | VCS 模式 / 身份探测统一用 `python3 {{AIDP_HOME}}/scripts/vcs.py mode|user`，不再内联 python3 -c 或写函数调用口径 | V1.2.6

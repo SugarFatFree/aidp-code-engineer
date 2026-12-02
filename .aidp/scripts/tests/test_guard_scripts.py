@@ -1478,6 +1478,16 @@ def test_autopilot_stuck_check():
                                     "phase_first_entered_at": old}}})
     check("滞留久但次数少 → 不判（防误伤长 Sprint）", rc(bl, "V1") == 0)
 
+    # ★ 准发布暂缓且测试仍在跑 = 合法等待，不得被判 stuck-phase；测试已收敛仍在 hold 则照判
+    def hold(join):
+        return mk(**{"V1": {"current_build": "b1",
+                            "builds": [{"build": "b1", "test_join": {"overall_status": join}}],
+                            "run_state": {"current_phase": "2-prerelease", "phase_enter_count": 20,
+                                          "phase_first_entered_at": old,
+                                          "pending_actions": ["prerelease-hold"]}}})
+    check("prerelease-hold + 测试 RUNNING → 合法等待不判 stuck", rc(hold("RUNNING"), "V1") == 0)
+    check("prerelease-hold + 测试 PASS 仍滞留 → 判 stuck", rc(hold("PASS"), "V1") == 1)
+
     bl = mk(**{"V1": {"needs_human": True,
                       "run_state": {"current_phase": "x", "phase_enter_count": 99,
                                     "phase_first_entered_at": old}}})

@@ -92,14 +92,13 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-ful
 
    <!-- resume-gate -->
    ```bash
-   python3 - "{version}" "{NNN}" <<'PY'
+   USER_ID=$(python3 {{AIDP_HOME}}/scripts/vcs.py user)
+python3 - "{version}" "{NNN}" "$USER_ID" <<'PY'
 import json, re, sys
 from pathlib import Path
 sys.path.insert(0, "{{AIDP_HOME}}/scripts")
 from check_open_sprints import scan
-from vcs import developer_identity
-root = Path.cwd(); version, sprint = sys.argv[1:]
-user = developer_identity(root)
+root = Path.cwd(); version, sprint, user = sys.argv[1:]
 state = scan(root, version, scope="started")
 key = f"Sprint-{sprint}"
 if state["open"] != [key]:

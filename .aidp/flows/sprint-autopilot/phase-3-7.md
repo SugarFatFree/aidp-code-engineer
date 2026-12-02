@@ -163,6 +163,8 @@ DECISION=$(python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$
 if [ "$DECISION" = "skip" ]; then
   $BE --version "$V" run-state "3.2.1-probe" "3.3-audit" "done" \
     --summary "本 push 无正式代码变更（现场分类 skip），无部署可探，直接进 Phase 3.3" --pending ""
+  # ★ 修复闭环无新部署可等：清「修复中」标记，否则测试链路永久节流、两链静默互等；复测次数由 auto_retest_streak 封顶
+  $BE --version "$V" del auto_fix_in_progress_since || true
 elif [ "${PROBE_PASSED:-0}" = "1" ]; then
   # 探针通过：last_deployed_at 已在上文写入，可以进审计
   $BE --version "$V" run-state "3.2.1-probe" "3.3-audit" "done" \

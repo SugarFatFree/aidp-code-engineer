@@ -65,17 +65,8 @@ skill 在 Web 端的行为概要（详见 auto-test-runner `references/execution
 
 ### 2.2 chrome-devtools-mcp 调用（★ skill 内部行为示意 — 由 auto-test-runner「驱动适配层」（`references/driver-web.md`）执行）
 
-> ⛔ **命令端不直驱**：以下工具由 auto-test-runner 的 Web 驱动适配器内部调用（约定 21），列出仅供理解。
-
-MCP tool 调用（下列工具名以 `mcp__chrome-devtools__*` 占位；**远程 `DRIVER=mcp-remote` 下前缀按 0.1.1.4 实为 `mcp__chrome-{git_user}__*`**，本地 `DRIVER=cli` 走 chrome-devtools-cli 详见 SKILL）：
-- `mcp__chrome-devtools__navigate_page(url)`
-- `mcp__chrome-devtools__fill(uid, value)` / `fill_form(elements)`
-- `mcp__chrome-devtools__click(uid)`
-- `mcp__chrome-devtools__wait_for(text/selector)`
-- `mcp__chrome-devtools__take_screenshot(...)` / `take_snapshot()`（取 DOM 快照拿元素 uid）
-- `mcp__chrome-devtools__evaluate_script(function)`
-
-以上为 chrome-devtools-mcp 当前真实工具名示例；具体 tool 名/签名仍因 MCP server 版本而异，命令端不强约束、**以 MCP server 文档为准**。
+> ⛔ **命令端不直驱**：浏览器工具由 auto-test-runner 的 Web 驱动适配器内部调用（约定 21）。
+驱动选择与具体工具名（含 `mcp-remote` / 插件前缀 / `cli` 各变体、通用 `mcp__chrome-devtools__*` 禁用规则）**以 `references/driver-web.md` 为唯一信源**，本节不复述（约定 21）；命令端只约束下文 2.2.1 的 `timeout` 必传。
 
 #### 2.2.1 ★ 浏览器操作等待时长约束（强制 — 按 Phase 0.0.6 与用户确认的值执行）
 
@@ -88,7 +79,7 @@ MCP tool 调用（下列工具名以 `mcp__chrome-devtools__*` 占位；**远程
 | 操作类别 | timeout | 适用 MCP 调用 |
 |---------|---------|-------------|
 | **首次打开 / 页面导航**（含登录后等跳转、登出跳转、自由巡检 navigate）| `${NAV_TIMEOUT}s`（默认 30）| `navigate` / `new_page` / 登录后等 success_indicator |
-| **其余所有操作**（等元素 / 点击 / 填表 / 断言 / 截图前等稳定 / evaluate / 拉 console·network）| `${OP_TIMEOUT}s`（默认 3）| `waitForSelector` / `click` / `fill` / `screenshot` / `evaluate` / `list_console_messages` / `list_network_requests` |
+| **其余所有操作**（等元素 / 点击 / 填表 / 断言 / 截图前等稳定 / evaluate / 拉 console·network）| `${OP_TIMEOUT}s`（默认 3）| 等待元素 / 点击 / 填表 / 截图 / evaluate / 拉 console 与 network 等驱动动作 |
 
 > 说明：① 两档均为**上限**——页面稳定即返回，不空等满；② 某 tool 不支持 `timeout` 入参 → 用其"等待条件 + 轮询间隔"等价封装，间隔仍按两档；③ 超时即判该步失败并按 Phase 2.4 记运行时错误。两档取值缘由与"超时本身即缺陷信号"见 `rationale.md`。
 

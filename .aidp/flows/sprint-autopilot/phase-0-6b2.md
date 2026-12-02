@@ -33,7 +33,7 @@ if [ -n "${TARGET_FLAG_VALUE:-}" ]; then
     cicd_run.cicd_retry_count env_reprobe_attempts env_reprobe_last_at env_reprobe_exhausted_at \
     test_loop_missing_streak probe_fail_streak push_probe_fail_streak \
     cicd_unreachable_streak cicd_cli_fail_streak \
-    prerelease_deploy_block_streak prerelease_test_hold_streak
+    prerelease_deploy_block_streak prerelease_test_hold_streak auto_fix_in_progress_since
   # ⛔ 这两个字段必须用 `set run_state.*` 写：`run-state` 的签名是
   #   `run-state <current_phase> <next_phase> [next_sprint]`，按 key/value 传会把状态机写成
   #   `current_phase=phase_enter_count / next_phase=1 / next_sprint=phase_first_entered_at`，
@@ -93,7 +93,8 @@ fi
 >   #   `--manual` 一次清干净冻结四件套 + needs_human_kind + retest_cap_frozen_at + 全部 STREAK_FIELDS，
 >   #   且逐个字段检查返回码；清单单一信源 = `autopilot_unfreeze.py::manual_unfreeze`。
 >   # 由脚本只清与本次冻结同 reason/版本的阻塞；不覆盖测试链路另一个真实原因。
->   python3 {{AIDP_HOME}}/scripts/autopilot_unfreeze.py --manual "$_v" --json >/dev/null || exit 1
+>   python3 {{AIDP_HOME}}/scripts/autopilot_unfreeze.py --manual "$_v" --json >/dev/null \
+>     || { echo "⚠️ $_v 解冻写盘失败，保持冻结，下 tick 重试（不拖累其他版本）"; continue; }
 >   echo "🔓 $_v 具备解冻证据 → 已解冻重回候选"
 > done
 > [ -n "$V" ] || { echo "ℹ️ 本 tick 尚无 TARGET_VERSION（首 tick / 刚 reset）→ 单版探针跳过，probe-all 已跑完"; }

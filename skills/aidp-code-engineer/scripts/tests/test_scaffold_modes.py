@@ -5,6 +5,7 @@ import io
 import json
 from contextlib import redirect_stdout
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1048,18 +1049,28 @@ class ConfigRetirementTest(unittest.TestCase):
                          adapter_mode="copy", no_agent_sync=True,
                          keep_backups=1, keep_days=7, branch_policy=None)
 
+    @staticmethod
+    def sql_verify_fill():
+        """新模板 deployment 段里的 sql_verify 子键：升级时作为缺失子键补进用户已有的 deployment 段（CRLF 项目保持 CRLF）。"""
+        text = S.aidp_config.TEMPLATE
+        block = re.search(r"(?ms)^deployment:\n(.*?)(?=^[A-Za-z_][\w-]*:)", text).group(1)
+        return block.rstrip("\n").replace("\n", "\r\n").encode() + b"\r\n"
+
     def prepare_upgrade(self, root, modified=False):
         with mock.patch.object(S, "_install_native_skill"):
             S.run(root, self.options("init"))
         incoming = (L.SKILL_DIR / L.CONFIG_TPL_REL).read_bytes()
-        previous = incoming + b"\ndeployment:\n  backup: null\n"
+        # 旧模板 / 旧配置都早于 deployment.sql_verify：摘掉新模板自带的 deployment 段，只留退休键 deployment.backup
+        legacy_incoming = re.sub(rb"(?ms)^deployment:\n.*?(?=^[A-Za-z_][\w-]*:)", b"", incoming, count=1)
+        previous = legacy_incoming + b"\ndeployment:\n  backup: null\n"
         installed = root / ".claude/skills/aidp-code-engineer"
         path = installed / L.CONFIG_TPL_REL
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(previous)
         (installed / ".aidp-scaffold-generated").write_text("aidp-code-engineer\n")
         config = root / "memory/aidp-config.yaml"
-        data = config.read_text() + ("\n# deployment user note\ndeployment:\n"
+        legacy_text = re.sub(r"(?ms)^deployment:\n.*?(?=^[A-Za-z_][\w-]*:)", "", config.read_text(), count=1)
+        data = legacy_text + ("\n# deployment user note\ndeployment:\n"
                                     "  backup: " + ("custom-backup" if modified else "null") +
                                     "\n  custom_option: keep\ncustom_user:\n  note: keep exactly\n")
         config.write_bytes(data.replace("\n", "\r\n").encode())
@@ -1071,7 +1082,9 @@ class ConfigRetirementTest(unittest.TestCase):
             before = config.read_bytes()
             result = S.run(root, self.options())
             self.assertNotIn(b"  backup: null", config.read_bytes())
-            self.assertEqual(config.read_bytes(), before.replace(b"  backup: null\r\n", b""))
+            # 契约更新：退休键清掉后，新模板的 deployment.sql_verify 作为缺失子键补进用户已有的 deployment 段，其余字节一字不动
+            self.assertEqual(config.read_bytes(), before.replace(b"  backup: null\r\n", b"").replace(
+                b"  custom_option: keep\r\n", b"  custom_option: keep\r\n" + self.sql_verify_fill()))
             self.assertEqual(old_template.read_bytes(), (L.SKILL_DIR / L.CONFIG_TPL_REL).read_bytes())
             self.assertTrue(any("deployment.backup" in x.get("why", "") for x in result["actions"]))
             once = config.read_bytes()
@@ -1103,6 +1116,7 @@ class ConfigRetirementTest(unittest.TestCase):
                 result = S.run(root, self.options())
             self.assertEqual(result["contract_decision"], "overwrite")
             self.assertEqual(config.read_bytes(), before.replace(b"  backup: null\r\n", b"")
+                             .replace(b"  custom_option: keep\r\n", b"  custom_option: keep\r\n" + self.sql_verify_fill())
                              .replace(b"version: V0.0.1", b"version: " + BUNDLE_VERSION.encode()))
             self.assertEqual(old_template.read_bytes(), (L.SKILL_DIR / L.CONFIG_TPL_REL).read_bytes())
             self.assertFalse(result["pending"], result["rewrite_queue"])
@@ -1112,7 +1126,9 @@ class ConfigRetirementTest(unittest.TestCase):
             config, _ = self.prepare_upgrade(root, modified=True)
             before = config.read_bytes()
             result = S.run(root, self.options())
-            self.assertEqual(config.read_bytes(), before)
+            # 契约更新：被改过的退休键原样保留；新模板的 sql_verify 子键照常补进该段
+            self.assertEqual(config.read_bytes(), before.replace(
+                b"  custom_option: keep\r\n", b"  custom_option: keep\r\n" + self.sql_verify_fill()))
             self.assertTrue(any("退休" in x and "deployment.backup" in x for x in result["warnings"]))
             self.assertFalse(result["pending"], result["rewrite_queue"])
 
@@ -1125,7 +1141,8 @@ class ConfigRetirementTest(unittest.TestCase):
             before = config.read_bytes()
             result = S.run(root, self.options())
             # 静态退休表里的 deployment.backup 即使没有旧基线也按确定性规则清理；其余字节一字不动。
-            self.assertEqual(config.read_bytes(), before.replace(b"  backup: null\r\n", b""))
+            self.assertEqual(config.read_bytes(), before.replace(b"  backup: null\r\n", b"").replace(
+                b"  custom_option: keep\r\n", b"  custom_option: keep\r\n" + self.sql_verify_fill()))
             self.assertTrue(any("旧配置模板" in x and "退休" in x
                                 and "team_extra" in x for x in result["warnings"]))
             self.assertFalse(any("旧配置模板" in x and "deployment.backup" in x for x in result["warnings"]),

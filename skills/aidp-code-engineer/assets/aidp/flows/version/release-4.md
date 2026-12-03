@@ -72,6 +72,7 @@
 2. **区间计算**：`python3 {{AIDP_HOME}}/scripts/release_scope.py --version {version}` 取 `prev_released_tag` / `covered_versions`（含中间过渡版本），供 37.5 增量校准定基线区间。
 3. **只读采集（约定 35 只读边界）**：DDL 经**元数据视图**导出、配置经**只读 API** 拉取——**不执行任何 DDL/DML、不改任何环境配置、不启动任何服务**。连接串从**应用的数据源 / 引导层配置**反查，**禁用数据库客户端默认连接**（37.3-2 的两起真实取错事故）。**采集器按项目生成、不内置**：先 `Read {{AIDP_HOME}}/reference/基线采集器生成规约.md`，复用或生成项目自有的 `scripts/baseline/`（`--rebuild-baseline` 同），运行前必过 `python3 {{AIDP_HOME}}/scripts/check_collector_readonly.py --root . --dir scripts/baseline`（退出 1 = 含写操作，改完再连环境）。
 4. **按 37.3 / 37.4 生成产物**（⛔ 含 nginx / compose / k8s 与前端运行时配置；引导层按 37.4-2 跨 profile 补齐，补项同步写进源码），核查发现留既有机器核对记录；`建表说明.md` / `配置说明.md` 仅保留真实目标、操作和必要补救步骤；**其中触及需求或接口口径的，按约定 22 级联回上游文档**（37.6）。
+   **SQL 逐条验证（约定 37.3-13，缺省关闭；约定 37「全程只读」的明确例外）**：`python3 {{AIDP_HOME}}/scripts/aidp_config.py sql-verify` 退出 0（已开启且有用户授权记录）才可对**用户授权的参照库**跑 `python3 {{AIDP_HOME}}/scripts/sql_verify.py run --version {version} --write-note`，把「语句总数 / 成功 / 预期内报错」写进 `建表说明.md`；退出 3 / 无可用库 = 写「未执行（部署前须验证）」（`run --write-note` 自动写），⛔ 不自行开启、不连未授权的库，开启与授权须用户明确选择（`aidp_config.py sql-verify-authorize` 记录）。
 5. **机器门（强制，不靠自觉）**：
    ```bash
    python3 {{AIDP_HOME}}/scripts/release_baseline_check.py --version {version} --json

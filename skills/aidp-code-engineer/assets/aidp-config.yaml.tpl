@@ -127,6 +127,20 @@ release:
   # 读取走 `aidp_config.py config-increment-gate`（唯一读取点）；改值：`aidp_config.py set release.config_increment_gate warn|error`。
   config_increment_gate: warn
 
+deployment:
+  # 部署 SQL 逐条验证（约定 37.3-13；`sql_verify.py run`）。
+  sql_verify:
+    # ⛔ 这是约定 37「全程只读」的明确例外：开启后会向「参照库」真实逐条执行部署 SQL（DML 执行后回滚，DDL 随库自动提交）。
+    # 所以缺省 false；开启还须下面有用户授权记录，二者缺一就按「未执行（部署前须验证）」处理。
+    # 后果：未开启 / 未授权时建表说明只能写「未执行」，方言不支持的写法（如 DM8 的 DROP CONSTRAINT IF EXISTS）要到部署现场才暴露。
+    # 连接信息只读环境变量 AIDP_SQL_VERIFY_DRIVER（DB-API 模块名）与 AIDP_SQL_VERIFY_CONNECT（connect 参数 JSON），
+    # 不进本配置；只能指向用户授权的参照库，不得指向生产库。读取走 `aidp_config.py sql-verify`（唯一读取点）；
+    # 改值：`aidp_config.py set deployment.sql_verify.enabled true|false`。
+    enabled: false
+    # 用户明确授权参照库后由 Agent 记录（`aidp_config.py sql-verify-authorize --request-id <请求标识> --text <用户原话>`），
+    # 不要手填；结构同 execution_policy.authorization_source（kind: project-policy）。
+    authorization_source: null
+
 scheduler:
   # 7×24 操作系统调度（python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install）：
   # 开发、测试链路各一个用户级定时任务，另装独立 watchdog 巡检（默认 5m）；两链路互不阻塞。

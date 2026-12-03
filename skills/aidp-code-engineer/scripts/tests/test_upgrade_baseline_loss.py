@@ -6,6 +6,7 @@
 此时「旧模板 ↔ 新模板」的三方比较没有基线，升级必须靠确定性依据（静态退休表、指纹台账）判断，而不是靠旧快照。
 """
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,13 @@ DEPLOYMENT_BLOCK = (
     "  # 可选 timeout_seconds：项目备份命令的超时秒数（缺省 3600）。\n"
     "  backup: null\n"
     "\n")
+
+
+def template_deployment_block():
+    """新模板的 deployment 段（SQL 逐条验证开关）原文：旧配置没有它，升级时作为缺失的顶层段补到文件末尾。"""
+    text = S.aidp_config.TEMPLATE
+    m = re.search(r"(?ms)^deployment:\n.*?(?=^[A-Za-z_][\w-]*:)", text)
+    return m.group(0).rstrip("\n") + "\n"
 
 
 def run_scaffold(root, script, *args):
@@ -52,6 +60,8 @@ def init_project(root):
 def with_old_deployment(root, block=DEPLOYMENT_BLOCK):
     config = root / "memory/aidp-config.yaml"
     text = config.read_text(encoding="utf-8")
+    # 旧配置早于 deployment.sql_verify：先摘掉新模板自带的 deployment 段，再放回只含退休键的旧段（否则成了重复顶层键）
+    text = re.sub(r"(?ms)^deployment:\n.*?(?=^[A-Za-z_][\w-]*:)", "", text, count=1)
     self_marker = "stop_guard:\n"
     assert self_marker in text
     config.write_text(text.replace(self_marker, block + self_marker, 1), encoding="utf-8")
@@ -125,7 +135,8 @@ class RetirementWithoutBaselineTest(unittest.TestCase):
             script = install_skill_in_place(root)
             result = run_scaffold(root, script, "--mode", "upgrade")
             after = config.read_text(encoding="utf-8")
-            self.assertEqual(after, before.replace(DEPLOYMENT_BLOCK, ""))
+            # 契约更新：退休键清掉后，新模板的 deployment（sql_verify）段作为缺失的顶层段补到文件末尾
+            self.assertEqual(after, before.replace(DEPLOYMENT_BLOCK, "") + "\n" + template_deployment_block())
             self.assertNotIn("备份策略沿项目既有设置", after, "注释块不得变成孤儿")
             self.assertTrue(any("deployment.backup" in a.get("why", "") for a in result["actions"]), result["actions"])
             self.assertFalse(any("缺少可信旧配置模板" in w for w in result["warnings"]), result["warnings"])
@@ -167,8 +178,11 @@ class UnknownKeyWarningTest(unittest.TestCase):
         self.assertNotIn("development", warnings[0])
 
     def test_real_typo_keeps_its_hint(self):
-        warnings = S.aidp_config.unknown_key_warnings({"deployement": {}})
+        # 契约更新：`deployment` 现在是真实顶层段（sql_verify），旧用例的 `deployement` 拼写会正确提示 deployment；
+        # 换成仍指向 development 的拼写，保持「真拼错保留提示」的原意
+        warnings = S.aidp_config.unknown_key_warnings({"developmnt": {}})
         self.assertIn("是否想写 development", warnings[0])
+        self.assertIn("是否想写 deployment", S.aidp_config.unknown_key_warnings({"deployement": {}})[0])
 
 
 class PristineMainMemoryTest(unittest.TestCase):

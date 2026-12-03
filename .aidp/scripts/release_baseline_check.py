@@ -57,6 +57,9 @@
                       须在脚本末尾并注明「重复执行报不存在可忽略」、带 NOT EXISTS 保护的 UPDATE 须在脚本头写明「冲突时不会报错」
                       （均 WARN）；DM8 下游实测不可用的写法（`DROP CONSTRAINT IF EXISTS`）→ ERROR；脚本头
                       「其他环境须替换共 N 处」须与脚本按「替换项」统计的次数一致（不一致 ERROR，没列替换项 WARN）
+ 20. SQL 逐条验证      建表说明.md 须有「SQL 逐条验证」行：语句总数 / 成功 / 预期内报错（意外报错 > 0 → ERROR；总数与当前脚本
+                      不一致 → WARN），或「未执行（部署前须验证）」（INFO）；验证本身只在用户授权的参照库由
+                      `sql_verify.py run` 执行（约定 37「全程只读」的明确例外，缺省关闭，约定 37.3-13）
 
 ## 配置增量专项（约定 37.2 / 37.5；强度读 `release.config_increment_gate`，缺省 WARN、显式 `error` 才 ERROR）
 
@@ -91,6 +94,7 @@ from aidp_runtime import runtime_relpath, runtime_text
 import aidp_config
 import config_increment as ci
 import sql_split
+import sql_verify
 import argparse
 import hashlib
 import json
@@ -739,6 +743,56 @@ def check_sql_plain(ver_dir, rep, dialect=None):
                                      f"运维按错误数字替换必漏改（约定 37.3-12）")
     for rel, n, reason in exempted:
         rep.note("普通SQL", f"{rel} 含 {n} 个必须用块的存储对象 / 块，已按脚本内 `sql-plain-exempt` 显式豁免：{reason}")
+
+
+def check_sql_verify_note(root, ver_dir, version, rep):
+    """20. 建表说明里的「SQL 逐条验证」结果行（约定 37.3-13）：语句总数 / 成功 / 预期内报错，或「未执行（部署前须验证）」。
+
+    验证本身只在用户授权的参照库上由 `sql_verify.py run` 执行（约定 37「全程只读」的明确例外，缺省关闭）；
+    本项只核对结果有没有如实写进建表说明：缺行 WARN、未执行写法不全 WARN、有意外报错 ERROR、
+    语句总数与脚本当前统计不一致（改脚本后没重验）WARN。
+    """
+    note = ver_dir / "sql" / "全量" / "建表说明.md"
+    if not note.is_file():
+        return
+    try:
+        text = note.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return
+    state = aidp_config.sql_verify(str(root))
+    m = sql_verify.NOTE_LINE_RE.search(text)
+    if not m:
+        rep.warn("SQL逐条验证", "建表说明.md 缺「SQL 逐条验证」结果行 —— 在用户授权的参照库上跑 `sql_verify.py run --version "
+                                f"{version} --write-note`（缺省关闭、须授权，约定 37.3-13）写入语句总数 / 成功 / 预期内报错；"
+                                "没有可用库就写「SQL 逐条验证：未执行（部署前须验证）」")
+        return
+    line = m.group(0)
+    if "未执行" in line:
+        if "部署前须验证" not in line:
+            rep.warn("SQL逐条验证", "「SQL 逐条验证」写了未执行，但没标「部署前须验证」—— 未验证的脚本必须提示运维部署前先验证（约定 37.3-13）")
+        elif state["status"] == "ready":
+            rep.warn("SQL逐条验证", "已开启 deployment.sql_verify 并有授权记录，建表说明却仍写「未执行」—— 跑 "
+                                    f"`sql_verify.py run --version {version} --write-note`")
+        else:
+            rep.note("SQL逐条验证", "部署 SQL 未在参照库逐条执行验证（deployment.sql_verify 缺省关闭 / 未授权 / 无可用库）—— 部署前须验证")
+        return
+    nums = sql_verify.NOTE_NUMS_RE.search(line)
+    if not nums:
+        rep.warn("SQL逐条验证", "「SQL 逐条验证」行格式不识别 —— 须写「语句总数 N，成功 S，预期内报错 E，意外报错 U」或「未执行（部署前须验证）」")
+        return
+    total, ok, expected = int(nums.group(1)), int(nums.group(2)), int(nums.group(3))
+    unexpected = int(nums.group(4) or 0)
+    if total != ok + expected + unexpected:
+        rep.error("SQL逐条验证", f"「SQL 逐条验证」数字不自洽：总数 {total} ≠ 成功 {ok} + 预期内报错 {expected} + 意外报错 {unexpected}")
+    if unexpected:
+        rep.error("SQL逐条验证", f"参照库逐条验证有 {unexpected} 条意外报错 —— 脚本在参照库上重复执行不应报错（只有 DROP / ADD CONSTRAINT "
+                                 f"这类无法幂等的语句允许预期内报错），逐条修复后重验（约定 37.3-13）")
+    scripts = [sql_verify.split_file(f) for f in sql_verify.version_scripts(root, version, "all")]
+    if scripts and all(x["plain"] for x in scripts):
+        actual = sum(x["total"] for x in scripts)
+        if actual != total:
+            rep.warn("SQL逐条验证", f"验证记录的语句总数 {total} 与当前脚本统计 {actual} 不一致 —— 脚本改过之后须重验"
+                                    f"（`sql_verify.py run --version {version} --write-note`）")
 
 
 def config_keys(cfg_full):
@@ -1472,6 +1526,7 @@ def run(root, version):
     check_runtime_files_presence(root, cfg_full, rep)
     check_sql_env_bound(sql_full, rep, aidp_config.sql_dialect(str(root)))
     check_sql_plain(ver_dir, rep, aidp_config.sql_dialect(str(root)))
+    check_sql_verify_note(root, ver_dir, version, rep)
     check_configs(cfg_full, rep)
     check_nonyaml_runtime_files(cfg_full, rep)
     check_increment_values(ver_dir, rep)

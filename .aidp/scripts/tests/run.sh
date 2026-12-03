@@ -137,6 +137,7 @@ run "test_release_gates.py（发布域：增量轨/只读采集/零残留总闸/
 run "test_version_reverse.py（/version --reverse：版本边界 / 证据校验 / 导航 README）" python3 .aidp/scripts/tests/test_version_reverse.py
 run "test_version_identifier_policy.py（版本标识对齐：配置豁免 / 常量只告警 / 文档残留清单）" python3 .aidp/scripts/tests/test_version_identifier_policy.py
 run "test_release_baseline_policy.py（发布基线策略：项目性质 visibility / 首版无增量轨 / 部署规则正文）" python3 .aidp/scripts/tests/test_release_baseline_policy.py
+run "test_sql_contract_hardening.py（SQL 词法与参照库执行边界）" python3 .aidp/scripts/tests/test_sql_contract_hardening.py
 run "test_sql_split.py（部署 SQL 拆分 / PL/SQL 块与 `/` 检测 / 替换点统计）" python3 .aidp/scripts/tests/test_sql_split.py
 run "test_sql_verify.py（SQL 逐条验证：缺省关闭 / 授权 / 汇总 / 打码 / 第 20 项核对）" python3 .aidp/scripts/tests/test_sql_verify.py
 run "test_sql_plain.py（部署 SQL 只用普通 SQL：块 / 独占 `/` / 幂等置末尾 / 保护式 UPDATE / 替换点计数）" python3 .aidp/scripts/tests/test_sql_plain.py

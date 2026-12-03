@@ -566,7 +566,7 @@ def check_runtime_files_presence(root, cfg_full, rep):
 
 # ── 建表幂等判据：按 project.sql_dialect 可插拔 ───────────────────────────────
 # 判据 = 「普通 SQL 里重复执行是否无害」，不是某种写法：以方言能力表（reference/SQL方言能力表.md）为准，
-# 通用与 Oracle / 达梦族都认 `CREATE TABLE IF NOT EXISTS`（DM8 下游实测可用）。
+# 达梦及能力表明确支持的方言认 `CREATE TABLE IF NOT EXISTS`（DM8 下游实测可用）。
 # ⛔ 不再把「块内查 USER_TABLES + EXECUTE IMMEDIATE」当作合规幂等——PL/SQL 块与独占一行的 `/` 在逐条执行的
 #    客户端里整体报错，本身就是缺陷（见 check_sql_plain）。无普通 SQL 幂等写法的方言，按约定 37.3-11 的
 #    「无法幂等的语句放脚本末尾并注明重复执行报错可忽略」处理，不藏进块里。
@@ -575,7 +575,8 @@ _IF_NOT_EXISTS_RE = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\b", re.I)
 _CREATE_TABLE_RE = re.compile(r"CREATE\s+TABLE\b", re.I)
 IDEMPOTENT_RULE_DESC = {
     "default": "须写 CREATE TABLE IF NOT EXISTS",
-    "oracle-like": "须写 CREATE TABLE IF NOT EXISTS（DM8 下游实测可用；不再认「块内查字典 + EXECUTE IMMEDIATE」）",
+    "dm": "普通 SQL 的 CREATE TABLE IF NOT EXISTS（DM8 下游实测）",
+    "unsupported": "目标方言/版本未确认 IF NOT EXISTS 能力；不得用块伪造幂等，须说明重复执行边界",
 }
 
 
@@ -583,9 +584,10 @@ def _idem_default(body, match):
     return bool(_IF_NOT_EXISTS_RE.match(body, match.start()))
 
 
-_IDEMPOTENCY_RULES = {"default": _idem_default, "oracle-like": _idem_default}
+_IDEMPOTENCY_RULES = {"default": _idem_default, "dm": _idem_default, "unsupported": lambda b, m: False}
 _DIALECT_FAMILIES = [
-    (re.compile(r"^(dm\d*|dameng.*|达梦.*|oracle.*|oceanbase.*)$", re.I), "oracle-like"),
+    (re.compile(r"^(dm\d*|dameng.*|达梦.*)$", re.I), "dm"),
+    (re.compile(r"^(oracle|oceanbase|sqlserver|mssql).*", re.I), "unsupported"),
 ]
 # 方言能力表里「下游实测不可用」的写法（语法错误）：命中即 ERROR。只登记有下游实测证据的项。
 _DM_RE = re.compile(r"^(dm\d*|dameng.*|达梦.*)$", re.I)
@@ -632,7 +634,11 @@ def check_sql_env_bound(sql_full, rep, dialect=None):
         except Exception as e:
             rep.error("SQL 环境绑定物", f"{f.name} 读取失败：{e}")
             continue
-        body = "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("--"))
+        try:
+            body = sql_split._scan(text, keep_identifiers=True)
+        except ValueError as exc:
+            rep.error("普通SQL", f"{f.name}: {exc}")
+            continue
         # ★ 先摘掉 COMMENT ON COLUMN/TABLE 语句再匹配 schema 前缀：
         #   `"T_USER"."NAME"` 在 COMMENT ON COLUMN 里是**带引号时的列限定写法**（引号标识符的既有形态；不加引号的全大写写法同样可用，见 SKILL 核心原则 12，本门不据此判裸引号表名），
         #   与 `"SCHEMA"."TABLE"` 这种真·环境绑定物同形。不排除的话，一个正常建表脚本
@@ -654,7 +660,7 @@ def check_sql_env_bound(sql_full, rep, dialect=None):
                           f"{f.name} 含{label} × {len(hits)} —— 全量轨是「从零建库」，"
                           f"迁移语句属增量轨；混进来后在空库上必然执行失败（要改的表还不存在），"
                           f"在老库上又会造成二次改动。两轨绝不叠加执行（约定 37）")
-        total, idem = create_table_idempotency(body, dialect)
+        total, idem = create_table_idempotency(sql_split.strip_comments(text), dialect)
         if total and idem < total:
             rep.warn("SQL 环境绑定物",
                      f"{f.name} 有 {total} 处 CREATE TABLE、仅 {idem} 处带幂等判断（判据按 project.sql_dialect="
@@ -685,7 +691,11 @@ def check_sql_plain(ver_dir, rep, dialect=None):
             continue
         rel = f"sql/{track}/{f.name}"
         lines = text.splitlines()
-        blocks = sql_split.find_blocks(text)
+        try:
+            blocks = sql_split.find_blocks(text)
+        except ValueError as exc:
+            rep.error("普通SQL", f"{rel}: {exc}")
+            continue
         reason = sql_split.exemption_reason(text)
         how = ("改写为普通 SQL：幂等用方言自带语法（见 reference/SQL方言能力表.md），无法幂等的语句放脚本末尾并注明「重复执行"
                "报不存在可忽略」；需要中止 / 校验的逻辑用「应返回 0 行的核对查询 + 带 NOT EXISTS 保护的 UPDATE」代替 "
@@ -698,7 +708,7 @@ def check_sql_plain(ver_dir, rep, dialect=None):
         other = [b for b in blocks["anon"] if not b["ddl"]] + blocks["objects"]
         if other:
             first = min(b["line"] for b in other)
-            if reason:
+            if reason and not blocks["anon"]:
                 exempted.append((rel, len(other), reason))
             else:
                 rep.error("普通SQL", f"{rel} 第 {first} 行起有 PL/SQL 块 / 存储对象（匿名块、TRIGGER / PROCEDURE / FUNCTION / "
@@ -709,6 +719,10 @@ def check_sql_plain(ver_dir, rep, dialect=None):
                                  f"这是客户端专用的块结束符，逐条执行的客户端会报语法错误，删掉；每条语句以分号结尾")
         if not (blocks["anon"] or blocks["objects"] or blocks["stray_slashes"]):
             stmts = sql_split.split_statements(text)
+            if any(not st["terminated"] for st in stmts):
+                rep.error("普通SQL", f"{rel} 末条语句未以分号结尾")
+            if re.search(r"\bRAISE_APPLICATION_ERROR\b", sql_split.mask_sql(text), re.I):
+                rep.error("普通SQL", f"{rel} 不得以 RAISE_APPLICATION_ERROR 中止，改用核对查询及保护式 UPDATE")
             kinds = [sql_split.statement_kind(sql_split.strip_comments(st["text"])) for st in stmts]
             if _DM_RE.match((dialect or "").strip()) and "drop_constraint_if_exists" in kinds:
                 at = stmts[kinds.index("drop_constraint_if_exists")]
@@ -763,16 +777,16 @@ def check_sql_verify_note(root, ver_dir, version, rep):
     m = sql_verify.NOTE_LINE_RE.search(text)
     if not m:
         rep.warn("SQL逐条验证", "建表说明.md 缺「SQL 逐条验证」结果行 —— 在用户授权的参照库上跑 `sql_verify.py run --version "
-                                f"{version} --write-note`（缺省关闭、须授权，约定 37.3-13）写入语句总数 / 成功 / 预期内报错；"
+                                f"{version} --scope 全量 --execution-context <执行上下文> --write-note`（缺省关闭、须授权，约定 37.3-13）写入语句总数 / 成功 / 预期内报错；"
                                 "没有可用库就写「SQL 逐条验证：未执行（部署前须验证）」")
         return
     line = m.group(0)
-    if "未执行" in line:
+    if re.search(r"验证\s*[:：]\s*未执行", line):
         if "部署前须验证" not in line:
             rep.warn("SQL逐条验证", "「SQL 逐条验证」写了未执行，但没标「部署前须验证」—— 未验证的脚本必须提示运维部署前先验证（约定 37.3-13）")
         elif state["status"] == "ready":
             rep.warn("SQL逐条验证", "已开启 deployment.sql_verify 并有授权记录，建表说明却仍写「未执行」—— 跑 "
-                                    f"`sql_verify.py run --version {version} --write-note`")
+                                    f"`sql_verify.py run --version {version} --scope 全量 --execution-context <执行上下文> --write-note`")
         else:
             rep.note("SQL逐条验证", "部署 SQL 未在参照库逐条执行验证（deployment.sql_verify 缺省关闭 / 未授权 / 无可用库）—— 部署前须验证")
         return
@@ -785,14 +799,28 @@ def check_sql_verify_note(root, ver_dir, version, rep):
     if total != ok + expected + unexpected:
         rep.error("SQL逐条验证", f"「SQL 逐条验证」数字不自洽：总数 {total} ≠ 成功 {ok} + 预期内报错 {expected} + 意外报错 {unexpected}")
     if unexpected:
-        rep.error("SQL逐条验证", f"参照库逐条验证有 {unexpected} 条意外报错 —— 脚本在参照库上重复执行不应报错（只有 DROP / ADD CONSTRAINT "
+        rep.error("SQL逐条验证", f"参照库逐条验证有 {unexpected} 条意外报错 —— 脚本在参照库上重复执行不应报错（只有已标注的尾部 DROP CONSTRAINT "
                                  f"这类无法幂等的语句允许预期内报错），逐条修复后重验（约定 37.3-13）")
-    scripts = [sql_verify.split_file(f) for f in sql_verify.version_scripts(root, version, "all")]
-    if scripts and all(x["plain"] for x in scripts):
-        actual = sum(x["total"] for x in scripts)
-        if actual != total:
-            rep.warn("SQL逐条验证", f"验证记录的语句总数 {total} 与当前脚本统计 {actual} 不一致 —— 脚本改过之后须重验"
-                                    f"（`sql_verify.py run --version {version} --write-note`）")
+    scope_match = re.search(r"轨道\s+(增量|全量)", line)
+    if not scope_match:
+        rep.warn("SQL逐条验证", "验证记录缺显式单轨范围，无法判断验证的是哪套脚本；须分别验证，不能两轨叠加")
+        return
+    scope = scope_match.group(1)
+    paths = sql_verify.version_scripts(root, version, scope)
+    try:
+        scripts = [sql_verify.split_file(f) for f in paths]
+    except ValueError:
+        rep.error("SQL逐条验证", "当前 SQL 无法安全拆分，既有执行记录失效")
+        return
+    actual = sum(x["total"] for x in scripts)
+    if actual != total:
+        rep.warn("SQL逐条验证", f"验证记录的语句总数 {total} 与当前单轨脚本统计 {actual} 不一致，须重新授权并验证")
+    fingerprint = sql_verify.digest({str(f.relative_to(root)):hashlib.sha256(f.read_bytes()).hexdigest() for f in paths})
+    if f"脚本指纹 {fingerprint}" not in line:
+        rep.warn("SQL逐条验证", "验证记录的脚本指纹与当前内容不一致或缺失；即使语句数相同也须重验")
+    pending = re.search(r"未执行\s+(\d+)", line)
+    if pending and int(pending.group(1)):
+        rep.error("SQL逐条验证", f"验证中止，仍有 {pending.group(1)} 条未执行，不能当作整轨通过")
 
 
 def config_keys(cfg_full):

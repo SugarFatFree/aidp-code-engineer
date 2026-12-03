@@ -6,6 +6,8 @@
 执行用 stdlib 的 sqlite3 作 DB-API 驱动（不引入任何硬依赖）；它代表「参照库」，不是真实生产库。
 """
 import json
+import sqlite3
+from unittest import mock
 import os
 import subprocess
 import sys
@@ -24,14 +26,14 @@ import sql_verify  # noqa: E402
 SV = SCRIPTS / "sql_verify.py"
 CFG = SCRIPTS / "aidp_config.py"
 FULL = ("-- 全量建表\nCREATE TABLE IF NOT EXISTS T_DEMO (ID INTEGER PRIMARY KEY, NAME TEXT);\n"
-        "INSERT INTO T_DEMO (ID, NAME) VALUES (1, 'a;b');\n")
+        "INSERT INTO T_DEMO (ID, NAME) SELECT 1, 'a;b' WHERE NOT EXISTS (SELECT 1 FROM T_DEMO WHERE ID=1);\n")
 INC = ("ALTER TABLE T_DEMO ADD COLUMN X INTEGER;\n"
        "-- 重复执行报不存在可忽略\nALTER TABLE T_DEMO DROP CONSTRAINT UQ_OLD;\n")
 
 
 def cli(script, *args, env=None, cwd=None):
     e = dict(os.environ)
-    for k in ("AIDP_SQL_VERIFY_DRIVER", "AIDP_SQL_VERIFY_CONNECT", "AIDP_REQUEST_ID"):
+    for k in ("AIDP_SQL_VERIFY_DRIVER", "AIDP_SQL_VERIFY_CONNECT", "AIDP_SQL_VERIFY_EXECUTOR", "AIDP_REQUEST_ID"):
         e.pop(k, None)
     e.update(env or {})
     return subprocess.run([sys.executable, str(script)] + list(args), capture_output=True, text=True, env=e, cwd=cwd)
@@ -57,8 +59,20 @@ class Base(unittest.TestCase):
                     "--root", str(self.root))
             self.assertEqual(r.returncode, 0, r.stderr)
 
+    def task_authorize(self, scope="全量"):
+        import entry_context
+        for args in (("init","-q"),("config","user.name","Test"),("config","user.email","test@example.test")):
+            subprocess.run(["git","-C",str(self.root),*args],check=True,capture_output=True)
+        if not hasattr(self,"ctx"):
+            result=entry_context.resolve_context(self.root,"sprint-dev",version="V0.1.0",write_set=["docs/deployment/V0.1.0"])
+            self.ctx=result["execution_context"]
+        r=cli(SV,"authorize","--version","V0.1.0","--scope",scope,"--root",str(self.root),
+              "--execution-context",str(self.ctx),"--request-id","req-1","--text","用户授权参照库逐条验证", "--reference-name","reference",env=self.env)
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+
     def run_verify(self, *extra, env=None):
-        return cli(SV, "run", "--version", "V0.1.0", "--root", str(self.root), *extra, env=env if env is not None else self.env)
+        ctx=["--execution-context",str(self.ctx)] if hasattr(self,"ctx") else []
+        return cli(SV,"run","--version","V0.1.0","--scope","全量","--root",str(self.root),*ctx,*extra,env=env if env is not None else self.env)
 
 
 class OfflineTest(Base):
@@ -133,45 +147,59 @@ class RunTest(Base):
         import sqlite3
         c = sqlite3.connect(self.db)
         c.execute("CREATE TABLE T_DEMO (ID INTEGER PRIMARY KEY, NAME TEXT)")
+        c.execute("INSERT INTO T_DEMO VALUES (1, 'a;b')")
         c.commit()
         c.close()
 
-    def test_authorized_run_counts_success_expected_and_unexpected(self):
-        self.enable()
-        self.prepare_reference_db()
-        r = self.run_verify("--json")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        out = json.loads(r.stdout)
-        # 全量 2 条成功；增量：ADD COLUMN 成功、DROP CONSTRAINT（sqlite 不支持）= 预期内报错
-        self.assertEqual(out["summary"], {"total": 4, "success": 3, "expected_errors": 1, "unexpected_errors": 0}, out)
-        self.assertIn("语句总数 4，成功 3，预期内报错 1，意外报错 0", out["note"])
+    def test_authorized_single_track_run_proves_unchanged_state(self):
+        self.enable();self.prepare_reference_db();self.task_authorize()
+        r=self.run_verify("--json","--write-note")
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        out=json.loads(r.stdout)
+        self.assertEqual(out["summary"],{"total":2,"executed":2,"success":2,"expected_errors":0,"unexpected_errors":0,"not_executed":0})
+        self.assertIn("语句总数 2，成功 2，预期内报错 0，意外报错 0",out["note"])
+        self.assertIn("轨道 全量",out["note"])
 
-    def test_unexpected_error_gives_exit_1_and_is_listed(self):
-        self.enable()
-        self.prepare_reference_db()
-        (self.root / "docs/deployment/V0.1.0/sql/增量/02_坏.sql").write_text("ALTER TABLE NO_SUCH ADD COLUMN Y INTEGER;\n", encoding="utf-8")
-        r = self.run_verify("--json")
-        self.assertEqual(r.returncode, 1, r.stdout)
-        out = json.loads(r.stdout)
-        self.assertEqual(out["summary"]["unexpected_errors"], 1)
-        self.assertTrue([d for d in out["details"] if d["status"] == "unexpected_error" and d["file"] == "02_坏.sql"])
+    def test_unexpected_error_gives_exit_1_and_stops(self):
+        self.enable();self.prepare_reference_db()
+        p=self.root/"docs/deployment/V0.1.0/sql/全量/02_坏.sql"
+        p.write_text("ALTER TABLE NO_SUCH ADD COLUMN Y INTEGER;\nSELECT 2;\n")
+        self.task_authorize()
+        r=self.run_verify("--json");self.assertEqual(r.returncode,1,r.stdout+r.stderr)
+        out=json.loads(r.stdout)
+        self.assertEqual(out["summary"]["unexpected_errors"],1)
+        self.assertEqual(out["summary"]["not_executed"],1)
+        self.assertEqual(out["details"][-1]["file"],"02_坏.sql")
 
-    def test_dml_is_rolled_back_so_reference_data_is_unchanged(self):
-        import sqlite3
-        self.enable()
-        self.prepare_reference_db()
-        self.run_verify()
-        n = sqlite3.connect(self.db).execute("SELECT COUNT(*) FROM T_DEMO").fetchone()[0]
-        self.assertEqual(n, 0)
+    def test_dml_mutation_fails_and_is_rolled_back(self):
+        self.enable();self.prepare_reference_db()
+        (self.root/"docs/deployment/V0.1.0/sql/全量/02_dml.sql").write_text("UPDATE T_DEMO SET NAME='changed';\nSELECT 1;")
+        self.task_authorize();r=self.run_verify()
+        self.assertEqual(r.returncode,1,r.stdout+r.stderr)
+        with sqlite3.connect(self.db) as conn:self.assertEqual(conn.execute("SELECT NAME FROM T_DEMO").fetchone()[0],'a;b')
 
-    def test_output_masks_credentials_from_connect_info(self):
-        self.enable()
-        env = dict(self.env)
-        env["AIDP_SQL_VERIFY_CONNECT"] = json.dumps({"database": self.db, "password": "S3cretPw"})
-        r = self.run_verify("--json", env=env)
-        # sqlite3.connect 不认 password → 连接失败信息会回显参数，必须已打码
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertNotIn("S3cretPw", r.stdout + r.stderr)
+    def test_config_authorization_alone_never_connects(self):
+        self.enable();r=self.run_verify()
+        self.assertEqual(r.returncode,3,r.stdout+r.stderr)
+        self.assertIn("缺执行上下文",r.stdout)
+        self.assertFalse(Path(self.db).exists())
+
+    def test_changed_connection_or_script_invalidates_authorization(self):
+        self.enable();self.prepare_reference_db();self.task_authorize()
+        env=dict(self.env);env["AIDP_SQL_VERIFY_CONNECT"]=json.dumps({"database":self.db,"password":"S3cretPw"})
+        r=self.run_verify(env=env)
+        self.assertEqual(r.returncode,3,r.stdout+r.stderr);self.assertNotIn("S3cretPw",r.stdout+r.stderr)
+        p=self.root/"docs/deployment/V0.1.0/sql/全量/01_建表.sql";p.write_text(p.read_text()+"SELECT 1;")
+        self.assertEqual(self.run_verify().returncode,3)
+
+    def test_stale_revision_is_rejected_before_execution(self):
+        import entry_context
+        self.enable();self.prepare_reference_db();self.task_authorize()
+        old=entry_context.load_context(self.root,self.ctx)
+        entry_context.revise_context(self.root,self.ctx,additional_grants=["review"],
+            authorization_source={"kind":"user-text","request_id":"r2","text":"进行审查"})
+        with mock.patch.dict(os.environ,self.env),self.assertRaises(ValueError):
+            sql_verify.require_authorization(self.root,old,"V0.1.0","全量")
 
     def test_masker_hides_secret_values_and_url_userinfo_in_error_text(self):
         mask = sql_verify.make_masker({"user": "u1", "password": "S3cretPw", "api_token": "tok-123"})
@@ -184,6 +212,8 @@ class RunTest(Base):
         class Leaky:
             mask = staticmethod(sql_verify.make_masker({"password": "S3cretPw"}))
 
+            def snapshot(self):return "same"
+
             def execute(self, sql):
                 raise RuntimeError("login failed, password=S3cretPw")
 
@@ -191,32 +221,49 @@ class RunTest(Base):
                 pass
         parts = [sql_verify.split_file(self.root / "docs/deployment/V0.1.0/sql/全量/01_建表.sql")]
         details, summary = sql_verify.run_statements(parts, Leaky())
-        self.assertEqual(summary["unexpected_errors"], 2)
+        self.assertEqual(summary["unexpected_errors"], 1)
+        self.assertEqual(summary["not_executed"], 1)
         self.assertNotIn("S3cretPw", json.dumps(details, ensure_ascii=False))
 
-    def test_missing_driver_and_missing_connection_info_give_clear_hint(self):
-        self.enable()
-        r = self.run_verify(env={"AIDP_SQL_VERIFY_DRIVER": "no_such_db_driver_xyz", "AIDP_SQL_VERIFY_CONNECT": "{}"})
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("未安装数据库驱动模块", r.stderr)
-        self.assertIn("不内置驱动", r.stderr)
-        r = self.run_verify(env={})
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("AIDP_SQL_VERIFY_DRIVER", r.stderr)
+    def test_missing_driver_and_connection_info_are_clear_and_do_not_connect(self):
+        with self.assertRaisesRegex(sql_verify.ExecutorError,"未安装数据库驱动模块"):
+            sql_verify.DbapiExecutor({"AIDP_SQL_VERIFY_DRIVER":"no_such_driver_xyz","AIDP_SQL_VERIFY_CONNECT":"{}"})
+        with self.assertRaisesRegex(sql_verify.ExecutorError,"缺连接信息"):
+            sql_verify.DbapiExecutor({})
 
     def test_scripts_with_blocks_are_refused_before_connecting(self):
         self.enable()
-        (self.root / "docs/deployment/V0.1.0/sql/增量/03_块.sql").write_text("BEGIN\n  NULL;\nEND;\n/\n", encoding="utf-8")
-        r = self.run_verify()
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("03_块.sql", r.stderr)
+        p=self.root/"docs/deployment/V0.1.0/sql/全量/03_块.sql"
+        p.write_text("BEGIN\n NULL;\nEND;\n/\n")
+        self.task_authorize();r=self.run_verify()
+        self.assertEqual(r.returncode,3,r.stdout+r.stderr)
         self.assertFalse(Path(self.db).exists())
+
+    def test_only_marked_missing_constraint_driver_code_is_expected(self):
+        class Missing(Exception):
+            def __init__(self,code):self.sqlstate=code
+        class Fake:
+            def snapshot(self):return 'same'
+            def execute(self,sql):raise Missing(self.code)
+            def rollback(self):pass
+            def expected_error(self,exc):return exc.sqlstate=='42704'
+        p=self.root/'marked.sql';p.write_text('-- 重复执行报不存在可忽略\nALTER TABLE T DROP CONSTRAINT C;')
+        parts=[sql_verify.split_file(p)]
+        for code,expected in [('42704',1),('42501',0),('42601',0),('08006',0)]:
+            ex=Fake();ex.code=code
+            _,summary=sql_verify.run_statements(parts,ex)
+            self.assertEqual(summary['expected_errors'],expected,code)
+        parts[0]['statements'][0]['expected_missing']=False
+        ex=Fake();ex.code='42704'
+        self.assertEqual(sql_verify.run_statements(parts,ex)[1]['expected_errors'],0)
 
     def test_executor_is_pluggable(self):
         calls = []
 
         class Fake:
             mask = staticmethod(lambda t: t)
+
+            def snapshot(self):return "same"
 
             def execute(self, sql):
                 calls.append(sql)
@@ -256,7 +303,9 @@ class NoteCheckTest(Base):
         self.assertTrue([m for m in self.check("warns") if "部署前须验证" in m])
 
     def test_executed_line_total_must_match_current_scripts(self):
-        self.note("- SQL 逐条验证：已执行（语句总数 4，成功 3，预期内报错 1，意外报错 0；2026-12-03）")
+        files=sql_verify.version_scripts(self.root,"V0.1.0","全量")
+        hashes={str(f.relative_to(self.root)):__import__('hashlib').sha256(f.read_bytes()).hexdigest() for f in files}
+        self.note(sql_verify.note_line({"total":2,"executed":2,"success":2,"expected_errors":0,"unexpected_errors":0,"not_executed":0},scope="全量",files=hashes))
         self.assertEqual((self.check("warns"), self.check("errors")), ([], []))
         self.assertTrue(self.check("notes") == [])
         (self.root / "docs/deployment/V0.1.0/sql/全量/02_加.sql").write_text("CREATE TABLE IF NOT EXISTS T2 (ID INT);\n", encoding="utf-8")

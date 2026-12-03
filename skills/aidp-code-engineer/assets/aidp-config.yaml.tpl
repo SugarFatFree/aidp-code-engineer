@@ -136,6 +136,7 @@ deployment:
     # 连接信息只读环境变量 AIDP_SQL_VERIFY_DRIVER（DB-API 模块名）与 AIDP_SQL_VERIFY_CONNECT（connect 参数 JSON），
     # 不进本配置；只能指向用户授权的参照库，不得指向生产库。读取走 `aidp_config.py sql-verify`（唯一读取点）；
     # 改值：`aidp_config.py set deployment.sql_verify.enabled true|false`。
+    # 配置就绪后仍须 sql_verify.py authorize 绑定任务 revision、参照库与单轨脚本哈希；配置记录本身不授权执行。
     enabled: false
     # 用户明确授权参照库后由 Agent 记录（`aidp_config.py sql-verify-authorize --request-id <请求标识> --text <用户原话>`），
     # 不要手填；结构同 execution_policy.authorization_source（kind: project-policy）。

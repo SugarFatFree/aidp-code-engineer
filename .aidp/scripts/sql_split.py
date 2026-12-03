@@ -29,73 +29,69 @@ __all__ = ["mask_sql", "strip_comments", "split_statements", "find_blocks", "cou
 _Q_DELIMS = {"[": "]", "(": ")", "{": "}", "<": ">"}
 
 
-def _scan(text, keep_strings):
-    """逐字符扫描：注释 → 空格；字符串内容 → 空格（keep_strings=True 时原样保留）。返回等长字符串。"""
-    out = list(text)
-    n = len(text)
-    i = 0
+def lex_spans(text):
+    """返回注释/字面量/引号标识符跨度；未闭合输入拒绝，绝不猜分号边界。"""
+    out, i, n = [], 0, len(text)
     while i < n:
-        c = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
-        if c == "-" and nxt == "-":
+        start = i
+        if text.startswith("--", i):
             j = text.find("\n", i)
-            j = n if j < 0 else j
-            for k in range(i, j):
-                out[k] = " "
-            i = j
-        elif c == "/" and nxt == "*":
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            for k in range(i, j):
-                if text[k] != "\n":
-                    out[k] = " "
-            i = j
-        elif c in "qQ" and nxt == "'" and i + 2 < n and not (i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")):
-            # Oracle / 达梦 q-quote：q'[ ... ]'
-            d = text[i + 2]
-            close = _Q_DELIMS.get(d, d)
-            j = text.find(close + "'", i + 3)
-            j = n if j < 0 else j + 2
-            if not keep_strings:
-                for k in range(i + 3, max(i + 3, j - 2)):
-                    if text[k] != "\n":
-                        out[k] = " "
-            i = j
-        elif c in "'\"":
-            j = i + 1
-            while j < n:
-                if text[j] == c:
-                    if j + 1 < n and text[j + 1] == c:      # '' / "" 转义
-                        j += 2
-                        continue
-                    break
-                j += 1
-            if not keep_strings:
-                for k in range(i + 1, min(j, n)):
-                    if text[k] != "\n":
-                        out[k] = " "
-            i = j + 1
-        elif c == "$" and nxt == "$":
-            j = text.find("$$", i + 2)
-            j = n if j < 0 else j
-            if not keep_strings:
-                for k in range(i + 2, j):
-                    if text[k] != "\n":
-                        out[k] = " "
-            i = min(n, j + 2)
-        else:
-            i += 1
+            i = n if j < 0 else j
+            out.append((start, i, "comment")); continue
+        if text.startswith("/*", i):
+            i += 2; depth = 1
+            while i < n and depth:
+                if text.startswith("/*", i): depth += 1; i += 2
+                elif text.startswith("*/", i): depth -= 1; i += 2
+                else: i += 1
+            if depth: raise ValueError("SQL 块注释未闭合")
+            out.append((start, i, "comment")); continue
+        dollar = re.match(r"\$(?:[A-Za-z_][\w]*|)\$", text[i:]) if text[i] == "$" else None
+        qquote = (text[i:i+2].lower() == "q'" and i+2 < n
+                  and (not i or not (text[i-1].isalnum() or text[i-1] == "_")))
+        if dollar or qquote:
+            mark = dollar.group() if dollar else _Q_DELIMS.get(text[i+2], text[i+2]) + "'"
+            begin = i+len(mark) if dollar else i+3
+            j = text.find(mark, begin)
+            if j < 0: raise ValueError("SQL 引号字面量未闭合")
+            i=j+len(mark); out.append((start,i,"literal")); continue
+        if text[i] in "'\"`[":
+            c=text[i]; close = "]" if c == "[" else c
+            i+=1
+            while i<n:
+                if text[i] == close:
+                    if i+1<n and text[i+1] == close: i+=2; continue
+                    i+=1;break
+                if text[i] == "\\" and c in "'`": i+=2
+                else:i+=1
+            else: raise ValueError("SQL 字符串或标识符未闭合")
+            out.append((start,i,"literal" if c == "'" else "identifier"));continue
+        i+=1
+    return out
+
+
+def _scan(text, keep_strings=False, keep_identifiers=False):
+    out=list(text)
+    for a,b,kind in lex_spans(text):
+        if kind != "comment" and (keep_strings or (keep_identifiers and kind == "identifier")):continue
+        for k in range(a,b):
+            if text[k] != "\n":out[k]=" "
+        if kind != "comment":out[a]="?"  # 保留词法位置，字符串不能伪装成语句边界
     return "".join(out)
 
 
 def mask_sql(text):
-    """注释与字符串内容 → 空格（等长、保留换行）。"""
-    return _scan(text, keep_strings=False)
+    """注释与引号内容等长遮罩；保留换行及字面量位置。"""
+    return _scan(text)
 
 
 def strip_comments(text):
-    """只去注释（等长、保留换行），字符串原样保留。"""
     return _scan(text, keep_strings=True)
+
+
+def comment_text(text):
+    """只提取真实注释，字符串中的注释标记不算。"""
+    return "\n".join(text[a:b] for a,b,k in lex_spans(text) if k == "comment")
 
 
 def _line_of(text, pos):
@@ -118,7 +114,7 @@ def split_statements(text):
             body = text[start + lead:end].rstrip()
             out.append({"index": len(out) + 1, "text": body,
                         "start_line": _line_of(text, start + lead),
-                        "end_line": _line_of(text, start + lead + len(body))})
+                        "end_line": _line_of(text, start + lead + len(body)), "terminated": not last})
         if last:
             break
         start = end + 1
@@ -140,72 +136,36 @@ _DDL_IN_BLOCK = re.compile(r"\bEXECUTE\s+IMMEDIATE\b|\b(?:CREATE|ALTER|DROP)\s+(
 
 
 def find_blocks(text):
-    """识别 PL/SQL 块与独占一行 `/`（注释、字符串里的字符已摘除，不误报）。
-
-    → {"anon": [{"line", "ddl"}], "objects": [{"line", "kind"}], "stray_slashes": [line]}
-    · anon：语句起始处的 DECLARE / BEGIN（`BEGIN;` / `BEGIN TRANSACTION` 是事务语句，不算块）；
-      ddl=True 表示块内有 EXECUTE IMMEDIATE 或直接的 CREATE/ALTER/DROP —— 即「块里做 DDL 幂等」用途；
-    · objects：CREATE [OR REPLACE] TRIGGER / PROCEDURE / FUNCTION / PACKAGE [BODY] / TYPE BODY（本身必须用块）；
-    · stray_slashes：不属于上面任何块的独占一行 `/`。
-    """
-    lines = mask_sql(text).split("\n")
-    res = {"anon": [], "objects": [], "stray_slashes": []}
-    stmt_start = True
-    region = None            # {"kind", "entry", "depth", "begin_seen", "buf", "dollars"}
-    awaiting_slash = False
-
-    def close(reg):
-        if reg["kind"] == "anon":
-            reg["entry"]["ddl"] = bool(_DDL_IN_BLOCK.search(" ".join(reg["buf"])))
-
-    for no, raw in enumerate(lines, 1):
-        s = raw.strip()
-        if not s:
-            continue
-        if region is None:
-            if s == "/":
-                if awaiting_slash:
-                    awaiting_slash = False
-                else:
-                    res["stray_slashes"].append(no)
-                stmt_start = True
-                continue
-            awaiting_slash = False
-            if stmt_start:
-                kind = None
-                m = _OBJECT_RE.match(s)
-                if m:
-                    entry = {"line": no, "kind": re.sub(r"\s+", " ", m.group(1).upper())}
-                    res["objects"].append(entry)
-                    kind = "object"
-                elif _DECLARE_RE.match(s) or _BEGIN_RE.match(s):
-                    entry = {"line": no, "ddl": False}
-                    res["anon"].append(entry)
-                    kind = "anon"
-                if kind:
-                    region = {"kind": kind, "entry": entry, "depth": 0, "begin_seen": False, "buf": [], "dollars": 0}
-            if region is None:
-                stmt_start = s.endswith(";")
-                continue
-        # —— 块内 ——
-        if s == "/":
-            close(region)
-            region, awaiting_slash, stmt_start = None, False, True
-            continue
-        region["buf"].append(s)
-        region["dollars"] += s.count("$$")
-        region["depth"] += len(_BEGIN_WORD.findall(s))
-        if _BEGIN_WORD.search(s):
-            region["begin_seen"] = True
-        region["depth"] -= len(_END_WORD.findall(s))
-        done = region["begin_seen"] and region["depth"] <= 0
-        if not region["begin_seen"] and region["dollars"] and region["dollars"] % 2 == 0 and s.endswith(";"):
-            done = True        # PG 式 `AS $$ … $$ LANGUAGE …;`
-        if done:
-            close(region)
-            region, awaiting_slash, stmt_start = None, True, True
-    if region is not None:
-        close(region)
+    """按词法边界识别块；跨行 CREATE / 同行分号后 BEGIN 都不能绕过。"""
+    code=mask_sql(text)
+    res={"anon":[],"objects":[],"stray_slashes":[]}
+    tokens=list(re.finditer(r"[A-Za-z_][\w$]*|;|/|[^\s]",code))
+    region=None; start=True; awaiting=False
+    for idx,t in enumerate(tokens):
+        word=t.group().upper(); pos=t.start()
+        if word == "/" and re.fullmatch(r"\s*/\s*",code[code.rfind("\n",0,pos)+1:code.find("\n",pos) if "\n" in code[pos:] else len(code)]):
+            if region is None and not awaiting:res["stray_slashes"].append(_line_of(text,pos))
+            region=None;awaiting=False;start=True;continue
+        if region is None and start:
+            remaining=code[pos:]
+            m=_OBJECT_RE.match(remaining)
+            if m:
+                entry={"line":_line_of(text,pos),"kind":m.group(1).upper()};res["objects"].append(entry)
+                region={"entry":entry,"depth":0,"seen":False,"anon":False}
+            elif _DECLARE_RE.match(remaining) or _BEGIN_RE.match(remaining) or word == "DO":
+                entry={"line":_line_of(text,pos),"ddl":False};res["anon"].append(entry)
+                region={"entry":entry,"depth":0,"seen":False,"anon":True}
+            awaiting=False
+        if region:
+            if region["anon"] and (word == "EXECUTE" or word in ("CREATE","ALTER","DROP")):region["entry"]["ddl"]=True
+            if word == "BEGIN":region["depth"]+=1;region["seen"]=True
+            if word == "END":
+                next_word=tokens[idx+1].group().upper() if idx+1<len(tokens) else ""
+                if next_word not in ("IF","LOOP","CASE","WHILE","FOR","REPEAT"):
+                    region["depth"]-=1
+            if word == ";" and region["seen"] and region["depth"]<=0:
+                region=None;awaiting=True;start=True
+        else:start=word == ";"
     return res
 
 
@@ -216,12 +176,9 @@ EXEMPT_RE = re.compile(r"sql-plain-exempt\s*[:：]\s*(\S[^\r\n]{3,})")
 
 def exemption_reason(text):
     """脚本里 `-- sql-plain-exempt: <理由>`（须在注释里、理由 ≥4 字）→ 理由；无 → None。"""
-    for line in text.splitlines():
-        s = line.strip()
-        if s.startswith(("--", "/*", "*")):
-            m = EXEMPT_RE.search(s)
-            if m:
-                return m.group(1).strip().rstrip("*/").strip()
+    for line in comment_text(text).splitlines():
+        m=EXEMPT_RE.search(line)
+        if m:return m.group(1).strip().rstrip("*/").strip()
     return None
 
 
@@ -239,7 +196,7 @@ _KIND_RES = (
 
 def statement_kind(stmt_text):
     """语句分类（对已摘注释 / 字符串的文本调用）：上表 kind，其余 'ddl_or_other'。"""
-    s = stmt_text.strip()
+    s = mask_sql(stmt_text).strip()
     for kind, rx in _KIND_RES:
         if rx.match(s):
             return kind
@@ -261,26 +218,18 @@ def count_replacements(text):
     → {"declared": int|None, "items": [str], "counts": {item: n}, "actual": int|None}
        （没写替换项时 actual=None：无从统计，调用方按「须列替换项」处理）
     """
-    comments = []
-    for line in text.splitlines():
-        s = line.strip()
-        if s.startswith("--"):
-            comments.append(s)
-    for m in re.finditer(r"/\*.*?\*/", text, re.S):
-        comments.append(m.group(0))
-    blob = "\n".join(comments)
-    m = _COUNT_DECL_RE.search(blob)
-    declared = int(m.group(1)) if m else None
-    items = []
-    mi = _ITEMS_DECL_RE.search(blob)
+    blob=comment_text(text)
+    m=_COUNT_DECL_RE.search(blob)
+    declared=int(m.group(1)) if m else None
+    items=[]; mi=_ITEMS_DECL_RE.search(blob)
     if mi:
-        for part in _ITEM_SPLIT_RE.split(mi.group(1).strip().rstrip("*/").strip()):
-            part = part.strip().strip("`").strip()
-            if len(part) >= 2 and part[0] == part[-1] == "'":
-                part = part[1:-1]
-            if part:
-                items.append(part)
-    code = strip_comments(text)
-    counts = {it: code.count(it) for it in items}
-    return {"declared": declared, "items": items, "counts": counts,
-            "actual": sum(counts.values()) if items else None}
+        raw=mi.group(1).strip().rstrip("*/").strip()
+        for token in re.findall(r"'(?:''|[^'])*'|[^、，,；;|]+",raw):
+            part=token.strip().strip("`").strip()
+            if part.startswith("'") and part.endswith("'"):part=part[1:-1]
+            if part and part not in items:items.append(part)
+    code=strip_comments(text)
+    counts={it:0 for it in items}
+    if items:
+        for hit in re.finditer("|".join(re.escape(it) for it in sorted(items,key=len,reverse=True)),code):counts[hit.group()]+=1
+    return {"declared":declared,"items":items,"counts":counts,"actual":sum(counts.values()) if items else None}

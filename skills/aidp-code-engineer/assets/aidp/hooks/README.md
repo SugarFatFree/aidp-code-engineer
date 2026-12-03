@@ -7,6 +7,7 @@
 | `autopilot-stop-guard.py` | **Stop Hook**，autopilot 执行态下「收尾门没过不许结束」的结构级兜底（`exit 2` 阻止结束、迫使补产）|
 | `pretool-guard.py` | **PreToolUse Hook**，入口协议不可跳过 + 测试范围机器强制（`exit 2` 阻断工具调用并提示补哪一步）|
 
+
 ---
 
 ## autopilot 收尾门 Stop Hook（`autopilot-stop-guard.py`）
@@ -89,9 +90,11 @@ python3 {{AIDP_HOME}}/scripts/entry_gate.py bind --root . --execution-context "$
 
 | Agent | 配置文件 | 接线方式 |
 |------|---------|---------|
-| **Claude Code** | `.claude/settings.json`（项目级共享，随 git 提交）| `hooks.Stop` 挂 `python3 {{AIDP_HOME}}/hooks/autopilot-stop-guard.py`；`hooks.PreToolUse`（matcher `Bash\|Edit\|Write\|MultiEdit\|NotebookEdit`）挂 `pretool-guard.py` |
+| **Claude Code** | `.claude/settings.json`（项目级共享，随 git 提交）| `hooks.Stop` 挂 `{{AIDP_HOME}}/hooks/autopilot-stop-guard.py`；`hooks.PreToolUse`（matcher `Bash\|Edit\|Write\|MultiEdit\|NotebookEdit`）挂 `pretool-guard.py` |
 | **Codex** | `.codex/hooks.json` | Stop 事件挂同一命令（带 `--agent codex`）；PreToolUse（matcher `Bash\|shell\|shell_command\|exec_command\|local_shell\|apply_patch\|Edit\|Write`）挂 `pretool-guard.py --agent codex`；须在 `.codex/config.toml` 中开启 `[features] codex_hooks = true`，且项目需被 Codex 信任（trust）才会加载项目级 hooks |
 | **DeepSeek Harness** | `.dsh/hooks.json` | Claude Code 格式，Stop 事件挂同一命令（带 `--agent dsh`），由 DeepSeek Harness 的 hooks 插件加载（加载方式以所用版本官方文档为准）；**PreToolUse 未证实，不写入**（`agent_sync.py` 输出 `notes` 说明） |
+
+**解释器自动选择**：hook 命令不写死 `python3`，而是 `"$(command -v python3 || command -v python)"` 开头——由宿主经 shell 展开（与 `$CLAUDE_PROJECT_DIR` / `${PWD}` 同一展开机制），优先 `python3`，设备上只有 `python` 时退回 `python`。`agent_sync.py` 同时识别旧的写死 `python3` 写法并**原地改写**为新写法（不重复挂载）；用户自建的外部同名脚本仍不被认作托管。
 
 Claude Code 配置示例（`.claude/settings.json`，已有内容时合并 `hooks` 字段）：
 
@@ -101,7 +104,7 @@ Claude Code 配置示例（`.claude/settings.json`，已有内容时合并 `hook
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "python3 {{AIDP_HOME}}/hooks/autopilot-stop-guard.py" }
+          { "type": "command", "command": "\"$(command -v python3 || command -v python)\" {{AIDP_HOME}}/hooks/autopilot-stop-guard.py" }
         ]
       }
     ],
@@ -109,7 +112,7 @@ Claude Code 配置示例（`.claude/settings.json`，已有内容时合并 `hook
       {
         "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
         "hooks": [
-          { "type": "command", "command": "python3 {{AIDP_HOME}}/hooks/pretool-guard.py" }
+          { "type": "command", "command": "\"$(command -v python3 || command -v python)\" {{AIDP_HOME}}/hooks/pretool-guard.py" }
         ]
       }
     ]
@@ -125,7 +128,7 @@ Codex 配置示例（`.codex/hooks.json`）：
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "python3 {{AIDP_HOME}}/hooks/autopilot-stop-guard.py --agent codex" }
+          { "type": "command", "command": "\"$(command -v python3 || command -v python)\" {{AIDP_HOME}}/hooks/autopilot-stop-guard.py --agent codex" }
         ]
       }
     ],
@@ -133,7 +136,7 @@ Codex 配置示例（`.codex/hooks.json`）：
       {
         "matcher": "Bash|shell|shell_command|exec_command|local_shell|apply_patch|Edit|Write",
         "hooks": [
-          { "type": "command", "command": "python3 {{AIDP_HOME}}/hooks/pretool-guard.py --agent codex" }
+          { "type": "command", "command": "\"$(command -v python3 || command -v python)\" {{AIDP_HOME}}/hooks/pretool-guard.py --agent codex" }
         ]
       }
     ]

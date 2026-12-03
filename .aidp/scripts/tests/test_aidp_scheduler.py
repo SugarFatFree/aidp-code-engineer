@@ -433,6 +433,47 @@ def _loop(root, args, env_extra):
                           capture_output=True, text=True, cwd=root, env=env, timeout=120)
 
 
+def _path_without_python3(base):
+    """符号链接农场：复制 /usr/bin、/bin 的全部命令但剔除 python*，再补一个只叫 python 的转发壳。"""
+    farm = os.path.join(base, "farm")
+    os.makedirs(farm)
+    for d in ("/usr/bin", "/bin"):
+        if not os.path.isdir(d):
+            continue
+        for name in os.listdir(d):
+            link = os.path.join(farm, name)
+            if name.startswith("python") or os.path.lexists(link):
+                continue
+            os.symlink(os.path.join(d, name), link)
+    py = os.path.join(farm, "python")
+    with open(py, "w", encoding="utf-8") as fh:
+        fh.write('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable)
+    os.chmod(py, 0o755)
+    return farm
+
+
+def test_agent_loop_python_only_device():
+    print("【agent_loop.sh：设备只有 python、没有 python3】")
+    home = tempfile.mkdtemp()
+    base = tempfile.mkdtemp()
+    root = _mkproj()
+    try:
+        farm = _path_without_python3(base)
+        probe = subprocess.run(["sh", "-c", "command -v python3"], env={"PATH": farm}, capture_output=True, text=True)
+        check("前置：农场 PATH 确无 python3", probe.returncode != 0)
+        out = os.path.join(root, "captured.txt")
+        tpl = "python3 -c \"print('PY3-OK')\" > " + out
+        r = _loop(root, ["--once", "sprint-autopilot", "--unattended"],
+                  {"HOME": home, "PATH": farm, "AIDP_AGENT": "claude", "AIDP_AGENT_EXEC": tpl})
+        text = open(out, encoding="utf-8").read() if os.path.isfile(out) else ""
+        check("只有 python 时 --once 仍 rc=0", r.returncode == 0)
+        check("被唤起的 Agent 会话里 python3 可用（PATH 前置转发壳）", "PY3-OK" in text)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(base, ignore_errors=True)
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def test_agent_loop():
     print("【agent_loop.sh --once】")
     home = tempfile.mkdtemp()
@@ -1380,6 +1421,7 @@ if __name__ == "__main__":
     test_watchdog_never_started()
     test_watchdog_manual_without_install()
     test_agent_loop()
+    test_agent_loop_python_only_device()
     test_agent_loop_installed_layouts()
     test_agent_loop_timeout_and_lock()
     test_tick_result_and_lock_age()

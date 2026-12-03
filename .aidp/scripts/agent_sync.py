@@ -1207,11 +1207,21 @@ def _hook_rel(agent: str) -> str:
     return f"{AGENT_RUNTIME_HOME[agent]}/hooks/autopilot-stop-guard.py"
 
 
-def _hook_cmd(agent: str) -> str:
-    rel = _hook_rel(agent)
+# hook 命令的解释器由 shell 在运行时选：优先 python3，其次 python（部分设备只有 `python`）。
+# 三个宿主都经 shell 执行 command（`$CLAUDE_PROJECT_DIR` / `${PWD}` 同样靠 shell 展开），命令替换同口径可用。
+HOOK_PYTHON = '"$(command -v python3 || command -v python)"'
+HOOK_PYTHON_ARGV0 = "$(command -v python3 || command -v python)"
+_HOOK_INTERPRETERS = ("python3", "python", HOOK_PYTHON_ARGV0)    # 新写法 + 旧写死写法（升级时原地改写）
+
+
+def _hook_command(agent: str, rel: str) -> str:
     if agent == "claude":
-        return f'python3 "$CLAUDE_PROJECT_DIR/{rel}"'
-    return f'python3 "${{PWD}}/{rel}" --agent {agent}'
+        return f'{HOOK_PYTHON} "$CLAUDE_PROJECT_DIR/{rel}"'
+    return f'{HOOK_PYTHON} "${{PWD}}/{rel}" --agent {agent}'
+
+
+def _hook_cmd(agent: str) -> str:
+    return _hook_command(agent, _hook_rel(agent))
 
 
 def _is_managed_hook(command: str, root: Path | None, script: str) -> bool:
@@ -1220,7 +1230,7 @@ def _is_managed_hook(command: str, root: Path | None, script: str) -> bool:
         argv = shlex.split(command)
     except ValueError:
         return False
-    if len(argv) not in (2, 4) or argv[0] != "python3":
+    if len(argv) not in (2, 4) or argv[0] not in _HOOK_INTERPRETERS:
         return False
     if len(argv) == 4 and (argv[2] != "--agent" or argv[3] not in ("codex", "dsh")):
         return False
@@ -1249,10 +1259,7 @@ def _is_managed_pretool_hook(command: str, root: Path | None = None) -> bool:
 
 
 def _pretool_cmd(agent: str) -> str:
-    rel = f"{AGENT_RUNTIME_HOME[agent]}/hooks/pretool-guard.py"
-    if agent == "claude":
-        return f'python3 "$CLAUDE_PROJECT_DIR/{rel}"'
-    return f'python3 "${{PWD}}/{rel}" --agent {agent}'
+    return _hook_command(agent, f"{AGENT_RUNTIME_HOME[agent]}/hooks/pretool-guard.py")
 
 
 def _merge_stop_hook(data: dict, cmd: str, root: Path | None = None) -> dict:

@@ -30,6 +30,8 @@ import agent_env as AE  # noqa: E402
 import agent_sync as AS  # noqa: E402
 
 _passed = _failed = 0
+# hook 命令的解释器由 shell 运行时选择（python3 优先，退回 python）；这里按字面契约断言，不引用实现常量
+PY_LAUNCHER = '"$(command -v python3 || command -v python)"'
 os.environ.pop("AIDP_AGENT", None)
 
 
@@ -223,7 +225,7 @@ def test_sync_all_agents_managed_copy():
         st = json.loads(_read(root / ".claude/settings.json"))
         cmds = [h["command"] for g in st["hooks"]["Stop"] for h in g["hooks"]]
         check("Claude：settings.json Stop hook 用 $CLAUDE_PROJECT_DIR",
-              cmds == ['python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py"'])
+              cmds == [PY_LAUNCHER + ' "$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py"'])
 
         # Codex
         shared_skill = root / ".agents/skills/demo-skill"
@@ -403,7 +405,7 @@ def test_copy_mode_and_errors():
         check("★ hooks 合并：保留用户其他配置，就地更新已有 stop guard 条目（不重复追加）",
               st["permissions"]["allow"] == ["Bash(git status)"] and len(stop) == 1
               and stop[0]["hooks"][0]["command"]
-              == 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py"')
+              == PY_LAUNCHER + ' "$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py"')
         toml = _read(root / ".codex/config.toml")
         check("config.toml 已有 [features] → 插入 codex_hooks，保留原内容",
               'model = "demo"' in toml and "other = 1" in toml and toml.count("[features]") == 1
@@ -1243,8 +1245,8 @@ def test_different_memory_bodies_fail_closed():
                 _rm(root)
 
 
-PRETOOL_CLAUDE = 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/pretool-guard.py"'
-PRETOOL_CODEX = 'python3 "${PWD}/.agents/hooks/pretool-guard.py" --agent codex'
+PRETOOL_CLAUDE = PY_LAUNCHER + ' "$CLAUDE_PROJECT_DIR/.claude/hooks/pretool-guard.py"'
+PRETOOL_CODEX = PY_LAUNCHER + ' "${PWD}/.agents/hooks/pretool-guard.py" --agent codex'
 
 
 def _pretool_groups(path):
@@ -2064,6 +2066,83 @@ def test_legacy_ledgers_upgrade_only_when_unmodified():
         _rm(root)
 
 
+def test_hook_interpreter_fallback():
+    print("【hook 命令：解释器自动选择（python3 优先，退回 python）】")
+    for agent in ("claude", "codex", "dsh"):
+        for label, cmd in (("Stop", AS._hook_cmd(agent)), ("PreToolUse", AS._pretool_cmd(agent))):
+            check(f"{agent} {label}：命令以运行时解释器选择开头", cmd.startswith(PY_LAUNCHER + " "))
+            check(f"{agent} {label}：不再写死 python3", not cmd.startswith("python3 "))
+    root = Path(tempfile.mkdtemp()) / "demo-app"
+    root.mkdir()
+    try:
+        old_forms = (
+            'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py"',
+            'python3 "${PWD}/.agents/hooks/autopilot-stop-guard.py" --agent codex',
+            'python "$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py"',
+        )
+        for command in old_forms:
+            check(f"旧写法仍识别为托管 Stop hook：{command}", AS._is_managed_stop_hook(command, root))
+        check("新写法识别为托管 Stop hook", all(AS._is_managed_stop_hook(AS._hook_cmd(a), root)
+                                            for a in ("claude", "codex", "dsh")))
+        check("新写法识别为托管 PreToolUse hook", all(AS._is_managed_pretool_hook(AS._pretool_cmd(a), root)
+                                                for a in ("claude", "codex")))
+        external = (
+            PY_LAUNCHER + ' "$CLAUDE_PROJECT_DIR/../outside/.claude/hooks/autopilot-stop-guard.py"',
+            PY_LAUNCHER + " /opt/user-tools/.claude/hooks/autopilot-stop-guard.py",
+            "node " + AS._hook_rel("claude"),
+            '"$(command -v ruby)" "$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py"',
+        )
+        for command in external:
+            check(f"外部同名/异解释器不认托管：{command}", not AS._is_managed_stop_hook(command, root))
+
+        # 旧项目升级：旧 python3 写法原地改写，不重复挂载，用户自建 hook 保留
+        user = {"type": "command", "command": "python3 tools/notify.py"}
+        settings = {"hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": old_forms[0]}, user]}],
+            "PreToolUse": [{"matcher": "Bash", "hooks": [
+                {"type": "command", "command": 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/pretool-guard.py"'}]}]}}
+        merged = AS._merge_stop_hook(json.loads(json.dumps(settings)), AS._hook_cmd("claude"), root)
+        merged = AS._merge_pretool_hook(merged, AS._pretool_cmd("claude"), AS.PRETOOL_MATCHER["claude"], root)
+        stop_cmds = [h["command"] for g in merged["hooks"]["Stop"] for h in g["hooks"]]
+        pre_cmds = [h["command"] for g in merged["hooks"]["PreToolUse"] for h in g["hooks"]]
+        check("升级：Stop 旧写法原地改写且不重复", stop_cmds == [AS._hook_cmd("claude"), user["command"]])
+        check("升级：PreToolUse 旧写法原地改写且不重复", pre_cmds == [AS._pretool_cmd("claude")])
+        again = AS._merge_stop_hook(json.loads(json.dumps(merged)), AS._hook_cmd("claude"), root)
+        again = AS._merge_pretool_hook(again, AS._pretool_cmd("claude"), AS.PRETOOL_MATCHER["claude"], root)
+        check("新写法再次合并幂等", again == merged)
+    finally:
+        _rm(root)
+
+
+def test_hook_command_runs_with_only_python_on_path():
+    print("【hook 命令：PATH 只有 python（无 python3）时真能执行】")
+    base = Path(tempfile.mkdtemp())
+    try:
+        bin_dir = base / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "python").symlink_to(sys.executable)
+        sh = shutil.which("sh") or "/bin/sh"
+        for agent in ("claude", "codex"):
+            root = base / f"proj-{agent}"
+            for rel in (AS._hook_rel(agent), f"{AS.AGENT_RUNTIME_HOME[agent]}/hooks/pretool-guard.py"):
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("import sys\nprint('HOOK-OK', sys.argv[1:])\n", encoding="utf-8")
+            env = {"PATH": str(bin_dir), "CLAUDE_PROJECT_DIR": str(root)}
+            for label, cmd in (("Stop", AS._hook_cmd(agent)), ("PreToolUse", AS._pretool_cmd(agent))):
+                cp = subprocess.run([sh, "-c", cmd], cwd=str(root), env=env, capture_output=True, text=True,
+                                    timeout=30)
+                check(f"{agent} {label}：仅 python 环境下可执行", cp.returncode == 0 and "HOOK-OK" in cp.stdout)
+        (bin_dir / "python3").symlink_to(sys.executable)
+        (bin_dir / "python").unlink()
+        cp = subprocess.run([sh, "-c", AS._hook_cmd("claude")], cwd=str(base / "proj-claude"),
+                            env={"PATH": str(bin_dir), "CLAUDE_PROJECT_DIR": str(base / "proj-claude")},
+                            capture_output=True, text=True, timeout=30)
+        check("仅 python3 环境下同样可执行", cp.returncode == 0 and "HOOK-OK" in cp.stdout)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)    # ⛔ 不用 _rm：它删的是 parent，base 本身就是 mkdtemp 的顶层
+
+
 def main():
     test_agent_env()
     test_sync_all_agents_managed_copy()
@@ -2073,6 +2152,8 @@ def main():
     test_copy_mode_and_errors()
     test_user_stop_hook_with_same_basename_is_preserved()
     test_managed_stop_hook_path_boundaries()
+    test_hook_interpreter_fallback()
+    test_hook_command_runs_with_only_python_on_path()
     test_pretool_hook_wiring_per_agent()
     test_pretool_hook_without_source_is_not_written()
     test_user_pretool_hooks_are_preserved()

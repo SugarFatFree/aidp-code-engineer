@@ -41,6 +41,16 @@ root="${AIDP_PROJECT_ROOT:-$default_root}"
 export AIDP_HOME AIDP_PROJECT_ROOT="$root"
 cd "$root"
 
+# 设备只有 `python`、没有 `python3` 时：本脚本与被唤起的 Agent 会话里的 `python3 ...` 都会失败。
+# 在 PATH 前补一个 python3 → python 的转发壳（只在 python3 缺失时生效，已有 python3 则不动）。
+if ! command -v python3 >/dev/null 2>&1 && _py="$(command -v python 2>/dev/null)"; then
+  _shim="$root/memory/.aidp/bin"
+  if mkdir -p "$_shim" 2>/dev/null; then
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$_py" >"$_shim/python3" && chmod +x "$_shim/python3"
+    PATH="$_shim:$PATH"; export PATH
+  fi
+fi
+
 usage() {
   echo "用法: $0 --once <命令名> [参数...]" >&2
   echo "      $0 <间隔，如 5m|10m|1h> <命令名> [参数...]" >&2

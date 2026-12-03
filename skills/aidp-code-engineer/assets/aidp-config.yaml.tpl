@@ -119,6 +119,14 @@ version_identifier:
   # 规则版本 / 协议版本通常独立演进，故默认不检出；确需随发布同步才在此声明，且只在 --apply-scope all 下写回。
   extra_names: []
 
+release:
+  # 配置增量检查强度（release_baseline_check 的「增量同名文件」「增量键级一致」两项，约定 37.5）：
+  #   warn  = 缺省：增量轨缺少同名增量文件、或增量文件键集 / 清单与上一版全量的键级 diff 不一致 → WARN（提示，不挡发布）；
+  #   error = 显式开启：同样的问题判 ERROR，本版基线不可放行。
+  # 首个版本（无更早版本）不检查。地址类键的内外网标注 / 文件头说明 / 文档与注释重复三类检查恒为 WARN，不受本键影响。
+  # 读取走 `aidp_config.py config-increment-gate`（唯一读取点）；改值：`aidp_config.py set release.config_increment_gate warn|error`。
+  config_increment_gate: warn
+
 scheduler:
   # 7×24 操作系统调度（python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install）：
   # 开发、测试链路各一个用户级定时任务，另装独立 watchdog 巡检（默认 5m）；两链路互不阻塞。

@@ -39,7 +39,7 @@
   7. 注释完备性        「无行内注释且上一行非注释」的配置行数须为 0
   8. 生效形态唯一       多形态中间件配置同时只能有一组生效（其余整段注释）
   9. 相对链接有效性     .md 内相对链接目标存在
- 10. 增量极简度        增量配置文档无 Markdown 表格、行内注释 ≤20 字符（约定 37.5-6）
+ 10. 增量极简度        非清单的增量 .md 无 Markdown 表格、清单无 yaml 代码块、行内注释 ≤20 字符（约定 37.5-6）
  11. 全量核对可复核     `建表说明.md` / `配置说明.md` 须写明**剔除结论**与**导出源**（实例地址 + schema/库名）——
                       约定 37 全量基线的定义性判据「与真实环境交叉核对」，⛔ 二者均为 ERROR 级
  12. DDL 注释实查      本版有 `ADD COLUMN` 时，注释覆盖率须【实查库】并落既有 baseline 机器记录
@@ -47,6 +47,14 @@
  13. 引导层同形        `全量/` 根下的环境段副本（bootstrap-/application-{profile}.yml）与
                       `# 权威源码：` 声明的源码同形（环境变量名 / 写法 / 默认值），且跨 profile
                       不缺项（有意不配须 `# baseline-check: profile-skip <路径> <理由>`）（约定 37.4-2）
+
+## 配置增量专项（约定 37.2 / 37.5；强度读 `release.config_increment_gate`，缺省 WARN、显式 `error` 才 ERROR）
+
+ 14. 增量同名文件      全量轨相对上一版有差异的配置文件，`配置文件/增量/` 须有**同名**增量文件（清单不能代替）
+ 15. 增量键级一致      增量文件键集合 = 两版全量键级 diff 的「新增 + 取值变化」；清单「删除」表 = diff 删除集合，
+                      清单其余表的每项都能在 diff 找到出处；指令型（nginx/compose/k8s）增量须标
+                      「片段，禁止整文件覆盖现网」且不得等同全量整份
+ 首个版本无增量轨，两项都不检查（INFO）。diff / 增量文件 / 清单草稿由 `config_increment.py` 确定性生成。
 
 ## 用法
 
@@ -66,6 +74,7 @@ if _aidp_scripts not in _aidp_sys.path:
     _aidp_sys.path.insert(0, _aidp_scripts)
 from aidp_runtime import runtime_relpath, runtime_text
 import aidp_config
+import config_increment as ci
 import argparse
 import hashlib
 import json
@@ -154,7 +163,7 @@ MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#][^)]*)\)")
 #   它们仍受【密码明文 / 占位残留 / 语法】校验，但**豁免 7 注释完备性**：
 #   那一项是给"配置项清单式"配置用的（每项都要写业务含义与后果），
 #   而 compose/k8s 大量是编排样板（image / ports / volumes），逐行要注释纯属噪音。
-RUNTIME_DEPLOY_RE = re.compile(r"^(nginx.*\.conf|.*\.conf|docker-compose.*\.ya?ml|k8s-.*\.ya?ml)$", re.I)
+RUNTIME_DEPLOY_RE = ci.RUNTIME_DEPLOY_RE              # 与 config_increment.py 同一信源（增量生成 / B 类检查用同一口径）
 # 仓库侧探测运行时部署文件用的收窄判据（任意 .conf 太宽：logback / supervisord 之类会被误收）
 REPO_RUNTIME_RE = re.compile(r"^(nginx.*\.conf|docker-compose.*\.ya?ml|k8s-.*\.ya?ml)$", re.I)
 
@@ -886,6 +895,24 @@ def check_increment_values(ver_dir, rep):
             continue
         for i, block in enumerate(re.findall(r"```ya?ml\n(.*?)```", text, re.S), 1):
             scan_entries(rep, f"{rel} 第 {i} 个 yaml 代码块", block)   # 无完整配置集，不判可解析
+    # 同名增量配置文件（A1）与全量同为真实配置：占位 / 口令 / 语法判据同口径（片段无完整配置集，不判引用可解析）
+    for f in sorted(p for p in inc.rglob("*") if p.is_file() and p.suffix.lower() in (".yml", ".yaml")):
+        rel = f.relative_to(ver_dir)
+        if RUNTIME_DEPLOY_RE.match(f.name):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        if _HAS_YAML:
+            try:
+                yaml.safe_load(text)
+            except Exception as e:
+                rep.error("YAML 语法", f"{rel} 解析失败：{str(e).splitlines()[0]}")
+        else:
+            for p in yaml_sanity(text):
+                rep.error("YAML 语法", f"{rel} {p}")
+        scan_entries(rep, str(rel), text)
 
 
 # 零变更声明的识别词：约定 37.5-7 要求「在版本根 README.md 写清『为什么是零』+ 判据」。
@@ -899,28 +926,11 @@ def is_first_version(ver_dir):
     """`docs/deployment` 下没有更早的版本目录即首版（`归档` / `tools` 与非版本目录不计；版本号按数字段比较）。
 
     首版没有「已有环境」，增量轨回答的「怎么升级」无从谈起——不建增量目录、检查器跳过（INFO）。
+    判据与配置增量生成共用 `config_increment.previous_version_dir`（上一版也由它给出）。
     """
-    from release_scope import parse_version
-
-    def key(name):
-        parsed = parse_version(name)
-        if parsed is None:
-            return None
-        nums = list(parsed[0])
-        while len(nums) > 1 and nums[-1] == 0:
-            nums.pop()                      # V0.1 与 V0.1.0 同版本，不互为「更早」
-        return tuple(nums)
-
-    mine = key(ver_dir.name)
-    if mine is None:
+    if ci.version_key(ver_dir.name) is None:
         return False
-    for sibling in ver_dir.parent.iterdir():
-        if sibling == ver_dir or not sibling.is_dir() or sibling.name in ("tools", "归档"):
-            continue
-        other = key(sibling.name)
-        if other is not None and other < mine:
-            return False
-    return True
+    return ci.previous_version_dir(ver_dir) is None
 
 
 def check_increment_presence(ver_dir, rep):
@@ -946,9 +956,10 @@ def check_increment_presence(ver_dir, rep):
     declared = bool(_ZERO_DECL_RE.search(idx_text))
     first = is_first_version(ver_dir)
 
-    for sub, pat, cn in (("sql", "*.sql", "SQL"), ("配置文件", "*.md", "配置")):
+    for sub, pat, cn in (("sql", "*.sql", "SQL"), ("配置文件", "**/*", "配置")):
         inc = ver_dir / sub / "增量"
-        has = inc.is_dir() and any(inc.glob(pat))
+        # 配置增量既可以只有清单 .md，也可以是同名增量配置文件（yml / properties / conf …）：任一真实文件即算有产出
+        has = inc.is_dir() and any(p.is_file() and not p.name.startswith(".") for p in inc.glob(pat))
         if has:
             rep.note("增量轨存在性", f"{sub}/增量/ 有产出（{cn} 升级路径已交代）")
         elif first:
@@ -967,16 +978,17 @@ def check_increment_presence(ver_dir, rep):
 
 
 def check_increment_terseness(ver_dir, rep):
-    """10. 增量极简度（约定 37.5-6）：增量配置文档只讲「改了什么」，不做第二份论述。
+    """10. 增量极简度（约定 37.5-6）：增量侧的 Markdown 只讲「改了什么」，不做第二份论述。
 
     下游实测：判定方法、执行建议、风险评估、各环境对照表全塞进增量文档 → **真正要看的被淹没**
     （6 份文档 414 行 → 精简后 168 行，-59%，信息零丢失）。判据是确定性的，就不该靠自觉：
 
-      · **Markdown 表格** → 增量该用代码块，表格意味着"代码块 + 下方表格"两处对照（必然漂移），
-        或塞进了各环境对照 / 判定依据表（各环境差异归 `全量/配置说明.md`，判定依据归 git 提交记录）；
-      · **行内注释 > 20 字符** → 注释该写"是什么 / 必配可选"，写不下就说明在写论证。
+      · **行内注释 > 20 字符**（代码块内）→ 注释该写"是什么 / 必配可选"，写不下就说明在写论证；
+      · **Markdown 表格**：`配置项清单.md` 现在就是「索引 + 变更摘要」，表格是它的正文形态（约定 37.5-6 / A1），
+        不再报；其它增量 `.md` 仍不应有表格（那是「代码块 + 下方表格」两处对照，或各环境对照 / 判定依据表）；
+      · **清单里的 yaml 代码块** → 清单不再重复粘贴配置内容：新增 / 变化的内容在同名增量文件里，清单只指向它。
 
-    两项都是 WARN 不是 ERROR：篇幅是可读性问题，硬拦发布不成比例；但必须**被看见**。
+    都是 WARN 不是 ERROR：篇幅是可读性问题，硬拦发布不成比例；但必须**被看见**。
     """
     inc = ver_dir / "配置文件" / "增量"
     if not inc.is_dir():
@@ -987,10 +999,13 @@ def check_increment_terseness(ver_dir, rep):
             lines = md.read_text(encoding="utf-8").splitlines()
         except Exception:
             continue
-        in_code, tables, long_cmts = False, 0, []
+        in_code, tables, long_cmts, yaml_blocks = False, 0, [], 0
+        is_manifest = md.name.startswith("配置项清单")
         for i, raw in enumerate(lines, 1):
             s = raw.strip()
             if s.startswith("```"):
+                if not in_code and re.match(r"```\s*ya?ml\b", s, re.I):
+                    yaml_blocks += 1
                 in_code = not in_code
                 continue
             if in_code:
@@ -1004,7 +1019,11 @@ def check_increment_terseness(ver_dir, rep):
                 # 表格判定：`| a | b |` 形态的分隔行或数据行
                 if s.startswith("|") and s.count("|") >= 3:
                     tables += 1
-        if tables:
+        if is_manifest and yaml_blocks:
+            rep.warn("增量极简度",
+                     f"{rel} 含 {yaml_blocks} 个 yaml 代码块 —— 清单只做索引与变更摘要，新增 / 取值变化的内容"
+                     f"在 配置文件/增量/ 的同名增量文件里，不在清单重复粘贴（约定 37.5-6）")
+        if tables and not is_manifest:
             rep.warn("增量极简度",
                      f"{rel} 含 {tables} 行 Markdown 表格 —— 增量只用代码块；"
                      f"「代码块 + 下方表格」两处对照必然漂移，各环境差异归 全量/配置说明.md")
@@ -1014,6 +1033,109 @@ def check_increment_terseness(ver_dir, rep):
                      f"；注释只写\"是什么 / 必配可选\"，论证归 git 提交记录")
         if len(long_cmts) > 5:
             rep.warn("增量极简度", f"{rel} 另有 {len(long_cmts) - 5} 处超长行内注释（已省略）")
+
+
+def _gate_report(rep, gate):
+    """A1 / A2 的强度：`release.config_increment_gate`，缺省 warn，显式 error 才判 ERROR（A 类检查专用，B / C 恒 WARN）。"""
+    return rep.error if gate == "error" else rep.warn
+
+
+def _cap(items, n=8):
+    shown = "、".join(items[:n])
+    return shown + (f" 等共 {len(items)} 项" if len(items) > n else "")
+
+
+def check_config_increment(ver_dir, rep, gate="warn"):
+    """14 / 15. 配置增量：同名增量文件（A1）+ 键级一致（A2）。强度由 `release.config_increment_gate` 控制（缺省 WARN）。
+
+    全量轨每个与上一版全量有差异的配置文件，`配置文件/增量/` 必须有**同名**文件，只含本版新增或取值变化的节点
+    （指令型 nginx / compose / k8s 只含改动块，且标注「片段，禁止整文件覆盖现网」）；清单 `配置项清单.md` 只做索引。
+    增量内容必须与「上一版全量 vs 本版全量」的键级 diff 一致（`config_increment.py` 生成）：
+      · 增量文件的键集合 = diff 的「新增 + 取值变化」；
+      · 清单的「删除」表 = diff 的「删除」集合，清单的「新增 / 取值变化」表每项都能在 diff 找到出处。
+    首个版本无增量轨，不检查；上一版没有 `配置文件/全量/` 时无法对照，INFO 跳过。
+    """
+    emit = _gate_report(rep, gate)
+    prev = ci.previous_version_dir(ver_dir)
+    if prev is None:
+        rep.note("增量同名文件", f"{ver_dir.name} 是首个版本：没有增量轨，配置增量（同名文件 / 键级一致）不检查")
+        return
+    if not (prev / "配置文件" / "全量").is_dir():
+        rep.note("增量同名文件", f"上一版 {prev.name} 没有 配置文件/全量/，无法做键级对照，本项跳过")
+        return
+    items = ci.plan(prev, ver_dir)
+    inc_dir = ver_dir / "配置文件" / "增量"
+    inc_files = {p.relative_to(inc_dir).as_posix(): p for p in sorted(inc_dir.rglob("*"))
+                 if p.is_file() and p.suffix.lower() != ".md" and not p.name.startswith(".")} if inc_dir.is_dir() else {}
+    by_file = {i["file"]: i for i in items}
+    gen_cmd = runtime_text("python3 __AIDP_HOME__/scripts/config_increment.py generate --version {v} --write",
+                           __file__).replace("{v}", ver_dir.name)
+    hint = (f"（{prev.name} → {ver_dir.name} 全量键级 diff；键值型用 `{gen_cmd}` 生成，指令型由人写改动块）")
+
+    # A1：有差异的全量配置文件必须有同名增量文件
+    missing = [i["file"] for i in items if ci.needs_increment_file(i) and i["file"] not in inc_files]
+    if missing:
+        emit("增量同名文件",
+             f"全量轨相对上一版 {prev.name} 有差异的配置文件，配置文件/增量/ 下缺同名增量文件：{_cap(missing)}。"
+             f"清单 配置项清单.md 只做索引，不能代替增量文件——运维拿不到可直接合并进现网的内容 {hint}")
+    else:
+        rep.note("增量同名文件", "有差异的全量配置文件在增量轨均有同名增量文件（或本版配置无差异）")
+
+    # 无差异 / 无对应全量却有增量文件
+    stray = [rel for rel in inc_files if rel not in by_file or not ci.needs_increment_file(by_file[rel])]
+    if stray:
+        emit("增量键级一致",
+             f"增量文件在全量轨没有对应的有差异文件（文件没变化不生成；名字须与全量同名同相对路径）：{_cap(stray)}")
+
+    # A2：键集合与 diff 一致 + 指令型标注
+    for rel, f in sorted(inc_files.items()):
+        item = by_file.get(rel)
+        if item is None or not ci.needs_increment_file(item):
+            continue
+        text = f.read_text(encoding="utf-8", errors="replace")
+        if item["kind"] == "kv":
+            want = set(item["added"]) | set(item["changed"])
+            have = ci.increment_keys(text, rel)
+            lack, extra = sorted(want - have), sorted(have - want)
+            if lack or extra:
+                parts = []
+                if lack:
+                    parts.append(f"diff 有而增量文件缺：{_cap(lack)}")
+                if extra:
+                    parts.append(f"增量文件有而 diff 没有（未变化的键不该进增量）：{_cap(extra)}")
+                emit("增量键级一致", f"增量文件 {rel} 的键集合与 {prev.name} → {ver_dir.name} 键级 diff 的「新增 + 取值变化」不一致 —— "
+                                    + "；".join(parts) + " " + hint)
+        else:
+            full = (ver_dir / "配置文件" / "全量" / rel)
+            if full.is_file() and ci._norm_text(text) == ci._norm_text(full.read_text(encoding="utf-8", errors="replace")):
+                emit("增量键级一致",
+                     f"增量文件 {rel} 与全量同名文件内容相同 —— 指令型增量只写改动的块（location / server / service），"
+                     f"整份文件会让部署方覆盖现网的证书路径、限流、白名单")
+            elif ci.FRAGMENT_MARK not in re.sub(r"\s+", "", text):
+                emit("增量键级一致",
+                     f"指令型增量文件 {rel} 未标注「片段，{ci.FRAGMENT_MARK}」—— 文件头与每块注释还要写明插入位置与生效动作（如 nginx -s reload）")
+
+    # 清单 vs diff
+    manifest = inc_dir / "配置项清单.md"
+    kv_items = [i for i in items if i["kind"] == "kv" and i["status"] in ("added", "changed", "removed")]
+    rows = ci.parse_manifest(manifest.read_text(encoding="utf-8", errors="replace")) if manifest.is_file() else \
+        {"added": set(), "changed": set(), "removed": set()}
+    d_add = {(i["file"], k) for i in kv_items for k in i["added"]}
+    d_chg = {(i["file"], k) for i in kv_items for k in i["changed"]}
+    d_del = {(i["file"], k) for i in kv_items for k in i["removed"]}
+    fmt = lambda s: [f"{f}:{k}" for f, k in sorted(s)]
+    if d_del != rows["removed"]:
+        lack, extra = d_del - rows["removed"], rows["removed"] - d_del
+        parts = []
+        if lack:
+            parts.append(f"diff 的删除项清单里没列：{_cap(fmt(lack))}")
+        if extra:
+            parts.append(f"清单列了但 diff 没有这些删除：{_cap(fmt(extra))}")
+        emit("增量键级一致", "配置项清单.md 的「删除」表与键级 diff 的删除集合不一致 —— " + "；".join(parts)
+             + ("（清单不存在）" if not manifest.is_file() else ""))
+    ghosts = (rows["added"] - d_add) | (rows["changed"] - d_chg)
+    if ghosts:
+        emit("增量键级一致", f"配置项清单.md 的「新增 / 取值变化」表里有 diff 找不到出处的项：{_cap(fmt(ghosts))}")
 
 
 def check_yaml_blocks_and_links(ver_dir, rep):
@@ -1184,6 +1306,11 @@ def run(root, version):
     check_profile_snapshots(root, cfg_full, rep)
     check_increment_presence(ver_dir, rep)
     check_increment_terseness(ver_dir, rep)
+    gate = aidp_config.config_increment_gate(str(root))
+    if gate["status"] == "invalid":
+        rep.warn("配置增量强度", f"release.config_increment_gate 非法（{gate.get('error')}），已按缺省 warn 处理；"
+                                 f"改为 warn / error 或 null")
+    check_config_increment(ver_dir, rep, gate["effective"])
     check_yaml_blocks_and_links(ver_dir, rep)
     check_ddl_comment_verified(root, ver_dir, version, rep)
     check_placeholder_residue(root, ver_dir, version, rep)

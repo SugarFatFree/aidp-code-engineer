@@ -1831,26 +1831,34 @@ def test_release_baseline_check():
         (ts / "sql/全量/01_建表.sql").write_text(
             "CREATE TABLE IF NOT EXISTS T (ID VARCHAR(1));\n", encoding="utf-8")
         (ts / "配置文件/全量/app.yml").write_text("a:\n  # x\n  b: 1\n", encoding="utf-8")
+        # ★ A1 契约变更：`配置项清单.md` 现在就是「索引 + 变更摘要」，表格是它的正文，不再因表格报极简度；
+        #   其余增量 .md（如各环境对照 / 判定依据）仍不该带表格 —— 夹具改用非清单文件承载「第二份对照表」。
         inc = ts / "配置文件/增量/配置项清单.md"
+        cmp_doc = ts / "配置文件/增量/各环境对照.md"
         inc.write_text(
-            "# 变更\n\n## 1. 变更总表\n"
-            "| # | 配置项 | 变更类型 |\n|---|---|---|\n| 1 | sso.ws-timeout | 新增 |\n\n"
-            "## 2. 新增\n```yaml\nsso:\n"
+            "# 变更\n\n## 新增\n| 文件 | 配置项 | 说明 |\n|---|---|---|\n| `app.yml` | `sso.ws-timeout` | |\n\n"
+            "```yaml\nsso:\n"
             "  ws-timeout: 60   # 本版新增 WebSocket 长连接超时时间，因为默认 30 秒在弱网下会断\n"
             "```\n", encoding="utf-8")
+        cmp_doc.write_text("# 对照\n\n| # | 配置项 | 变更类型 |\n|---|---|---|\n| 1 | sso.ws-timeout | 新增 |\n", encoding="utf-8")
         rc, o = run(root, "V0.7.0")
         terse = [w for w in o["warns"] if w["check"] == "增量极简度"]
-        check("★ 增量文档里的 Markdown 表格被抓（两处对照必然漂移）",
-              any("表格" in w["msg"] for w in terse))
+        check("★ 非清单的增量文档里的 Markdown 表格仍被抓（两处对照必然漂移）",
+              any("表格" in w["msg"] and "各环境对照.md" in w["msg"] for w in terse))
+        check("★ 清单里的表格是正文形态，不再报表格（A1 改口径）",
+              not any("表格" in w["msg"] and "配置项清单.md" in w["msg"] for w in terse))
+        check("★ 清单里粘贴 yaml 代码块被抓（清单只做索引，内容在同名增量文件）",
+              any("yaml 代码块" in w["msg"] for w in terse))
         check("★ 行内注释超 20 字符被抓", any("字符 > 20" in w["msg"] for w in terse))
         check("极简度只报 WARN 不阻断发布", rc == 0)
 
+        cmp_doc.unlink()
         inc.write_text(
-            "# 变更\n\n> 各环境差异见 `../全量/配置说明.md`。\n\n"
-            "## 新增\n```yaml\nsso:\n  ws-timeout: 60   # WS 长连接超时\n"
-            "  api-key: x       # 必填·敏感\n```\n\n## 删除\n无\n", encoding="utf-8")
+            "# 变更\n\n> 新增 / 变化内容见同名增量文件；各环境差异见 `../全量/配置说明.md`。\n\n"
+            "## 新增\n\n| 文件 | 配置项 | 说明 |\n|---|---|---|\n| `app.yml` | `sso.ws-timeout` | |\n\n"
+            "## 删除\n\n无\n", encoding="utf-8")
         rc, o = run(root, "V0.7.0")
-        check("★ 精简后零 WARN（代码块 + ≤20 字符注释是合规形态）",
+        check("★ 精简后零 WARN（清单 = 表格索引，无 yaml 块、无超长注释）",
               rc == 0 and not [w for w in o["warns"] if w["check"] == "增量极简度"])
 
         rc, o = run(root, "V9.9.9")

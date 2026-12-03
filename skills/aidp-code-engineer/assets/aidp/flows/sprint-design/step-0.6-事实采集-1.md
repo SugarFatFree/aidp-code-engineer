@@ -31,7 +31,7 @@
 
 - **落盘（权威基线，三处 + 供 skill 消费）**：
   1. **`docs/architecture/技术选型.md`** 追加「运行时端点契约」段（权威基线；Step 4.1 更新技术选型时保留/校对本段）——若本项目用 `架构约束.md` 承载约束，同步在其「运行时/部署约束」段登记；
-  2. **`docs/deployment/{version}/配置文件/增量/配置项清单.md`**（运维视角，约定 25）登记端口 / context-path / 前缀 / URL 等配置项 + 权威取值；
+  2. **`docs/deployment/{version}/配置文件/增量/配置项清单.md`**（运维视角，约定 25）登记端口 / context-path / 前缀 / URL 等配置项（取值写在同名增量配置文件的注释里，清单只索引、不复制值）；
   3. **seed `docs/design/detail/{version}/*事实清单.md`**（模板结构见分片 `step-0.6-事实采集-3.md` 的 Step 0.6.5）——greenfield 无代码可提取时，用本门确认值**预填**事实清单的服务/前端表（来源列**按实际来源分支填**：交互式经用户确认 → `运行时端点契约确认门（用户确认，尚无代码）`；无人值守取 PRD 预声明 → `PRD autopilot_decisions（未经用户确认）`；取推荐默认 → `推荐默认（未经用户确认）`。⛔ 不得无条件盖「用户确认」戳——下游 Step 0.6.6 的硬约束会把它当**已确认事实**消费，而那个值可能根本没人看过），Step 0.6 便不再"无源可读"；
   4. **反映到 PRD 头部 `autopilot_decisions.deployment`**（若本项目走 autopilot：把 context-path/端口/访问 URL 写入该段，供 `/sprint-autopilot`·`/sprint-aiauto-test` 直接复用；已有则校对一致）；
   5. **Step 1 调 skill 时作为上下文显式传入**——dev-logic-architect 据此生成 `application.yml`/`vite.config` 设计与接口 base，**消费确认值、不再自行拍板端口/前缀**（命令端只传上下文，不复述 skill 内部规则，约定 21）。

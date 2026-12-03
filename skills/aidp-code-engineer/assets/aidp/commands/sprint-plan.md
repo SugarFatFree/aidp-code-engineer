@@ -76,7 +76,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . \
 SKILL 的 `references/task-templates.md` Task 1.2「第三方中间件配置」模板会被原样写进 `01_研发执行计划.md` 的验收标准。其中一条与本项目硬约定冲突、须在 prompt 里显式覆盖；另一条只需声明本项目的选择。命令端**不改 SKILL**（约定 16）：
 
 - **验收动作不得含「启动服务 / 完整构建」**（约定 35）：**SKILL 侧已自禁且判据更细**——`task-templates.md` 的验收标准把后端编译命令**转授权**给 `references/stack-java-spring.md`「二、开发期轻量验证」（该节是其 Java 编译命令唯一信源：默认 `mvn -q compiler:compile` 直调 goal 不走 lifecycle，⛔ 明令不得直接写 `mvn compile`），另有「严禁启动被测服务」铁律与「⛔ 不含『启动应用连接成功』」。与约定 35 **一致，无需命令端覆盖**；prompt 里不必重述（约定 21）。⚠️ 仅在上游回退该铁律时才需恢复覆盖——真实连通性验证一律挪到部署后的 `/sprint-aiauto-test`。
-- **不产出 `.env.example`**（约定 25，**声明选择、非覆盖冲突**）：SKILL 已把该文件明确为**可选形态、由调用方规范决定**，本项目按约定 25 选「运行时配置文件即权威、不维护示例副本」。**替换落点** = `docs/deployment/{version}/配置文件/增量/配置项清单.md`。prompt 里声明本项目的选择即可，不必再写覆盖理由。
+- **不产出 `.env.example`**（约定 25，**声明选择、非覆盖冲突**）：SKILL 已把该文件明确为**可选形态、由调用方规范决定**，本项目按约定 25 选「运行时配置文件即权威、不维护示例副本」。**替换落点** = `docs/deployment/{version}/配置文件/增量/`（同名增量配置文件，`配置项清单.md` 为索引）。prompt 里声明本项目的选择即可，不必再写覆盖理由。
 - 连带：`check_env_config.py` 退出码 `2`（入参错）不计违规；`--json` 的 `skipped` / N/A 读法以 SKILL QR checklist 为准，命令端不复述。采用「运行时配置文件即权威、不维护示例副本」形态时「`.env.example` 文件存在」（`Important`）不满足属正常，不构成阻断。
 
 **额外提示**（命令端在调用 prompt 中补充，让 skill 的资源扫描覆盖本项目）：

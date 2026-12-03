@@ -46,7 +46,7 @@ docs/
 | `prototype/{version}/mockup/` | 高保真原型（视觉最高优先级） | 人工提供 或 UI Agent 自动生成 |
 | `requirements/{version}/` | AIDP 版本需求基线 | `/sprint-requirements` |
 | `design/detail/{version}/` | 详细设计、API、数据库 | `/sprint-design` |
-| `deployment/{version}/` | 部署产物双轨（约定 37）：`sql/增量/` + `sql/全量/`、`配置文件/增量/配置项清单.md` + `配置文件/全量/`（nginx / compose / k8s / 配置中心），版本根 `README.md` 为唯一操作入口（`部署流程/` 仅确需时存在，不设 `00_索引.md`） | `/sprint-design`（增量 SQL）+ 版本规划 / 正式发布集中校准 + `/version` Step 3.3.7.9（全量两轨） |
+| `deployment/{version}/` | 部署产物双轨（约定 37）：`sql/增量/` + `sql/全量/`、`配置文件/增量/`（同名增量配置文件 + `配置项清单.md` 索引）+ `配置文件/全量/`（nginx / compose / k8s / 配置中心），版本根 `README.md` 为唯一操作入口（`部署流程/` 仅确需时存在，不设 `00_索引.md`） | `/sprint-design`（增量 SQL）+ 版本规划 / 正式发布集中校准 + `/version` Step 3.3.7.9（全量两轨） |
 | `deployment/tools/` | ★ **非版本隔离**（项目级特例）：跨版本运维脚本 / 一次性迁移工具归档 | 各角色按需（详见 [`init/06_版本与用户目录约定.md`](init/06_版本与用户目录约定.md) §2.5.4.1）|
 | `testing/{version}/` | 测试文档（研发自测/ 正式用例/ sprint-NNN/） | `/sprint-selftest`+`/sprint-test`+`/sprint-aiauto-test` |
 | `plans/{version}/` | 研发执行计划 | `/sprint-plan` |
@@ -73,4 +73,4 @@ docs/
 | `reports/{version}/` | 团队级用类型名（`delivery-report.md`），个人级带 user（`review-{user}.md`） |
 | `docs/deployment/{version}/sql/增量/` | `{NN}_<中文名>.sql`（中文命名+两位序号前缀，如 `01_用户表DDL.sql`，`99_回滚脚本.sql` 序号保留；⛔ `sql/` 根下不得直放 `.sql`；详见 [`init/06_版本与用户目录约定.md`](init/06_版本与用户目录约定.md) §2.5.4） |
 | `docs/deployment/{version}/sql/全量/` | `建表说明.md` + `{NN}_建表-<业务域>.sql` + `{NN}_初始化数据.sql`（全新部署基线，发布期产出，不含 ALTER；约定 37） |
-| `docs/deployment/{version}/配置文件/` | `增量/配置项清单.md`（固定名，本版变更）+ `全量/`（`配置说明.md` + 引导层环境文件 + nginx/compose/k8s 完整份 + `<配置中心>/*.yml`）；⛔ 根下不得直放配置产物 |
+| `docs/deployment/{version}/配置文件/` | `增量/`（同名增量配置文件 + 固定名 `配置项清单.md` 索引与变更摘要）+ `全量/`（`配置说明.md` + 引导层环境文件 + nginx/compose/k8s 完整份 + `<配置中心>/*.yml`）；⛔ 根下不得直放配置产物 |

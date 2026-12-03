@@ -58,7 +58,7 @@ paths:
    - **显式 `@Bean`**：全仓存在返回类型为 `T` 的 `@Bean` 方法
    - **框架自动配置**：命中白名单（`StringRedisTemplate`/`RedisTemplate`/`ObjectMapper`/`DataSource`/`JdbcTemplate`/`JavaMailSender`/`ElasticsearchOperations`/… 等 starter 自动装配 bean）
 2. **多 bean 无 `@Qualifier`**：注入类型有 ≥2 个候选 bean 且注入点未加 `@Qualifier`/未有 `@Primary` 消歧 → 启动期 `NoUniqueBeanDefinitionException` **风险**（Spring 会先按字段名匹配 beanName 兜底，故判 **Warn** 而非 Critical）
-3. **`@Value` 键缺失**：`@Value("${key}")` 无默认值、且 `application*.yml`/`.properties`（relaxed binding：忽略 `-`/`_`/大小写）与 `docs/deployment/*/配置文件/增量/配置项清单.md` 均无该键 → 启动期占位符解析失败
+3. **`@Value` 键缺失**：`@Value("${key}")` 无默认值、且 `application*.yml`/`.properties`（relaxed binding：忽略 `-`/`_`/大小写）与 `docs/deployment/*/配置文件/增量/` 下的同名增量配置文件均无该键 → 启动期占位符解析失败
 
 **severity 口径（高精度优先，避免噪音误阻断）**：
 - **Critical**（近乎确定不可解析）：① 框架不自动装配的常见误注入类型（`RestTemplate`/`WebClient`/`OkHttpClient`/`HttpClient` 等——本项目既有惯例是构造函数内 `new RestTemplate()`，误写成注入即必炸）；② 仓内已定义为**具体类**却无组件注解/`@Bean`/`@ConfigurationProperties`；③ `@Value` 键确缺无默认值

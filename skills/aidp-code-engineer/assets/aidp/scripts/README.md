@@ -375,11 +375,23 @@ AIDP 允许**中间过渡版本**（做完需求/设计/开发但不单独打 ta
 ## release_baseline_check.py — 双轨部署基线机器门（13 项确定性校验，约定 37）
 
 约定 37 要求发布期为每个版本同时产出**增量轨**（怎么升级）与**全量轨**（从零怎么搭）。本检查以确定性规则阻断配置里的占位符残留（`__FILL_ME__` / 无默认值的 `${ENV}`）、不可解析的属性引用、密码明文、SQL 中的环境绑定物残留及相对链接失效。全量配置每项写具体值，只有密码类填示例值（行内或上一行注释「示例值」，或值含 `Example` 形态）；IP / 账号 / 编码 / token 等不判凭据。
-覆盖 13 项（含 **11. 全量核对可复核**〔`建表说明.md` / `配置说明.md` 须写明剔除结论与导出源，二者均 ERROR 级〕与 **12. DDL 注释实查**〔委派 `check_sql_ledger_comment.py`〕）：结构完整性 / YAML 语法（`.yml` 逐文件 + `.md` 内 ```yaml 代码块逐块）/ SQL 环境绑定物残留（命中数须为 0）+ 建表幂等 / 密码明文（只判密码类键与 URL/Basic 里的口令，示例值放行）/ **占位符残留**（`__FILL_ME__` / 无默认值的 `${ENV}`；`${ENV:默认值}` 放行）/ `${a.b}` 引用可解析（被引用键存在或自带默认值）/ 注释完备性（「无行内注释且上一行非注释」）/ 生效形态唯一（多形态中间件，判据绑**解析出的全路径**、不绑原始行文本——绑行文本永远匹配不到嵌套的 `redis.cluster`，本项曾因此静默空跑）/ 相对链接有效性。 / **增量极简度**（增量配置文档无 Markdown 表格、行内注释 ≤20 字符，约定 37.5-6）/ **引导层同形**（`全量/` 根下 `bootstrap-/application-{profile}.yml` 副本与 `# 权威源码：` 同形、跨 profile 不缺项，有意不配用 `# baseline-check: profile-skip <路径> <理由>`，约定 37.4-2）
+覆盖 13 项基线校验 + 配置增量专项（**14. 增量同名文件**、**15. 增量键级一致**，强度读 `release.config_increment_gate`：缺省 WARN、显式 `error` 才 ERROR，首版不检查；详见 `config_increment.py` 一节）（13 项含 **11. 全量核对可复核**〔`建表说明.md` / `配置说明.md` 须写明剔除结论与导出源，二者均 ERROR 级〕与 **12. DDL 注释实查**〔委派 `check_sql_ledger_comment.py`〕）：结构完整性 / YAML 语法（`.yml` 逐文件 + `.md` 内 ```yaml 代码块逐块）/ SQL 环境绑定物残留（命中数须为 0）+ 建表幂等 / 密码明文（只判密码类键与 URL/Basic 里的口令，示例值放行）/ **占位符残留**（`__FILL_ME__` / 无默认值的 `${ENV}`；`${ENV:默认值}` 放行）/ `${a.b}` 引用可解析（被引用键存在或自带默认值）/ 注释完备性（「无行内注释且上一行非注释」）/ 生效形态唯一（多形态中间件，判据绑**解析出的全路径**、不绑原始行文本——绑行文本永远匹配不到嵌套的 `redis.cluster`，本项曾因此静默空跑）/ 相对链接有效性。 / **增量极简度**（增量配置文档无 Markdown 表格、行内注释 ≤20 字符，约定 37.5-6）/ **引导层同形**（`全量/` 根下 `bootstrap-/application-{profile}.yml` 副本与 `# 权威源码：` 同形、跨 profile 不缺项，有意不配用 `# baseline-check: profile-skip <路径> <理由>`，约定 37.4-2）
 **占位残留（第 5 项的补充）**：`sql/增量` 与 `sql/全量` 的 `.sql` 含 `__REPLACE…` / `REPLACE_WITH…` / `<…>` 尖括号占位、或「RAISE_APPLICATION_ERROR 拒绝占位值」写法 → ERROR（约定 37.3-10，部署 SQL 不得要求部署前手改；注释里写「部署前人工填写」给 WARN）；部署说明 `README.md` / `部署流程/*.md` 与 `docs/testing/{V}/研发自测/01_测试环境与账号.md` 里的环境类尖括号占位（`<部署域名>` / `<BACKEND_URL>` 等）→ WARN，账号 / 令牌 / 租户 ID / 测试文件等第三方来源占位白名单放行。**建表幂等判据按 `project.sql_dialect` 可插拔**（`create_table_idempotency` / `register_idempotency`）：通用 `IF NOT EXISTS`，达梦 / Oracle 另认「同一 PL/SQL 块内先查 `USER_TABLES` 等再 `EXECUTE IMMEDIATE` 建表」。**行内注释只在 `#` 前是空白时才截断**（`split_inline_comment`），口令里的 `#`（`"#S3cret"`、`user:ab#cd@host`）不再被截短漏检。第 12 项依赖的 `memory/.sprint-autopilot-baseline.json` 不存在时给 INFO 并说明跳过（`check_sql_ledger_comment.py` 状态 `baseline-missing`），文件在而缺实查记录仍是 ERROR。
 **PyYAML 可选**：可用则做严格语法校验，不可用自动降级为内置结构自检（Tab 缩进 / 同层重复键）+ INFO 告知，**绝不因缺依赖而假通过**。
 **凭据口径读 `project.visibility`**（`aidp_config.project_visibility()`）：public / 未选择 = 现行 ERROR（未选择另给 INFO「项目性质」提示待选择）；internal = 「密码明文」降为 INFO 并标注「项目性质=内部」，引导层副本口令也须与源码一致；占位符残留等判据不随项目性质放宽。**首版**（`docs/deployment` 下无更早版本）缺增量轨只给 INFO 跳过，非首版仍须有增量或零变更声明。JSON 输出含 `visibility` / `visibility_policy`。
 用法：`python3 {{AIDP_HOME}}/scripts/release_baseline_check.py --version V0.2.0 [--root .] [--json]`。退出码：`0`=无 ERROR；`1`=有 ERROR（**不得带 ERROR 发布全量基线**）；`2`=版本目录不存在/用法错。编排落点 = `/version` Step 3.3.7.9（`release-4.md`），判据单一信源 = `{{AIDP_HOME}}/reference/约定细则-5.md`。
+
+## config_increment.py — 配置增量的确定性生成（约定 37.5，两版全量键级 diff）
+
+增量轨每个有变化的全量配置文件须有**同名增量文件**（只含本版新增 / 取值变化的节点），清单 `配置项清单.md` 只做索引与变更摘要。本脚本把「上一版全量 vs 本版全量」做**键级 diff**（新增 / 取值变化 / 删除三类），并据此机械生成，不凭印象写：
+
+```bash
+python3 {{AIDP_HOME}}/scripts/config_increment.py diff --version V0.2.0 [--root .]                 # 键级 diff JSON
+python3 {{AIDP_HOME}}/scripts/config_increment.py generate --version V0.2.0 [--write] [--force] \
+    [--manifest-out docs/deployment/V0.2.0/配置文件/增量/配置项清单.md]                              # 缺省干运行
+```
+
+键值型（yml / yaml / properties）自动生成增量文件（沿用全量原注释与缩进，删除项写文末注释）与清单草稿；nginx / compose / k8s 等指令型只提示「有差异，需人工写块」，不自动生成。首个版本直接报告无需增量。已存在的增量文件不覆盖（`--force` 才覆盖）。调用方 = `/version` 发布期 Step 3.3.7.7（`release-4.md`）与 `release_baseline_check.py`（共用解析与 `plan()`，检查口径与生成口径同源）。回归 = `tests/test_config_increment.py`。
 
 ## commit_gate.py — 约定 24 提交前门禁（确定性、可单测）
 

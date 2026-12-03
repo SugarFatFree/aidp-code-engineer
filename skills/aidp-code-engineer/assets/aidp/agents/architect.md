@@ -160,7 +160,7 @@ Chrome 版本门或 secure context 前提——那些是 Web 专有。
 - **父路径（最终位）**：`docs/deployment/{version}/sql/增量/`（AIDP 项目级父约束，按版本隔离）
 - **文件命名**：`{NN}_<中文名>.sql`（中文命名 + 两位数字序号前缀，按执行顺序自增；DDL/DML 同一序号空间混排；`99_回滚脚本.sql` 序号固定保留给本版本回滚）
 - **示例**：`01_用户表DDL.sql` / `02_订单表DDL.sql` / `03_订单状态字典初始化.sql` / `99_回滚脚本.sql`
-- **幂等性**：DDL 包含 `IF NOT EXISTS` / `IF EXISTS` 判断
+- **幂等性**：DDL 用数据库自带的 `IF NOT EXISTS` / `IF EXISTS`（可用写法见 `{{AIDP_HOME}}/reference/SQL方言能力表.md`）；无法幂等的语句放脚本末尾并注明「重复执行报不存在可忽略」；脚本只用普通 SQL，不含 PL/SQL 块与独占一行的 `/`（约定 37.3-11）
 - **增量原则**：每个版本的脚本只含本版本新增/修改内容，不累积历史（历史 DDL 留在 `docs/deployment/{prev-version}/sql/增量/`）
 - **DB 兼容**：必须兼容项目使用的数据库（注意方言差异）
 - **SQL 标识符**：规则见 `dev-logic-architect` 核心原则 12 / 检查项 18（本处不复述）；目标库方言取 `aidp_config.py sql-db-flag`（仅 `dameng` 有专项规则，其余库为空），非空时 SKILL 脚本带 `--db <值>`，空 = 通用、不传

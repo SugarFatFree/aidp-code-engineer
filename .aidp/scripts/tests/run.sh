@@ -137,6 +137,8 @@ run "test_release_gates.py（发布域：增量轨/只读采集/零残留总闸/
 run "test_version_reverse.py（/version --reverse：版本边界 / 证据校验 / 导航 README）" python3 .aidp/scripts/tests/test_version_reverse.py
 run "test_version_identifier_policy.py（版本标识对齐：配置豁免 / 常量只告警 / 文档残留清单）" python3 .aidp/scripts/tests/test_version_identifier_policy.py
 run "test_release_baseline_policy.py（发布基线策略：项目性质 visibility / 首版无增量轨 / 部署规则正文）" python3 .aidp/scripts/tests/test_release_baseline_policy.py
+run "test_sql_split.py（部署 SQL 拆分 / PL/SQL 块与 `/` 检测 / 替换点统计）" python3 .aidp/scripts/tests/test_sql_split.py
+run "test_sql_plain.py（部署 SQL 只用普通 SQL：块 / 独占 `/` / 幂等置末尾 / 保护式 UPDATE / 替换点计数）" python3 .aidp/scripts/tests/test_sql_plain.py
 run "test_config_increment.py（配置增量：键级 diff 生成 / 同名增量文件 / 键级一致 / 强度开关）" python3 .aidp/scripts/tests/test_config_increment.py
 run "test_report_immutability.py（测试链：单一信源/不可变锁/renderMode/3i 窗口）" python3 .aidp/scripts/tests/test_report_immutability.py
 run "test_field_level_and_evidence.py（写读错层 / 保护面 / 落点收编）" python3 .aidp/scripts/tests/test_field_level_and_evidence.py

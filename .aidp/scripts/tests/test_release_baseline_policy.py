@@ -360,8 +360,19 @@ class SqlDialectIdempotencyTest(unittest.TestCase):
     def idem_warns(self, out):
         return [m for m in by(out, "warns", "SQL 环境绑定物") if "幂等" in m]
 
-    def test_dameng_catalog_guard_before_execute_immediate_counts_as_idempotent(self):
-        self.assertEqual(self.idem_warns(self.make("dameng", self.DM)), [])
+    def test_dameng_catalog_guard_block_is_no_longer_accepted_as_idempotent(self):
+        # 契约更新（A1）：「块内查 USER_TABLES + EXECUTE IMMEDIATE」不再算合规幂等——块与独占一行的 `/`
+        # 在逐条执行的客户端里整体报错；判据以普通 SQL 的 IF NOT EXISTS 类为准（方言能力表）。
+        out = self.make("dameng", self.DM)
+        warns = self.idem_warns(out)
+        self.assertTrue(warns and "IF NOT EXISTS" in warns[0], warns)
+        self.assertTrue(by(out, "errors", "普通SQL"), out["errors"])
+
+    def test_dameng_if_not_exists_counts_as_idempotent(self):
+        sql = "CREATE TABLE IF NOT EXISTS T_DEMO (ID INT PRIMARY KEY);\n"
+        out = self.make("dameng", sql)
+        self.assertEqual(self.idem_warns(out), [])
+        self.assertEqual(by(out, "errors", "普通SQL"), [])
 
     def test_generic_dialect_still_requires_if_not_exists(self):
         warns = self.idem_warns(self.make(None, self.DM))
@@ -369,7 +380,9 @@ class SqlDialectIdempotencyTest(unittest.TestCase):
         self.assertTrue(self.idem_warns(self.make("mysql", self.DM)))
 
     def test_dameng_unguarded_create_is_still_reported(self):
-        warns = self.idem_warns(self.make("dm8", self.DM + "CREATE TABLE T_PLAIN (ID INT);\n"))
+        # 契约更新（A1）：原先靠 DM 块算作 1 处幂等；块不再认，改用普通 IF NOT EXISTS 作为那 1 处
+        sql = "CREATE TABLE IF NOT EXISTS T_DEMO (ID INT PRIMARY KEY);\nCREATE TABLE T_PLAIN (ID INT);\n"
+        warns = self.idem_warns(self.make("dm8", sql))
         self.assertTrue(warns and "2 处 CREATE TABLE、仅 1 处" in warns[0], warns)
 
     def test_new_dialects_can_be_registered(self):

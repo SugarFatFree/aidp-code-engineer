@@ -25,7 +25,8 @@
                       + 仓库里的 nginx / compose / k8s 运行时文件在 全量/ 有同名份（⛔ 不只收后端，37.4-2）
   2. YAML 语法         全量配置每个 .yml 逐文件解析 + .md 内 ```yaml 代码块逐块解析
   3. SQL 环境绑定物     schema 限定前缀 / TABLESPACE / STORAGE 命中数须为 0；建表幂等判据按 `project.sql_dialect`
-                      可插拔（通用 `IF NOT EXISTS`；达梦 / Oracle 另认「先查 USER_TABLES 再 EXECUTE IMMEDIATE」）
+                      可插拔（普通 SQL 的 `IF NOT EXISTS` 类，以方言能力表为准；⛔ 不再认「块内查 USER_TABLES +
+                      EXECUTE IMMEDIATE」）
   4. 密码明文          密码类键（password / passwd / pwd / secret-key …）与 URL userinfo、
                       HTTP Basic 里的口令须为示例值（注释声明「示例值」或值含 Example）。
                       ★ 按 `project.visibility`：public / 未选择 = ERROR；internal（团队内闭源，凭据允许带入
@@ -47,6 +48,15 @@
  13. 引导层同形        `全量/` 根下的环境段副本（bootstrap-/application-{profile}.yml）与
                       `# 权威源码：` 声明的源码同形（环境变量名 / 写法 / 默认值），且跨 profile
                       不缺项（有意不配须 `# baseline-check: profile-skip <路径> <理由>`）（约定 37.4-2）
+
+## 部署 SQL 只用普通 SQL（约定 37.3-11；增量 + 全量 `.sql`）
+
+ 19. 普通 SQL          不含 PL/SQL 匿名块（DECLARE / BEGIN）、不含独占一行的 `/` → ERROR（注释、字符串里的不算）；
+                      块内做 DDL 幂等（EXECUTE IMMEDIATE / CREATE·ALTER·DROP）恒 ERROR、不可豁免；确需存储过程 / 触发器的脚本
+                      用 `-- sql-plain-exempt: <理由>` 显式豁免（降 INFO 并在报告列出）。无法幂等的语句（DROP/ADD CONSTRAINT）
+                      须在脚本末尾并注明「重复执行报不存在可忽略」、带 NOT EXISTS 保护的 UPDATE 须在脚本头写明「冲突时不会报错」
+                      （均 WARN）；DM8 下游实测不可用的写法（`DROP CONSTRAINT IF EXISTS`）→ ERROR；脚本头
+                      「其他环境须替换共 N 处」须与脚本按「替换项」统计的次数一致（不一致 ERROR，没列替换项 WARN）
 
 ## 配置增量专项（约定 37.2 / 37.5；强度读 `release.config_increment_gate`，缺省 WARN、显式 `error` 才 ERROR）
 
@@ -80,6 +90,7 @@ if _aidp_scripts not in _aidp_sys.path:
 from aidp_runtime import runtime_relpath, runtime_text
 import aidp_config
 import config_increment as ci
+import sql_split
 import argparse
 import hashlib
 import json
@@ -550,14 +561,17 @@ def check_runtime_files_presence(root, cfg_full, rep):
 
 
 # ── 建表幂等判据：按 project.sql_dialect 可插拔 ───────────────────────────────
-# 通用写法 `CREATE TABLE IF NOT EXISTS`；Oracle / 达梦没有该语法，惯用「先查 USER_TABLES 再 EXECUTE IMMEDIATE 建表」。
+# 判据 = 「普通 SQL 里重复执行是否无害」，不是某种写法：以方言能力表（reference/SQL方言能力表.md）为准，
+# 通用与 Oracle / 达梦族都认 `CREATE TABLE IF NOT EXISTS`（DM8 下游实测可用）。
+# ⛔ 不再把「块内查 USER_TABLES + EXECUTE IMMEDIATE」当作合规幂等——PL/SQL 块与独占一行的 `/` 在逐条执行的
+#    客户端里整体报错，本身就是缺陷（见 check_sql_plain）。无普通 SQL 幂等写法的方言，按约定 37.3-11 的
+#    「无法幂等的语句放脚本末尾并注明重复执行报错可忽略」处理，不藏进块里。
 # 方言 → 判据函数 (body, create_match) -> bool；新增方言用 `register_idempotency()`，未登记的方言回落通用判据。
 _IF_NOT_EXISTS_RE = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\b", re.I)
 _CREATE_TABLE_RE = re.compile(r"CREATE\s+TABLE\b", re.I)
-_CATALOG_GUARD_RE = re.compile(r"\b(?:USER|ALL|DBA)_(?:TABLES|OBJECTS|TAB_COLUMNS)\b", re.I)
 IDEMPOTENT_RULE_DESC = {
     "default": "须写 CREATE TABLE IF NOT EXISTS",
-    "oracle-like": "IF NOT EXISTS，或先查 USER_TABLES/ALL_TABLES 再 EXECUTE IMMEDIATE 建表",
+    "oracle-like": "须写 CREATE TABLE IF NOT EXISTS（DM8 下游实测可用；不再认「块内查字典 + EXECUTE IMMEDIATE」）",
 }
 
 
@@ -565,19 +579,12 @@ def _idem_default(body, match):
     return bool(_IF_NOT_EXISTS_RE.match(body, match.start()))
 
 
-def _idem_oracle_like(body, match):
-    """IF NOT EXISTS，或同一 PL/SQL 块内先查目录视图（USER_TABLES 等）再建表（含 EXECUTE IMMEDIATE 内的 CREATE）。"""
-    if _idem_default(body, match):
-        return True
-    start = max((m.end() for m in re.finditer(r"(?m)^\s*/\s*$", body[:match.start()])), default=0)
-    region = body[start:match.start()]
-    return bool(_CATALOG_GUARD_RE.search(region) and re.search(r"\bIF\b|\bWHERE\s+NOT\s+EXISTS\b", region, re.I))
-
-
-_IDEMPOTENCY_RULES = {"default": _idem_default, "oracle-like": _idem_oracle_like}
+_IDEMPOTENCY_RULES = {"default": _idem_default, "oracle-like": _idem_default}
 _DIALECT_FAMILIES = [
     (re.compile(r"^(dm\d*|dameng.*|达梦.*|oracle.*|oceanbase.*)$", re.I), "oracle-like"),
 ]
+# 方言能力表里「下游实测不可用」的写法（语法错误）：命中即 ERROR。只登记有下游实测证据的项。
+_DM_RE = re.compile(r"^(dm\d*|dameng.*|达梦.*)$", re.I)
 
 
 def register_idempotency(family, rule, patterns=()):
@@ -649,6 +656,89 @@ def check_sql_env_bound(sql_full, rep, dialect=None):
                      f"{f.name} 有 {total} 处 CREATE TABLE、仅 {idem} 处带幂等判断（判据按 project.sql_dialect="
                      f"{dialect or '通用'}：{IDEMPOTENT_RULE_DESC.get(_dialect_family(dialect), IDEMPOTENT_RULE_DESC['default'])}）—— "
                      f"约定 37 要求建表一律幂等（共享表重复执行才无害）")
+
+
+def _lines_between(lines, after_line, before_line):
+    """原文第 after_line 行之后、第 before_line 行之前的行（1 起始、不含端点）。"""
+    return lines[after_line:max(after_line, before_line - 1)]
+
+
+def _plain_sql_files(ver_dir):
+    for track in ("增量", "全量"):
+        d = ver_dir / "sql" / track
+        if d.is_dir():
+            for f in sorted(d.glob("*.sql")):
+                yield track, f
+
+
+def check_sql_plain(ver_dir, rep, dialect=None):
+    """19. 部署 SQL 只用普通 SQL（约定 37.3-11 / 37.3-12）：块 / `/` / 幂等末尾 / 保护式 UPDATE / 替换点计数。"""
+    exempted = []
+    for track, f in _plain_sql_files(ver_dir):
+        try:
+            text = f.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        rel = f"sql/{track}/{f.name}"
+        lines = text.splitlines()
+        blocks = sql_split.find_blocks(text)
+        reason = sql_split.exemption_reason(text)
+        how = ("改写为普通 SQL：幂等用方言自带语法（见 reference/SQL方言能力表.md），无法幂等的语句放脚本末尾并注明「重复执行"
+               "报不存在可忽略」；需要中止 / 校验的逻辑用「应返回 0 行的核对查询 + 带 NOT EXISTS 保护的 UPDATE」代替 "
+               "RAISE_APPLICATION_ERROR（冲突时不改任何行，脚本头写明「冲突时不会报错，必须先看核对结果」）")
+        ddl_blocks = [b for b in blocks["anon"] if b["ddl"]]
+        if ddl_blocks:
+            rep.error("普通SQL", f"{rel} 第 {ddl_blocks[0]['line']} 行起有 PL/SQL 匿名块内做 DDL 幂等（EXECUTE IMMEDIATE / "
+                                 f"CREATE·ALTER·DROP）× {len(ddl_blocks)} —— 块与独占一行的 `/` 在管理工具 / DBeaver / Navicat / "
+                                 f"JDBC 逐条执行时整体报错，此用途不可豁免。{how}")
+        other = [b for b in blocks["anon"] if not b["ddl"]] + blocks["objects"]
+        if other:
+            first = min(b["line"] for b in other)
+            if reason:
+                exempted.append((rel, len(other), reason))
+            else:
+                rep.error("普通SQL", f"{rel} 第 {first} 行起有 PL/SQL 块 / 存储对象（匿名块、TRIGGER / PROCEDURE / FUNCTION / "
+                                     f"PACKAGE）× {len(other)}。{how}；确需存储过程 / 触发器：脚本内加注释 "
+                                     f"`-- sql-plain-exempt: <理由>` 显式豁免（报告中列出）")
+        if blocks["stray_slashes"]:
+            rep.error("普通SQL", f"{rel} 第 {blocks['stray_slashes'][0]} 行有独占一行的 `/` × {len(blocks['stray_slashes'])} —— "
+                                 f"这是客户端专用的块结束符，逐条执行的客户端会报语法错误，删掉；每条语句以分号结尾")
+        if not (blocks["anon"] or blocks["objects"] or blocks["stray_slashes"]):
+            stmts = sql_split.split_statements(text)
+            kinds = [sql_split.statement_kind(sql_split.strip_comments(st["text"])) for st in stmts]
+            if _DM_RE.match((dialect or "").strip()) and "drop_constraint_if_exists" in kinds:
+                at = stmts[kinds.index("drop_constraint_if_exists")]
+                rep.error("普通SQL", f"{rel} 第 {at['start_line']} 行 `DROP CONSTRAINT IF EXISTS` —— DM8 下游实测语法错误"
+                                     f"（reference/SQL方言能力表.md）；改成不带 IF EXISTS 的 DROP CONSTRAINT，放脚本末尾并注明"
+                                     f"「重复执行报不存在可忽略」")
+            non_idem = [i for i, k in enumerate(kinds) if k in ("drop_constraint", "add_constraint")]
+            if non_idem:
+                first = non_idem[0]
+                if any(k not in ("drop_constraint", "add_constraint") for k in kinds[first:]):
+                    rep.warn("普通SQL", f"{rel} 第 {stmts[first]['start_line']} 行起的无法幂等语句（DROP / ADD CONSTRAINT）之后还有其它语句 —— "
+                                        f"无法幂等的语句应集中放脚本末尾，否则重复执行时它的报错会遮住后面的语句（约定 37.3-11）")
+                prev_end = stmts[first - 1]["end_line"] if first else 0
+                gap = "\n".join(_lines_between(lines, prev_end, stmts[first]["start_line"]))
+                if "可忽略" not in gap:
+                    rep.warn("普通SQL", f"{rel} 第 {stmts[first]['start_line']} 行起的无法幂等语句前缺注释「重复执行报不存在可忽略」"
+                                        f"—— 运维重复执行时无法区分可忽略报错与真故障（约定 37.3-11）")
+            if "guarded_update" in kinds:
+                first_stmt = stmts[0]["start_line"] if stmts else 1
+                header = "\n".join(lines[:first_stmt - 1])
+                if "冲突时不会报错" not in header:
+                    rep.warn("普通SQL", f"{rel} 有带 NOT EXISTS 保护的 UPDATE，但脚本头未写明「冲突时不会报错，必须先看核对结果」"
+                                        f"—— 保护式 UPDATE 在冲突时静默不改行，运维不看核对查询就会误以为已生效（约定 37.3-12）")
+        count = sql_split.count_replacements(text)
+        if count["declared"] is not None:
+            if count["actual"] is None:
+                rep.warn("普通SQL", f"{rel} 声明「其他环境须替换共 {count['declared']} 处」但没写「替换项：…」—— 手填次数易错"
+                                    f"（下游事实：手填 7、实际 10），列出替换项字面量后由脚本统计（sql_verify.py count）")
+            elif count["actual"] != count["declared"]:
+                rep.error("普通SQL", f"{rel} 声明「其他环境须替换共 {count['declared']} 处」，脚本按替换项统计实际 {count['actual']} 处"
+                                     f"（{'、'.join(f'{k}×{v}' for k, v in count['counts'].items())}）—— 次数由脚本统计、不得手填，"
+                                     f"运维按错误数字替换必漏改（约定 37.3-12）")
+    for rel, n, reason in exempted:
+        rep.note("普通SQL", f"{rel} 含 {n} 个必须用块的存储对象 / 块，已按脚本内 `sql-plain-exempt` 显式豁免：{reason}")
 
 
 def config_keys(cfg_full):
@@ -1381,6 +1471,7 @@ def run(root, version):
     sql_full, cfg_full = check_structure(ver_dir, rep)
     check_runtime_files_presence(root, cfg_full, rep)
     check_sql_env_bound(sql_full, rep, aidp_config.sql_dialect(str(root)))
+    check_sql_plain(ver_dir, rep, aidp_config.sql_dialect(str(root)))
     check_configs(cfg_full, rep)
     check_nonyaml_runtime_files(cfg_full, rep)
     check_increment_values(ver_dir, rep)

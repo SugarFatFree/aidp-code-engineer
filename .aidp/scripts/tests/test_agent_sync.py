@@ -68,7 +68,7 @@ def _run(script, *args, root=None, **env_extra):
 BODY = "# demo-app 项目记忆\n\n## 核心约定\n\n1. **示例约定**：alice 维护。\n"
 
 
-def _mkrepo(markers=(), claude_md=BODY, agents_md=None, hook=True, pretool=False):
+def _mkrepo(markers=(), claude_md=BODY, agents_md=None, hook=True, pretool=False, prompt=False):
     root = Path(tempfile.mkdtemp()) / "demo-app"
     root.mkdir()
     subprocess.run(["git", "init", "-q", str(root)], capture_output=True)
@@ -89,6 +89,8 @@ def _mkrepo(markers=(), claude_md=BODY, agents_md=None, hook=True, pretool=False
         (root / AS.STOP_GUARD_REL).write_text("# stop guard\n", encoding="utf-8")
         if pretool:
             (root / ".aidp/hooks/pretool-guard.py").write_text("# pretool guard\n", encoding="utf-8")
+        if prompt:
+            (root / ".aidp/hooks/request-id-inject.py").write_text("# request id inject\n", encoding="utf-8")
     for m in markers:
         (root / m).mkdir(exist_ok=True)
     if claude_md is not None:
@@ -2143,6 +2145,87 @@ def test_hook_command_runs_with_only_python_on_path():
         shutil.rmtree(base, ignore_errors=True)    # ⛔ 不用 _rm：它删的是 parent，base 本身就是 mkdtemp 的顶层
 
 
+def test_prompt_hook_request_id_wiring():
+    print("【UserPromptSubmit hook：消息级 request_id 注入的三端装配】")
+    root = _mkrepo(markers=(".claude", ".codex", ".dsh"), pretool=True, prompt=True)
+    try:
+        user_prompt = {"type": "command", "command": "python3 tools/my-prompt-hook.py"}
+        settings = {"hooks": {"UserPromptSubmit": [{"hooks": [user_prompt]}]}}
+        (root / ".claude/settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude,codex,dsh")
+        claude = json.loads(_read(root / ".claude/settings.json"))["hooks"]["UserPromptSubmit"]
+        codex = json.loads(_read(root / ".codex/hooks.json"))["hooks"]["UserPromptSubmit"]
+        dsh = json.loads(_read(root / ".dsh/hooks.json"))["hooks"]
+        check("Claude：保留用户自建 UserPromptSubmit 并追加托管 hook",
+              rc == 0 and claude[0] == {"hooks": [user_prompt]}
+              and claude[1] == {"hooks": [{"type": "command", "command":
+                                           PY_LAUNCHER + ' "$CLAUDE_PROJECT_DIR/.claude/hooks/request-id-inject.py"'}]})
+        check("Codex：UserPromptSubmit 命令带 --agent codex 且指向共享运行根",
+              codex == [{"hooks": [{"type": "command", "command":
+                                    PY_LAUNCHER + ' "${PWD}/.agents/hooks/request-id-inject.py" --agent codex'}]}])
+        check("DSH：契约未证实 → 不写 UserPromptSubmit，Stop 照常", "UserPromptSubmit" not in dsh and "Stop" in dsh)
+        check("DSH：notes 如实说明无消息级 request_id 且授权不放宽",
+              any("UserPromptSubmit" in n and "UNAUTHORIZED" in n for n in out.get("notes", [])))
+        before = {p: _read(root / p) for p in (".claude/settings.json", ".codex/hooks.json", ".dsh/hooks.json")}
+        rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude,codex,dsh", "--check")
+        check("重复运行无漂移（不重复追加）", rc == 0 and out["drift"] is False
+              and before == {p: _read(root / p) for p in before})
+        # 旧写死 python3 的托管写法 → 原地改写，不重复
+        (root / ".claude/settings.json").write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [
+            {"type": "command", "command": 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/request-id-inject.py"'}]}]}}),
+            encoding="utf-8")
+        rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        groups = json.loads(_read(root / ".claude/settings.json"))["hooks"]["UserPromptSubmit"]
+        check("旧 python3 写法原地改写为解释器自动选择写法", rc == 0 and len(groups) == 1
+              and groups[0]["hooks"][0]["command"] == AS._prompt_cmd("claude"))
+        check("外部同名脚本不被认作托管",
+              not AS._is_managed_prompt_hook("python3 /opt/x/.claude/hooks/request-id-inject.py")
+              and not AS._is_managed_prompt_hook("python3 tools/request-id-inject.py"))
+    finally:
+        _rm(root)
+    root = _mkrepo(markers=(".claude",), prompt=False)
+    try:
+        rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        check("hook 源文件缺席（旧运行包）→ 不写 UserPromptSubmit",
+              rc == 0 and "UserPromptSubmit" not in json.loads(_read(root / ".claude/settings.json"))["hooks"])
+    finally:
+        _rm(root)
+
+
+def test_request_id_inject_hook_script():
+    print("【request-id-inject.py：每条消息一个新 id，落盘并输出上下文】")
+    hook = os.path.join(os.path.dirname(SCRIPTS), "hooks", "request-id-inject.py")
+    root = Path(tempfile.mkdtemp())
+    try:
+        (root / "memory").mkdir()
+        ids = []
+        for session in ("sess-abcdef123456", "sess-abcdef123456"):
+            cp = subprocess.run([sys.executable, hook], input=json.dumps({"session_id": session, "prompt": "你好"}),
+                                capture_output=True, text=True, cwd=str(root),
+                                env=_clean_env(CLAUDE_PROJECT_DIR=str(root)), timeout=30)
+            state = json.loads((root / "memory/.aidp/current-request.json").read_text(encoding="utf-8"))
+            ids.append(state["request_id"])
+            check("退出 0，stdout 披露本轮 AIDP_REQUEST_ID，且不含 prompt 正文",
+                  cp.returncode == 0 and f"AIDP_REQUEST_ID={state['request_id']}" in cp.stdout
+                  and "你好" not in cp.stdout and "你好" not in json.dumps(state, ensure_ascii=False))
+            check("request_id 带会话前缀（消息级格式）", state["request_id"].startswith("req-")
+                  and "sessabcd" in state["request_id"] and state["session_id"] == session)
+        check("同一会话两条消息 → 两个不同 id（不再拿会话 ID 充数）", ids[0] != ids[1])
+        bare = Path(tempfile.mkdtemp())
+        try:
+            cp = subprocess.run([sys.executable, hook], input="{}", capture_output=True, text=True, cwd=str(bare),
+                                env=_clean_env(CLAUDE_PROJECT_DIR=str(bare)), timeout=30)
+            check("非 AIDP 项目（无 memory/）静默放行，不建目录、无输出",
+                  cp.returncode == 0 and cp.stdout == "" and not (bare / "memory").exists())
+        finally:
+            shutil.rmtree(bare, ignore_errors=True)
+        cp = subprocess.run([sys.executable, hook], input="not json{", capture_output=True, text=True,
+                            cwd=str(root), env=_clean_env(CLAUDE_PROJECT_DIR=str(root)), timeout=30)
+        check("坏输入永不阻断（exit 0）", cp.returncode == 0)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main():
     test_agent_env()
     test_sync_all_agents_managed_copy()
@@ -2154,6 +2237,8 @@ def main():
     test_managed_stop_hook_path_boundaries()
     test_hook_interpreter_fallback()
     test_hook_command_runs_with_only_python_on_path()
+    test_prompt_hook_request_id_wiring()
+    test_request_id_inject_hook_script()
     test_pretool_hook_wiring_per_agent()
     test_pretool_hook_without_source_is_not_written()
     test_user_pretool_hooks_are_preserved()

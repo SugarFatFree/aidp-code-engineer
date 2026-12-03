@@ -54,6 +54,13 @@ SHELL_BODY = "@AGENTS.md\n"
 STOP_GUARD_SOURCE = RUNTIME_ROOT / "hooks/autopilot-stop-guard.py"
 STOP_GUARD_REL = runtime_text('__AIDP_HOME__/hooks/autopilot-stop-guard.py', __file__)
 PRETOOL_GUARD_SOURCE = RUNTIME_ROOT / "hooks/pretool-guard.py"
+# UserPromptSubmit：为每条用户消息签发 request_id（供授权来源取用，见 hooks/request-id-inject.py）。
+# Claude Code 官方支持；Codex 随 hooks 特性提供（以所用版本官方文档为准）；DeepSeek Harness 契约未证实 → 不写入，只在 notes 说明。
+PROMPT_HOOK_SOURCE = RUNTIME_ROOT / "hooks/request-id-inject.py"
+PROMPT_HOOK_AGENTS = ("claude", "codex")
+PROMPT_UNSUPPORTED_NOTE = {
+    "dsh": ("DeepSeek Harness 的 UserPromptSubmit hooks 契约未证实，未写入 .dsh/hooks.json；"
+            "该端没有消息级 request_id 注入，授权来源须显式给出 request_id（取不到仍按 UNAUTHORIZED 拒绝，不放宽）")}
 # PreToolUse 装配范围（依官方文档查证，见 reference/agent-tools.md 第五节）：
 #   Claude Code：Bash 与文件编辑类工具；Codex：Bash 与 apply_patch（matcher 别名 Edit / Write）；
 #   DeepSeek Harness：官方文档未证实 hooks.json 的 PreToolUse 契约 → 不写入，只在 notes 说明。
@@ -1263,15 +1270,32 @@ def _pretool_cmd(agent: str) -> str:
 
 
 def _merge_stop_hook(data: dict, cmd: str, root: Path | None = None) -> dict:
+    return _merge_plain_hook(data, "Stop", cmd, root, "autopilot-stop-guard.py")
+
+
+def _prompt_cmd(agent: str) -> str:
+    return _hook_command(agent, f"{AGENT_RUNTIME_HOME[agent]}/hooks/request-id-inject.py")
+
+
+def _is_managed_prompt_hook(command: str, root: Path | None = None) -> bool:
+    return _is_managed_hook(command, root, "request-id-inject.py")
+
+
+def _merge_prompt_hook(data: dict, cmd: str, root: Path | None = None) -> dict:
+    return _merge_plain_hook(data, "UserPromptSubmit", cmd, root, "request-id-inject.py")
+
+
+def _merge_plain_hook(data: dict, event: str, cmd: str, root: Path | None, script: str) -> dict:
+    """无 matcher 事件（Stop / UserPromptSubmit）的幂等装配：只认并原地改写自己托管的命令。"""
     hooks = data.setdefault("hooks", {})
-    stop = hooks.setdefault("Stop", [])
-    for group in stop:
+    groups = hooks.setdefault(event, [])
+    for group in groups:
         for h in group.get("hooks", []):
-            if _is_managed_stop_hook(h.get("command", ""), root):
+            if _is_managed_hook(h.get("command", ""), root, script):
                 h["command"] = cmd
                 h["type"] = "command"
                 return data
-    stop.append({"hooks": [{"type": "command", "command": cmd}]})
+    groups.append({"hooks": [{"type": "command", "command": cmd}]})
     return data
 
 
@@ -1321,6 +1345,8 @@ def sync_hooks(plan: Plan, agent: str):
     merged = _merge_stop_hook(data, _hook_cmd(agent), root)
     if agent in PRETOOL_MATCHER and PRETOOL_GUARD_SOURCE.is_file():
         merged = _merge_pretool_hook(merged, _pretool_cmd(agent), PRETOOL_MATCHER[agent], root)
+    if agent in PROMPT_HOOK_AGENTS and PROMPT_HOOK_SOURCE.is_file():
+        merged = _merge_prompt_hook(merged, _prompt_cmd(agent), root)
     plan.write_text(path, _json_dump(merged))
     if agent == "codex":
         cfg = root / ".codex" / "config.toml"
@@ -1356,7 +1382,7 @@ def _validate_hook_structure(data: dict, path: Path):
     hooks = data.get("hooks", {})
     if not isinstance(hooks, dict):
         raise SystemExit(f"[agent_sync] hooks 结构错误：{path} 的 hooks 必须是对象")
-    for event in ("Stop", "PreToolUse"):
+    for event in ("Stop", "PreToolUse", "UserPromptSubmit"):
         groups = hooks.get(event, [])
         if not isinstance(groups, list):
             raise SystemExit(f"[agent_sync] hooks 结构错误：{path} 的 {event} 必须是数组")
@@ -1423,7 +1449,9 @@ def _validate_hooks(root: Path, agents: list):
         _validate_hook_structure(data, path)
         probe = _merge_stop_hook(json.loads(json.dumps(data)), _hook_cmd(agent), root)
         if agent in PRETOOL_MATCHER and PRETOOL_GUARD_SOURCE.is_file():
-            _merge_pretool_hook(probe, _pretool_cmd(agent), PRETOOL_MATCHER[agent], root)
+            probe = _merge_pretool_hook(probe, _pretool_cmd(agent), PRETOOL_MATCHER[agent], root)
+        if agent in PROMPT_HOOK_AGENTS and PROMPT_HOOK_SOURCE.is_file():
+            _merge_prompt_hook(probe, _prompt_cmd(agent), root)
     if "codex" in agents:
         _validate_codex_features(root)
 
@@ -1719,6 +1747,8 @@ def run(root: Path, agents: list, mode: str, apply: bool) -> dict:
               "drift": plan.drift, "actions": plan.actions}
     notes = [PRETOOL_UNSUPPORTED_NOTE[a] for a in agents
              if a in PRETOOL_UNSUPPORTED_NOTE and PRETOOL_GUARD_SOURCE.is_file()]
+    notes += [PROMPT_UNSUPPORTED_NOTE[a] for a in agents
+              if a in PROMPT_UNSUPPORTED_NOTE and PROMPT_HOOK_SOURCE.is_file()]
     if notes:
         result["notes"] = notes
     return result

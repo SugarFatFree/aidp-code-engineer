@@ -89,6 +89,81 @@ class ExecutionPolicyTests(unittest.TestCase):
             argv or [sys.executable, "-B", "-c", "import ast; ast.parse(open('app.py').read())"],
             inputs=["app.py"])
 
+    def test_same_request_id_appends_grants_by_revision(self):
+        import execution_policy as policy
+        source = self.source("先实现，稍后再让我做审查", "msg-1")
+        first = self.resolve(authorization_source=source)
+        self.assertNotIn("review", first["context"]["allowed_actions"])
+        merged = entry.revise_context(self.root, first["execution_context"], additional_grants=["review"],
+                                      authorization_source=source)["context"]
+        self.assertIn("review", merged["allowed_actions"])
+        records = [item for item in merged["authorization_source"] if item["request_id"] == "msg-1"]
+        self.assertEqual(len(records), 1, "同 id 追加授权按 revision 合并进原记录，不另起重复记录")
+        self.assertEqual(records[0]["source_revision"], 2)
+        self.assertEqual(records[0]["actions"], ["review"])
+        again = entry.revise_context(self.root, first["execution_context"], additional_grants=["review"],
+                                     authorization_source=source)["context"]
+        self.assertEqual(again["authorization_source"][0].get("source_revision"), 2, "重复同一追加是幂等的")
+        entry.revise_context(self.root, first["execution_context"], additional_grants=["docs-audit"],
+                             authorization_source=source)
+        final = entry.load_context(self.root, first["execution_context"])
+        self.assertEqual(sorted(final["authorization_source"][0]["actions"]), ["docs-audit", "review"])
+        self.assertEqual(final["authorization_source"][0]["source_revision"], 3)
+        policy.require_action(final, "review")
+
+    def test_same_request_id_never_merges_different_identity(self):
+        first = self.resolve(authorization_source=self.source("只做实现", "msg-2"))
+        for other in (self.source("换了一句话想多拿权限", "msg-2"),
+                      dict(self.source("只做实现", "msg-2"), restriction="modify-only"),
+                      {"kind": "explicit-command", "request_id": "msg-2", "command": "/sprint-dev"}):
+            with self.assertRaises((entry.ContextError, ValueError)) as raised:
+                entry.revise_context(self.root, first["execution_context"], additional_grants=["review"],
+                                     authorization_source=other)
+            if other["kind"] == "user-text":
+                self.assertIn("同一 request_id", str(raised.exception))
+        self.assertNotIn("review", entry.load_context(self.root, first["execution_context"])["allowed_actions"])
+
+    def test_request_id_comes_from_hook_file_or_env_and_never_invents_authorization(self):
+        import execution_policy as policy
+        import os
+        bare = {"kind": "user-text", "text": "跑相关测试"}
+        with self.assertRaises(policy.PolicyError) as denied:
+            policy.validate_source(policy.with_request_id(self.root, bare))
+        self.assertIn("UserPromptSubmit", str(denied.exception))
+        state = self.root / "memory/.aidp/current-request.json"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps({"request_id": "req-hook-1"}))
+        filled = policy.with_request_id(self.root, bare)
+        self.assertEqual(filled["request_id"], "req-hook-1")
+        self.assertEqual(bare, {"kind": "user-text", "text": "跑相关测试"}, "不改写入参")
+        os.environ["AIDP_REQUEST_ID"] = "req-env-2"
+        try:
+            self.assertEqual(policy.with_request_id(self.root, bare)["request_id"], "req-env-2")
+        finally:
+            del os.environ["AIDP_REQUEST_ID"]
+        explicit = dict(bare, request_id="mine")
+        self.assertEqual(policy.with_request_id(self.root, explicit)["request_id"], "mine", "显式 id 优先、不覆盖")
+        with self.assertRaises(policy.PolicyError):          # kind/text 不会被代填
+            policy.validate_source(policy.with_request_id(self.root, {"kind": "user-text"}))
+        state.write_text("not json")
+        self.assertEqual(policy.current_request_id(self.root), "")
+
+    def test_cli_fills_missing_request_id_from_hook_state(self):
+        state = self.root / "memory/.aidp/current-request.json"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps({"request_id": "req-cli-9"}))
+        argv = [sys.executable, str(SCRIPTS / "entry_context.py"), "resolve", "--root", str(self.root),
+                "--entry", "sprint-dev", "--version", "V1", "--write-set", "app.py", "--acceptance", "ok",
+                "--authorization-source", json.dumps({"kind": "user-text", "text": "跑相关测试"}), "--json"]
+        done = subprocess.run(argv, capture_output=True, text=True, cwd=str(self.root))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        task = entry.load_context(self.root, json.loads(done.stdout.strip().splitlines()[-1])["execution_context"])
+        self.assertEqual(task["authorization_source"][0]["request_id"], "req-cli-9")
+        state.unlink()
+        refused = subprocess.run(argv[:-1] + ["--json"], capture_output=True, text=True, cwd=str(self.root),
+                                 env={**__import__("os").environ, "AIDP_REQUEST_ID": ""})
+        self.assertNotEqual(refused.returncode, 0, "取不到 request_id 时授权照旧拒绝")
+
     def test_natural_request_implements_static_and_related_tests_for_every_identity(self):
         for options in ({}, {"sprint": "007"}, {"entry": "sprint-full"}, {"entry": "sprint-bugfix"}):
             result = self.resolve(**options)

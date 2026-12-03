@@ -1,4 +1,4 @@
-# {{AIDP_HOME}}/hooks/ — Hook 脚本（autopilot Stop 护栏 + PreToolUse 入口/测试范围护栏）
+# {{AIDP_HOME}}/hooks/ — Hook 脚本（autopilot Stop 护栏 + PreToolUse 入口/测试范围护栏 + UserPromptSubmit 请求标识注入）
 
 ## 文件说明
 
@@ -6,7 +6,35 @@
 |------|------|
 | `autopilot-stop-guard.py` | **Stop Hook**，autopilot 执行态下「收尾门没过不许结束」的结构级兜底（`exit 2` 阻止结束、迫使补产）|
 | `pretool-guard.py` | **PreToolUse Hook**，入口协议不可跳过 + 测试范围机器强制（`exit 2` 阻断工具调用并提示补哪一步）|
+| `request-id-inject.py` | **UserPromptSubmit Hook**，为每条用户消息签发消息级 `request_id`：落盘 `memory/.aidp/current-request.json` 并向上下文输出 `AIDP_REQUEST_ID=…`，供授权来源取用（永不阻断；见下节）|
 
+
+---
+
+## 请求标识注入 UserPromptSubmit Hook（`request-id-inject.py`）
+
+执行策略要求授权来源带「本轮用户请求标识」`request_id`，但宿主不把消息 ID 暴露给 Agent，只能拿会话 ID 充数——同会话后续消息再授权就撞「同 request_id 重放内容不一致」。本 hook 在每条用户消息提交时签发新 id（`req-<UTC 时间>-<会话前 8 位>-<随机 6 位>`）：
+
+- 落盘 `memory/.aidp/current-request.json`（本地、不入库；不含 prompt 正文）；`execution_policy.current_request_id` 读取顺序 = 环境变量 `AIDP_REQUEST_ID` > 该文件；`entry_context.py` 的 `--authorization-source` **只在缺 `request_id` 时补齐**，`kind` / `text` / `command` 一律不代填，取不到仍按 `UNAUTHORIZED` 拒绝（授权语义不放宽）；
+- 向 stdout 输出一行 `[AIDP] 本轮用户请求标识 AIDP_REQUEST_ID=…`，由宿主作为附加上下文交给模型，手写授权来源时直接引用；**同一条用户消息内追加授权沿用同值**，`entry_context.py revise` 按 `source_revision` 合并进原记录（`kind` / `text` / `command` / 限制等身份字段必须相同，否则仍报「同一 request_id 的授权重放内容不一致」）；
+- 永不阻断：任何异常静默 `exit 0`；非 AIDP 项目（无 `memory/`）无输出。
+
+**授权来源 `kind` 取值**（`execution_policy.SOURCE_KINDS`）：
+
+| `kind` | 必填 | 示例 |
+|---|---|---|
+| `user-text` | `request_id`、`text`（本轮用户原话）| `{"kind":"user-text","request_id":"req-…","text":"跑相关测试并提交"}` |
+| `explicit-command` | `request_id`、`command`（公开命令，如 `/sprint-test`）| `{"kind":"explicit-command","request_id":"req-…","command":"/sprint-test"}` |
+| `project-policy` | `request_id`、`user_selected: true`、`text` | `{"kind":"project-policy","request_id":"req-…","user_selected":true,"text":"持续授权原话"}` |
+
+可选字段：`persistent`（须配 `text`）、`restriction`（`analysis-only|modify-only|skip-verification`）、`skip_actions`、`options`。
+
+**各宿主能力差异（如实标注）**：
+
+| | Claude Code | Codex | DeepSeek Harness |
+|---|---|---|---|
+| UserPromptSubmit hook | ✅ 官方支持，`agent_sync.py` 写 `.claude/settings.json` | ✅ 随 hooks 特性提供（项目须 trust；事件名与 stdout 注入以所用版本官方文档为准，本次未联网复核），写 `.codex/hooks.json` | ⚠️ 契约未证实，**不写入**（`agent_sync.py` 输出 `notes`） |
+| `AIDP_REQUEST_ID` 环境变量 | ❌ hook 无法给 Bash 工具子进程设环境变量；靠落盘文件 + 上下文提示 | 同左 | 无 hook；调用方自行 `export AIDP_REQUEST_ID` 或显式写 `request_id` |
 
 ---
 

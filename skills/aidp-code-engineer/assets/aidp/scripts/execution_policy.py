@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import time
@@ -163,10 +164,46 @@ def completion_restrictions(ctx):
     return removed
 
 
+REQUEST_ID_ENV = "AIDP_REQUEST_ID"
+REQUEST_ID_FILE = ("memory", ".aidp", "current-request.json")
+SOURCE_KINDS = {
+    "user-text": "用户本轮原话授权：必须带 text（本轮用户原文）；可选 persistent/restriction/skip_actions",
+    "explicit-command": "用户显式调用公开命令：必须带 command（如 /sprint-test）；授权为该命令的公开动作组合，可带 options",
+    "project-policy": "用户已选定的项目策略：必须 user_selected=true 并带 text；可带 command",
+}
+
+
+def current_request_id(root):
+    """本轮用户请求标识：环境变量 AIDP_REQUEST_ID 优先，其次 UserPromptSubmit hook 落盘的最近一条。
+
+    hook 对每条用户消息写一次新 id（消息级、非会话级）；没有该 hook 的宿主（如 DeepSeek Harness）
+    取不到，调用方须显式给出 request_id。取不到时返回空串，由 validate_source 拒绝（不放宽授权）。
+    """
+    value = os.environ.get(REQUEST_ID_ENV, "").strip()
+    if value:
+        return value
+    try:
+        with open(os.path.join(str(root), *REQUEST_ID_FILE), encoding="utf-8") as handle:
+            data = json.load(handle)
+        return str(data.get("request_id") or "").strip() if isinstance(data, dict) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def with_request_id(root, source):
+    """授权来源缺 request_id 时，用本轮请求标识补齐；其余字段（kind/text/command）一律不代填。"""
+    if isinstance(source, dict) and not _text(source.get("request_id")):
+        request_id = current_request_id(root)
+        if request_id:
+            return dict(source, request_id=request_id)
+    return source
+
+
 def validate_source(source):
     """只接受可追溯用户输入；旧模板开关和占位授权不能迁移为 grant。"""
     if not isinstance(source, dict) or not _text(source.get("request_id")):
-        raise PolicyError("UNAUTHORIZED", "授权缺少本轮用户请求标识 request_id")
+        raise PolicyError("UNAUTHORIZED", "授权缺少本轮用户请求标识 request_id（由 UserPromptSubmit hook 注入的 "
+                          "AIDP_REQUEST_ID / memory/.aidp/current-request.json 提供；该 hook 未装配的宿主须显式给出）")
     if "persistent" in source:
         if type(source["persistent"]) is not bool:
             raise PolicyError("UNAUTHORIZED", "persistent 必须是明确布尔选择")
@@ -187,7 +224,7 @@ def validate_source(source):
                                      source["command"].lstrip("/") not in COMMAND_ACTIONS):
             raise PolicyError("UNAUTHORIZED", "已选策略的 command 必须指向已公开命令")
     else:
-        raise PolicyError("UNAUTHORIZED", "授权来源必须是 user-text、explicit-command 或已选 project-policy")
+        raise PolicyError("UNAUTHORIZED", "授权来源 kind 必须是 " + "、".join(SOURCE_KINDS) + " 之一")
     if "restriction" in source or "skip_actions" in source:
         if not _text(source.get("text")):
             raise PolicyError("UNAUTHORIZED", "减权例外必须保留用户明确边界的原文")

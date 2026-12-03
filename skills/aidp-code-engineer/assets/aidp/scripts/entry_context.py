@@ -928,12 +928,29 @@ def revise_context(root, execution_context, write_set=None, *, additional_grants
             if execution_budget is not None:
                 record["execution_budget"] = budget
             prior = next((s for s in ctx["authorization_source"] if s["request_id"] == source["request_id"]), None)
-            # budget_keys 只标记哪些键由用户显式给出，重放比较不把它当作授权内容
-            if prior is not None and ({k: v for k, v in prior.items() if k != "budget_keys"}
-                                      != {k: v for k, v in record.items() if k != "budget_keys"}):
-                raise ContextError("同一 request_id 的授权重放内容不一致")
-            if prior is None and (next_actions != set(ctx["allowed_actions"]) or budget != ctx["execution_budget"]
-                                  or source["kind"] in ("explicit-command", "project-policy") or removed):
+            if prior is not None:
+                # 同一 request_id（同一条用户消息）追加授权：身份字段（kind/text/command/限制等）必须一致，
+                # 只允许追加 grant 与预算键，按 source_revision 合并进原记录；身份字段不同仍拒绝，授权不放宽。
+                merge_keys = ("actions", "budget_keys", "execution_budget", "source_revision")
+                if ({k: v for k, v in prior.items() if k not in merge_keys}
+                        != {k: v for k, v in record.items() if k not in merge_keys}):
+                    raise ContextError("同一 request_id 的授权重放内容不一致：kind/text/command/限制等身份字段必须相同，"
+                                       "同一条用户消息只允许追加 grant 或预算（按 revision 合并）；不同请求请换新的 request_id")
+                merged_actions = sorted(set(prior.get("actions", [])) | set(record["actions"]))
+                merged_keys = sorted(set(prior.get("budget_keys", [])) | set(record["budget_keys"]))
+                new_budget = record.get("execution_budget", prior.get("execution_budget"))
+                if (merged_actions != prior.get("actions", []) or merged_keys != prior.get("budget_keys", [])
+                        or new_budget != prior.get("execution_budget")):
+                    prior["actions"] = merged_actions
+                    prior["budget_keys"] = merged_keys
+                    if new_budget is not None:
+                        prior["execution_budget"] = new_budget
+                    prior["source_revision"] = prior.get("source_revision", 1) + 1
+                    ctx["allowed_actions"] = sorted(next_actions)
+                    ctx["execution_budget"] = budget
+                    ctx["verification_level"] = policy.verification_level(ctx["allowed_actions"])
+            elif (next_actions != set(ctx["allowed_actions"]) or budget != ctx["execution_budget"]
+                  or source["kind"] in ("explicit-command", "project-policy") or removed):
                 ctx["authorization_source"].append(record)
                 ctx["allowed_actions"] = sorted(next_actions)
                 ctx["execution_budget"] = budget
@@ -2416,6 +2433,8 @@ def main(argv=None):
             item.add_argument("--action-evidence", action="append", default=[])
             item.add_argument("--pending-authorization", action="append", default=[])
     args = parser.parse_args(argv)
+    if getattr(args, "authorization_source", None) is not None:
+        args.authorization_source = policy.with_request_id(args.root, args.authorization_source)
     code = 0
     try:
         if args.command == "resolve":

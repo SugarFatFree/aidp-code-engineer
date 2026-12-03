@@ -173,6 +173,7 @@ run "test_bundle_skill_mask.py（脚手架侧：bundle SKILL 遮名往返）" py
 run "test_sync_memory_md.py（脚手架侧：项目记忆文件同步）" python3 skills/aidp-code-engineer/scripts/tests/test_sync_memory_md.py
 run "test_downstream_portability.py（脚手架侧：下游可移植性 —— bundle 布局 / skill 自举安装 / LF 确定性写入 / 非 UTF-8 控制台 / 漂移可观测性）" python3 skills/aidp-code-engineer/scripts/tests/test_downstream_portability.py
 run "test_dsh_plugin_state.py（脚手架侧：DSH 扩展状态机 —— 已装不重复 add / 探测不到 ≠ 未安装 / add 后复查）" python3 skills/aidp-code-engineer/scripts/tests/test_dsh_plugin_state.py
+run "test_migrate_detect.py（脚手架侧：子项目名取访问前缀 / 非标准目录落点 / 路径迁移对照表）" python3 skills/aidp-code-engineer/scripts/tests/test_migrate_detect.py
 
 # ── 渲染（需 node）──
 if command -v node >/dev/null 2>&1; then

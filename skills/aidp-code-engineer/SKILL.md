@@ -88,7 +88,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
    python3 {SKILL_DIR}/scripts/scaffold.py <项目根> --detect
    ```
 
-   输出 JSON：`mode`（已安装 `.claude/` 或 `.agents/` 运行包 → upgrade；未安装但有代码 → migrate；否则 init）、`user`、`version_guess`、`agents.markers`、`scaffold`（脚手架版本 / 项目版本 / pending / 队列条数）、`memory_files`、`code_units`、`docs`、`inputs`（根目录 PRD / 原型）、`vcs_mode`、`branch_policy`、`needs_choice`（工作分支的一次性选择状态）、`visibility`、`visibility_needs_choice`（项目性质的一次性选择状态）。
+   输出 JSON：`mode`（已安装 `.claude/` 或 `.agents/` 运行包 → upgrade；未安装但有代码 → migrate；否则 init）、`user`、`version_guess`、`agents.markers`、`scaffold`（脚手架版本 / 项目版本 / pending / 队列条数）、`memory_files`、`code_units`（含 `name_hints` / `name_source`：访问前缀 > 应用名 > 包名作 `{子项目}` 名首选建议）、`docs`（非标准目录附逐文件 `files` 落点建议）、`skill_packages`（含 SKILL.md / manifest.json 的目录，建议可选落 `code/skills/`）、`path_map`（旧路径 → 建议新路径预览）、`inputs`（根目录 PRD / 原型）、`vcs_mode`、`branch_policy`、`needs_choice`（工作分支的一次性选择状态）、`visibility`、`visibility_needs_choice`（项目性质的一次性选择状态）。
 
 2. 确定模式：`$ARGUMENTS` 显式给出则用之；否则用探测结果，并用 `AskUserQuestion` 向用户确认（可切换）。
 3. 确定 `{version}`：`--version` → `version_guess` → 询问（默认 `V0.1.0`，格式 `V主.次[.修订]`）。
@@ -128,13 +128,15 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 
 1. **扫描汇报**：基于 Phase 0 探测结果向用户汇报——
    - `code_units`：每个代码单元的 `path`、`side`、`suggested`（`code/frontend|backend/{子项目}`）、`command`（有 Git 时建议的 `git mv`；无 Git 时仅提出移动建议，不执行 Git 命令）；
-   - `docs`：非标准文档目录与建议落点；
+   - `docs`：非标准文档目录与建议落点（目录内文件按启发式逐文件建议：接口契约 → `design/detail/{v}`、对接说明 → `references/{v}`、升级与验收 → `deployment/{v}/部署流程`）；
+   - `skill_packages`：供外部 AI 客户端调用本项目的技能包目录，可选落 `code/skills/`（不强制）；`code_units[].name_hints` 给出子项目名的首选建议（访问前缀优先）；
    - `memory_files`：已有记忆文件（其内容将保全）；
    - `inputs`：根目录 PRD / 原型。
 2. **确认门**（`AskUserQuestion`）：
    - 代码目录：默认**保持原位**；用户明确选择迁入时，有 Git 才逐个执行 `command` 里的 `git mv`；非 Git 需另行征得移动授权并使用普通文件操作。同步修正构建脚本 / CI 中的路径。保持原位时，在 `memory/techContext.md`「项目代码结构」写明实际路径。
    - 非标准 docs 目录：迁入建议落点或保留；有 Git 时按用户选择执行 `git mv`，非 Git 时按授权使用普通文件操作。
    - PRD / 原型：同 Mode 1 第 1 步。
+   - **迁移后落盘对照表**：执行完上述移动后运行 `python3 {SKILL_DIR}/scripts/migrate.py record-moves <项目根> --version {version} --move 旧路径=新路径 [--move …]`（`place-inputs` 自动记），生成 `docs/references/{version}/路径迁移对照表.md`，据此同步 `.gitignore` / Dockerfile / CI / 文档里的路径引用。
 3. **执行脚手架**：
 
    ```bash

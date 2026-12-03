@@ -278,6 +278,8 @@ def detect(root: Path) -> dict:
         "memory_files": sorted(L.memory_bodies(root)),
         "code_units": migrate.detect_code_units(root, cfg.get("name") or root.name),
         "docs": migrate.scan_docs(root),
+        "skill_packages": migrate.scan_skill_packages(root),
+        "path_map": migrate.path_map_preview(root, guess_version(root) or "{version}", cfg.get("name") or root.name),
         "inputs": migrate.scan_inputs(root),
         "is_template_project": L.is_template_project(root),
     }

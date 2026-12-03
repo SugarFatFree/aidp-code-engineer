@@ -20,7 +20,7 @@
 
   | 契约项 | 推荐默认 | 说明 |
   |---|---|---|
-  | 后端 `{子项目}名` | `<项目名>-backend` | 约定 18 `{子项目}` 层；决定 `code/backend/{子项目}/`（`<项目名>` 取 `project.name`/git 仓库名）|
+  | 后端 `{子项目}名` | `<项目名>-backend`（已有访问 URL 前缀 / `name_hints` 时优先取之）| 约定 18 `{子项目}` 层；决定 `code/backend/{子项目}/`（`<项目名>` 取 `project.name`/git 仓库名）|
   | 前端 `{子项目}名` | `<项目名>-frontend` | 决定 `code/frontend/{子项目}/` |
   | 后端端口 | `8080` | `server.port`（等价配置项）|
   | 前端 dev 端口 | `5173` | Vite/构建工具 dev server 端口 |

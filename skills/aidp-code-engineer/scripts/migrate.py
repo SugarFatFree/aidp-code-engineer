@@ -4,13 +4,17 @@
 
 职责：
   · 扫描已有代码单元，按 `code/frontend|backend/{子项目}` 约定给出建议（只建议，从不移动代码）；
-  · 扫描 docs/ 下非标准目录，给出对应的 AIDP 落点建议；
+  · 扫描 docs/ 下非标准目录，给出对应的 AIDP 落点建议（目录内文件按启发式再给逐文件建议）；
+  · 读取 context-path / spring.application.name / vite base / package 名，作为 `{子项目}` 目录名的首选建议；
+  · 发现含 SKILL.md / manifest.json 的非代码单元目录（供外部 AI 客户端调用本项目的技能包），建议落 `code/skills/`；
+  · 迁移后把「旧路径 → 新路径」落盘成对照表（`record-moves`，`place-inputs` 自动记）；
   · 检测项目根的产品输入（PRD 文档 / 原型目录），经确认后归位到本版本目录；
   · 把已有 CLAUDE.md / AGENTS.md 的用户内容合并进项目记忆文件的「项目自定义」段。
 
 CLI：
     python3 migrate.py scan <root> [--json]
     python3 migrate.py place-inputs <root> --version V0.1.0 [--only a,b] [--copy] [--json]
+    python3 migrate.py record-moves <root> --version V0.1.0 --move 旧路径=新路径 [--move …] [--json]
 
 退出码：0 成功 · 2 参数错误
 """
@@ -51,6 +55,18 @@ LEGACY_DOC_DIRS = {
 STANDARD_DOC_DIRS = {"init", "architecture", "references", "audit", "deployment", "bugfix", "design",
                      "implementation", "plans", "prompts", "prototype", "reports", "requirements", "testing"}
 
+# 供外部 AI 客户端调用本项目接口 / MCP 的技能包：目录含这些标记文件（项目特例，可选落点 code/skills/）
+SKILL_PACKAGE_MARKERS = ("SKILL.md", "manifest.json")
+
+# docs 非标准目录里逐文件的落点启发式（按文件名关键词；先命中者胜）
+DOC_FILE_HEURISTICS = (
+    ("接口契约", re.compile(r"(接口|契约|api|openapi|swagger|contract)", re.I), "docs/design/detail/{version}/"),
+    ("升级与验收", re.compile(r"(升级|验收|迁移|upgrade|acceptance|migration)", re.I), "docs/deployment/{version}/部署流程/"),
+    ("对接说明", re.compile(r"(对接|集成|接入|integration|sdk|mcp)", re.I), "docs/references/{version}/"),
+)
+DOC_TEXT_EXT = {".md", ".markdown", ".txt", ".rst"}
+MOVE_TABLE_REL = "docs/references/{version}/路径迁移对照表.md"
+
 PRD_NAME = re.compile(r"(prd|需求|产品|requirement)", re.I)
 PRD_EXT = {".md", ".markdown", ".docx", ".doc", ".pdf"}
 PRD_EXCLUDE = {"readme.md", "版本变更历史.md", "版本更新日志.md", "changelog.md", "agents.md", "claude.md"}
@@ -78,6 +94,121 @@ def _side(unit: Path) -> str:
     if BACKEND_NAMES.search(unit.name):
         return "backend"
     return "frontend" if pkg.is_file() else "unknown"
+
+
+# ── {子项目}名 首选建议：访问前缀 / 应用名 / vite base / package 名 ─────────────────
+_DIR_NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+CONFIG_NAME_RE = re.compile(r"^(application|bootstrap)(-[\w.\-]+)?\.(ya?ml|properties)$", re.I)
+VITE_CONFIG_RE = re.compile(r"^vite\.config\.(ts|js|mjs|cjs|mts|cts)$")
+VITE_BASE_RE = re.compile(r"""\bbase\s*:\s*['"]([^'"]*)['"]""")
+FRONTEND_SUFFIX_RE = re.compile(r"(-|_)(web|frontend|front|ui|h5|admin|portal|client|app)$", re.I)
+
+
+def _plain_value(value: str):
+    """配置值 → 可用字面量：去引号 / 行内注释；`${ENV:默认}` 取默认；无默认的引用返回 None。"""
+    value = value.strip()
+    if value[:1] in "'\"":
+        quote = value[0]
+        end = value.find(quote, 1)
+        value = value[1:end] if end > 0 else value[1:]
+    else:
+        value = re.split(r"\s+#", value, 1)[0].strip()
+    m = re.fullmatch(r"\$\{[^:}]*:([^}]*)\}", value)
+    if m:
+        value = m.group(1)
+    return None if not value or "${" in value else value
+
+
+def _config_values(path: Path, wanted: dict) -> dict:
+    """从 application/bootstrap 的 .properties / .yml 取 wanted={标签: (全路径…)} 的值；不依赖 PyYAML。"""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return {}
+    out, stack = {}, []
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith(("#", "!", "---")):
+            continue
+        if path.suffix.lower() == ".properties":
+            if "=" not in stripped:
+                continue
+            key, _, val = stripped.partition("=")
+            full, value = key.strip(), val
+        else:
+            if stripped.startswith("- "):
+                continue
+            m = re.match(r"^([^:#\s][^:]*?)\s*:(?:\s+(.*))?$", stripped)
+            if not m:
+                continue
+            indent = len(raw) - len(raw.lstrip(" "))
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            stack.append((indent, m.group(1).strip().strip("'\"")))
+            full, value = ".".join(k for _, k in stack), (m.group(2) or "")
+            if not value.strip():
+                continue
+        for label, keys in wanted.items():
+            if full in keys and label not in out:
+                plain = _plain_value(value)
+                if plain:
+                    out[label] = plain
+    return out
+
+
+def _clean_name(raw: str):
+    name = raw.strip().strip("/").split("/")[0].strip()
+    return name if name and _DIR_NAME_OK.match(name) else None
+
+
+def _package_name(unit: Path):
+    try:
+        raw = json.loads((unit / "package.json").read_text(encoding="utf-8")).get("name")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return _clean_name(raw.split("/")[-1]) if isinstance(raw, str) else None
+
+
+def name_hints(unit: Path, side: str) -> list:
+    """`{子项目}` 目录名的候选，按优先级排序：访问前缀（context-path / vite base）> 应用名 / 包名。
+
+    每项 `{"value", "source", "file"}`；只读文件、不推断不存在的值，没有任何线索时返回空列表。
+    """
+    hints = []
+
+    def add(value, source, file):
+        if value and all(h["value"] != value for h in hints):
+            hints.append({"value": value, "source": source,
+                          "file": file.relative_to(unit).as_posix() if file != unit else "."})
+
+    configs = []
+    if side != "frontend":
+        for base in (unit, unit / "src" / "main" / "resources", unit / "src" / "main" / "resources" / "config",
+                     unit / "resources"):
+            if base.is_dir():
+                configs += sorted(p for p in base.iterdir() if p.is_file() and CONFIG_NAME_RE.match(p.name))
+        for cfg in configs:
+            vals = _config_values(cfg, {"context-path": ("server.servlet.context-path", "server.context-path",
+                                                         "server.servlet.contextPath"),
+                                        "app-name": ("spring.application.name",)})
+            add(_clean_name(vals.get("context-path", "")), "context-path", cfg)
+        for cfg in configs:
+            vals = _config_values(cfg, {"app-name": ("spring.application.name",)})
+            add(_clean_name(vals.get("app-name", "")), "spring.application.name", cfg)
+    if side != "backend":
+        for cfg in sorted(p for p in unit.iterdir() if p.is_file() and VITE_CONFIG_RE.match(p.name)) if unit.is_dir() else []:
+            try:
+                text = cfg.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            m = VITE_BASE_RE.search(text)
+            prefix = _clean_name(m.group(1)) if m and m.group(1).strip("/.") else None
+            if prefix:
+                add(prefix if FRONTEND_SUFFIX_RE.search(prefix) else prefix + "-web", "vite-base", cfg)
+    pkg = _package_name(unit)
+    if pkg:
+        add(pkg, "package-name", unit / "package.json")
+    return hints
 
 
 def detect_code_units(root: Path, project: str = "") -> list:
@@ -109,11 +240,18 @@ def detect_code_units(root: Path, project: str = "") -> list:
         parts = rel.split("/")
         compliant = len(parts) == 3 and parts[0] == "code" and parts[1] in ("frontend", "backend")
         item = {"path": rel, "side": side, "compliant": compliant}
+        hints = name_hints(u, side)
+        if hints:
+            item["name_hints"] = hints
         if not compliant:
             name = project if rel == "." else u.name
             if side in ("frontend", "backend"):
                 if rel == "." or name in ("frontend", "backend", "code"):
                     name = f"{project}-{'web' if side == 'frontend' else 'server'}"
+                if hints:
+                    # 访问 URL 前缀 / 应用名优先于仓库名派生（约定 18）；仍只是建议，须经用户确认门
+                    name = hints[0]["value"]
+                    item["name_source"] = hints[0]["source"]
                 target = f"code/{side}/{name}"
                 item["suggested"] = target
                 item["command"] = (None if rel == "." else f"mkdir -p code/{side} && git mv {rel} {target}")
@@ -137,6 +275,13 @@ def has_code(root: Path) -> bool:
 
 
 # ── docs 非标准目录 ─────────────────────────────────────────────────────────
+def _doc_file_suggestion(name: str, version: str):
+    for label, pattern, target in DOC_FILE_HEURISTICS:
+        if pattern.search(name):
+            return {"suggested": target.replace("{version}", version), "reason": label}
+    return None
+
+
 def scan_docs(root: Path, version: str = "{version}") -> list:
     docs = root / "docs"
     out = []
@@ -150,8 +295,58 @@ def scan_docs(root: Path, version: str = "{version}") -> list:
         rel = f"docs/{child.name}"
         if rel in listed or child.name in STANDARD_DOC_DIRS or child.name.upper() == "README.MD":
             continue
-        out.append({"path": rel, "suggested": None,
-                    "note": "非 AIDP 标准目录：确认用途后归入 docs/ 对应分类，或保留原位"})
+        item = {"path": rel, "suggested": None,
+                "note": "非 AIDP 标准目录：确认用途后归入 docs/ 对应分类，或保留原位"}
+        if child.is_dir():
+            files = []
+            for f in sorted(p for p in child.rglob("*") if p.is_file() and p.suffix.lower() in DOC_TEXT_EXT):
+                hint = _doc_file_suggestion(f.name, version)
+                entry = {"path": f.relative_to(root).as_posix(), "suggested": hint["suggested"] if hint else None}
+                if hint:
+                    entry["reason"] = hint["reason"]
+                    entry["command"] = f"git mv {entry['path']} {hint['suggested']}{f.name}"
+                files.append(entry)
+            if files:
+                item["files"] = files
+        out.append(item)
+    return out
+
+
+def scan_skill_packages(root: Path) -> list:
+    """含 SKILL.md / manifest.json 的非代码单元目录（≤3 层）→ 建议落 `code/skills/`（可选落点，不强制二级分类）。"""
+    root = root.resolve()
+    found = {}
+
+    def visit(d: Path, depth: int):
+        if depth > 3 or d.name in SKIP_DIRS or d.name.startswith("."):
+            return
+        if d != root and any((d / f).is_file() for f in ENTRY_FILES):
+            return                            # 代码单元内部不再下钻（单元自带的 manifest.json 多为前端资源）
+        if d != root:
+            marker = next((m for m in SKILL_PACKAGE_MARKERS if (d / m).is_file()), None)
+            if marker:
+                top = d.relative_to(root).parts[0]
+                found.setdefault(top, (d.relative_to(root).as_posix(), marker))
+                return
+        try:
+            children = sorted(x for x in d.iterdir() if x.is_dir())
+        except OSError:
+            return
+        for c in children:
+            visit(c, depth + 1)
+
+    visit(root, 0)
+    out = []
+    for top, (rel, marker) in sorted(found.items()):
+        if top == "code":
+            if rel.split("/")[:2] == ["code", "skills"]:
+                continue                       # 已在可选落点
+            continue                           # code/ 下其它布局由代码单元扫描负责
+        target = "code/skills" if top == "skills" else f"code/skills/{top}"
+        out.append({"path": top, "marker": marker, "suggested": target,
+                    "command": f"mkdir -p code && git mv {top} {target}",
+                    "note": "供外部 AI 客户端调用本项目接口 / MCP 的技能包（项目特例）：可选落 code/skills/，"
+                            "子目录名项目自定、不强制二级分类；保持原位也可，在 memory/techContext.md 写明"})
     return out
 
 
@@ -195,7 +390,62 @@ def place_inputs(root: Path, version: str, only=None, copy=False) -> list:
             actions.append({"src": name, "dst": dst, "op": "skip-exists"})
             continue
         actions.append({"src": name, "dst": dst, "op": L.move_path(root, name, dst, copy)})
+    moved = [(a["src"], a["dst"]) for a in actions if a["op"] in ("git mv", "move")]
+    if moved:                                   # 真移动才落对照表（复制 / 已存在跳过不是路径变更）
+        record_moves(root, version, moved)
     return actions
+
+
+# ── 旧路径 → 新路径 对照表（迁移后落盘）─────────────────────────────────────
+MOVE_HEADER = ("# 路径迁移对照表\n\n"
+               "> 迁移（migrate）时目录 / 文件的「旧路径 → 新路径」记录，供同步 `.gitignore`、`.dockerignore`、"
+               "Dockerfile、构建脚本、CI 配置与文档链接中的路径引用。由 `migrate.py record-moves` / `place-inputs` 维护。\n\n"
+               "| 旧路径 | 新路径 | 记录时间 |\n|---|---|---|\n")
+MOVE_ROW_RE = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*([^|]*?)\s*\|\s*$")
+
+
+def move_table_path(root: Path, version: str) -> Path:
+    return root / MOVE_TABLE_REL.replace("{version}", version)
+
+
+def record_moves(root: Path, version: str, moves: list) -> dict:
+    """把 [(旧, 新)] 并入 `docs/references/{version}/路径迁移对照表.md`（同「旧路径」覆盖、幂等）。"""
+    from datetime import datetime
+    path = move_table_path(root, version)
+    rows = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            m = MOVE_ROW_RE.match(line)
+            if m:
+                rows[m.group(1)] = (m.group(2), m.group(3))
+    stamp = datetime.now().strftime("%Y-%m-%d")
+    for old, new in moves:
+        old, new = old.strip().strip("/"), new.strip().strip("/")
+        if not old or not new or old == new:
+            continue
+        if rows.get(old, (None,))[0] != new:
+            rows[old] = (new, stamp)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = MOVE_HEADER + "".join(f"| `{o}` | `{n}` | {t} |\n" for o, (n, t) in sorted(rows.items()))
+    L.write_text_lf(path, body)
+    return {"path": path.relative_to(root).as_posix(), "rows": len(rows)}
+
+
+def path_map_preview(root: Path, version: str, project: str = "") -> list:
+    """扫描结果里全部「旧路径 → 建议新路径」（迁移前的预览，供确认门与迁移后落盘共用）。"""
+    rows = []
+    for u in detect_code_units(root, project):
+        if u.get("suggested") and u["path"] != ".":
+            rows.append({"old": u["path"], "new": u["suggested"], "kind": "code"})
+    for d in scan_docs(root, version):
+        if d.get("suggested"):
+            rows.append({"old": d["path"], "new": d["suggested"].rstrip("/"), "kind": "docs"})
+        for f in d.get("files", []):
+            if f.get("suggested"):
+                rows.append({"old": f["path"], "new": f["suggested"] + Path(f["path"]).name, "kind": "docs-file"})
+    for sp in scan_skill_packages(root):
+        rows.append({"old": sp["path"], "new": sp["suggested"], "kind": "skills"})
+    return rows
 
 
 # ── 记忆文件：保全已有用户内容 ──────────────────────────────────────────────
@@ -234,6 +484,12 @@ def main(argv=None) -> int:
     s1.add_argument("root")
     s1.add_argument("--version", default="{version}")
     s1.add_argument("--json", action="store_true")
+    s3 = sub.add_parser("record-moves")
+    s3.add_argument("root")
+    s3.add_argument("--version", required=True)
+    s3.add_argument("--move", action="append", default=[], metavar="旧路径=新路径",
+                    help="一条已执行的移动，可重复；写入 docs/references/{version}/路径迁移对照表.md")
+    s3.add_argument("--json", action="store_true")
     s2 = sub.add_parser("place-inputs")
     s2.add_argument("root")
     s2.add_argument("--version", required=True)
@@ -250,12 +506,24 @@ def main(argv=None) -> int:
         return 2
     if a.cmd == "scan":
         data = {"code_units": detect_code_units(root), "docs": scan_docs(root, a.version),
+                "skill_packages": scan_skill_packages(root), "path_map": path_map_preview(root, a.version),
                 "inputs": scan_inputs(root), "memory_files": sorted(L.memory_bodies(root))}
         print(json.dumps(data, ensure_ascii=False, indent=2) if a.json else json.dumps(data, ensure_ascii=False))
         return 0
     if not L.VERSION_RE.match(a.version):
         print(f"版本号格式应为 V0.1.0：{a.version}", file=sys.stderr)
         return 2
+    if a.cmd == "record-moves":
+        pairs = []
+        for item in a.move:
+            old, sep, new = item.partition("=")
+            if not sep or not old.strip() or not new.strip():
+                print(f"--move 须为 旧路径=新路径：{item}", file=sys.stderr)
+                return 2
+            pairs.append((old, new))
+        res = record_moves(root, a.version, pairs)
+        print(json.dumps(res, ensure_ascii=False) if a.json else f"已记录 {res['rows']} 条 → {res['path']}")
+        return 0
     only = {x.strip() for x in a.only.split(",") if x.strip()} or None
     acts = place_inputs(root, a.version, only, a.copy)
     if a.json:

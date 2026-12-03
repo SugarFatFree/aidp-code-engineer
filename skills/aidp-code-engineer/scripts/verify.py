@@ -528,7 +528,7 @@ def check_code_layout(root: Path, r: VerifyResult):
                 r.error(f"约定 18：code/{side}/ 根直接出现源码根标志（{', '.join(direct)}），缺 {{子项目}} 中间层"
                         f" → `mkdir -p code/{side}/<子项目> && git mv code/{side}/<文件> code/{side}/<子项目>/`")
     custom = sorted(x.name for x in code.iterdir() if x.is_dir() and not x.name.startswith(".")
-                    and x.name not in ("sql", "frontend", "backend") and any(x.iterdir()))
+                    and x.name not in ("sql", "frontend", "backend", "skills") and any(x.iterdir()))
     if custom:
         r.note(f"code/ 下有自定义代码目录 {', '.join(custom)}：保留原位；请在 memory/techContext.md"
                f"「项目代码结构」写明实际路径（迁入 code/frontend|backend/{{子项目}}/ 由团队决定）")

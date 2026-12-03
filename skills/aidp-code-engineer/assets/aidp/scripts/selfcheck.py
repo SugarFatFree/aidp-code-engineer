@@ -338,6 +338,18 @@ def _p_banned(root):
             "\n\n本命令负责把今日任务映射到 Sprint / User Story，由 PM 负责用户故事拆分。\n")
 
 
+@probe("check_object_storage.py")
+def _p_object_storage(root):
+    _write(root, "src/storage_probe.py", "from minio import Minio\nclient.put_object(bucket,key,data)\n")
+    _write(root, "docs/storage_probe.md", "应用不自动建桶。\n")
+
+
+@probe("check_constraint_provenance.py")
+def _p_constraint_provenance(root):
+    # 阴性侧：种子树里没有 docs/architecture → 0 条；阳性侧：造一份带无来源禁令的架构约束 → 必须报 WARN。
+    _write(root, "docs/architecture/架构约束.md", "# 架构约束\n\n- 对象存储桶必须提前手工创建，禁止自动建桶\n")
+
+
 @probe("check_md_anchors.py")
 def _p_md_anchors(root):
     _append(root, runtime_text('__AIDP_HOME__/commands/sprint-plan.md', __file__),

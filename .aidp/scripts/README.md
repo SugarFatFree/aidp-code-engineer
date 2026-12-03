@@ -383,6 +383,14 @@ AIDP 允许**中间过渡版本**（做完需求/设计/开发但不单独打 ta
 **凭据口径读 `project.visibility`**（`aidp_config.project_visibility()`）：public / 未选择 = 现行 ERROR（未选择另给 INFO「项目性质」提示待选择）；internal = 「密码明文」降为 INFO 并标注「项目性质=内部」，引导层副本口令也须与源码一致；占位符残留等判据不随项目性质放宽。**首版**（`docs/deployment` 下无更早版本）缺增量轨只给 INFO 跳过，非首版仍须有增量或零变更声明。JSON 输出含 `visibility` / `visibility_policy`。
 用法：`python3 {{AIDP_HOME}}/scripts/release_baseline_check.py --version V0.2.0 [--root .] [--json]`。退出码：`0`=无 ERROR；`1`=有 ERROR（**不得带 ERROR 发布全量基线**）；`2`=版本目录不存在/用法错。编排落点 = `/version` Step 3.3.7.9（`release-4.md`），判据单一信源 = `{{AIDP_HOME}}/reference/约定细则-5.md`。
 
+## check_object_storage.py — 对象存储自动建桶静态提示（B5）
+
+`python3 {{AIDP_HOME}}/scripts/check_object_storage.py --root . --json` 检查 MinIO/S3/OSS 的业务写调用缺确认/建桶线索（O1），以及无用户来源的不建桶/预建桶文案（O2）。调用 `aidp_config.object_storage()` 唯一读取策略；默认 true 两项 WARN，false 两项 INFO。`read_errors` 表示扫描不完整，不能当干净结果；非法配置提示后按 true 检查。`--self-check` 接 `selfcheck.py` 双侧探针。调用方 = 编码规则与 `release_baseline_check.py` 第 24 项；测试 `tests/test_object_storage.py`，并发/缓存/真实存储权限须由下游业务单测验证。
+
+## check_constraint_provenance.py — 逆向陈述的来源标记（B1 / B4）
+
+`python3 {{AIDP_HOME}}/scripts/check_constraint_provenance.py --root . --json`：架构约束和 ADR 的否定式约束须有用户确认/规范来源，单凭代码现状或 ADR 编号不能授权禁令；架构、设计和部署文档的自动行为声称须有代码/测试来源。保守扫描跳过示例、引用和围栏；默认 WARN，`--strict` 才非零。`--self-check` 用 `selfcheck.py` 双侧探针。调用方 = init/design/reverse 生成流程及 `release_baseline_check.py`「来源标记」。外部资源表创建者及配置注释后果检查由基线门第 22/23 项承担；回归 `tests/test_constraint_provenance.py`。
+
 ## sql_split.py — 部署 SQL 的确定性文本工具（约定 37.3-11 / 37.3-12）
 
 库模块（无命令行）：`mask_sql()` 摘除注释 / 字符串（等长、保留换行）、`split_statements()` 按分号安全拆分（处理 `--` / `/* */` / `'…''…'` / `"…"` / `q'[…]'` / `$$…$$`）、`find_blocks()` 识别 PL/SQL 匿名块、必须用块的对象（TRIGGER / PROCEDURE / FUNCTION / PACKAGE）与独占一行的 `/`、`exemption_reason()` 读 `-- sql-plain-exempt: <理由>`、`count_replacements()` 统计「其他环境须替换共 N 处」。调用方 = `release_baseline_check.py`（第 19 项）。回归 = `tests/test_sql_split.py`、`tests/test_sql_plain.py`。

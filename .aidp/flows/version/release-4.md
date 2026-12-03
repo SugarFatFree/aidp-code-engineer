@@ -71,7 +71,7 @@
 1. **基线环境确认门**：交互式 → `AskUserQuestion` 让用户选"以哪个环境为全量基线"（候选 = 配置中心里真实存在的 namespace + 应用数据源可达的库）。**目标环境不存在时如实告知让用户选，绝不默认拿研发环境冒充生产**（37.6）。无人值守（`--unattended`）→ 取 PRD `autopilot_decisions.deployment` 声明的目标环境；无声明则**跳过本步 + 记欠账**，不猜。
 2. **区间计算**：`python3 {{AIDP_HOME}}/scripts/release_scope.py --version {version}` 取 `prev_released_tag` / `covered_versions`（含中间过渡版本），供 37.5 增量校准定基线区间。
 3. **只读采集（约定 35 只读边界）**：DDL 经**元数据视图**导出、配置经**只读 API** 拉取——**不执行任何 DDL/DML、不改任何环境配置、不启动任何服务**。连接串从**应用的数据源 / 引导层配置**反查，**禁用数据库客户端默认连接**（37.3-2 的两起真实取错事故）。**采集器按项目生成、不内置**：先 `Read {{AIDP_HOME}}/reference/基线采集器生成规约.md`，复用或生成项目自有的 `scripts/baseline/`（`--rebuild-baseline` 同），运行前必过 `python3 {{AIDP_HOME}}/scripts/check_collector_readonly.py --root . --dir scripts/baseline`（退出 1 = 含写操作，改完再连环境）。
-4. **按 37.3 / 37.4 生成产物**（⛔ 含 nginx / compose / k8s 与前端运行时配置；引导层按 37.4-2 跨 profile 补齐，补项同步写进源码），核查发现留既有机器核对记录；`建表说明.md` / `配置说明.md` 仅保留真实目标、操作和必要补救步骤；**其中触及需求或接口口径的，按约定 22 级联回上游文档**（37.6）。
+4. **按 37.3 / 37.4 生成产物**（外部资源依赖另成表放版本 `README.md` / `部署流程/`：资源 / 由谁创建 / 不存在时的后果 / 所需账号权限 / 来源，「资源必须预先存在」作待确认风险上浮用户，格式见 `{{AIDP_HOME}}/reference/来源标记与外部资源依赖.md`）（⛔ 含 nginx / compose / k8s 与前端运行时配置；引导层按 37.4-2 跨 profile 补齐，补项同步写进源码），核查发现留既有机器核对记录；`建表说明.md` / `配置说明.md` 仅保留真实目标、操作和必要补救步骤；**其中触及需求或接口口径的，按约定 22 级联回上游文档**（37.6）。
    **SQL 逐条验证（生成后、机器门前，37.3-13）**：只在配置显式开启且用户确认的参照库执行，先按细则用 `sql_verify.py authorize` 记录单轨/连接/脚本哈希绑定的任务授权。运行 `python3 {{AIDP_HOME}}/scripts/sql_verify.py run --version {version} --scope 全量 --execution-context "$AIDP_EXECUTION_CONTEXT" --write-note`（验证升级则显式改选增量，两轨不叠加；跳过回滚脚本）；状态变化或非预期错误即停止，记录实际执行数与剩余项。缺驱动/方言快照适配器、未开启/未授权均写「未执行（部署前须验证）」。不得因配置已开启而省略授权链与参照库范围核验。
 5. **机器门（强制，不靠自觉）**：
    ```bash

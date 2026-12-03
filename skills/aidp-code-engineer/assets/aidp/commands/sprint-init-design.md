@@ -67,7 +67,7 @@ mkdir -p memory
 
 **Step 2.2：生成 memory/systemPatterns.md**（项目级）
 
-从脚手架代码和约束文档中提取：技术选型总览、系统架构概述、代码规范约定、关键约束、禁止事项、初始 ADR。
+生成技术选型总览、架构概述与初始 ADR，来源标记和外部资源表统一执行 `{{AIDP_HOME}}/reference/来源标记与外部资源依赖.md`。落盘回检：`python3 {{AIDP_HOME}}/scripts/check_constraint_provenance.py`。
 模板参考 `docs/init/03_memory文件详细规范.md` 第 3 节。
 
 **Step 2.3：生成 memory/techContext.md**（项目级）

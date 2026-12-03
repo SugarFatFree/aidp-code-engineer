@@ -51,6 +51,8 @@
 | `test_offchain_scope.py` | 约定 41 链外档位（`commit_gate.py::offchain_budget` 的 XS/S/M/L 分档与动作预算）+ 链外推送只读提示、不落盘不计债 + 约定 17 反向门 | `python3 .aidp/scripts/tests/test_offchain_scope.py` | Python 标准库 |
 | `test_version_reverse.py` | `version_reverse.py`（`/version --reverse`）：`window` 版本边界（tag 对 / 日期 / 自有 tag / 缺边界 / 空窗口）、`check` 证据校验（标注与 commit_gate 同一常量、结果列恒未执行、类与文件存在性、凭据 internal 降级）、`nav` 导航 README（索引锚互斥、不改已有 README） | `python3 .aidp/scripts/tests/test_version_reverse.py` | Python 标准库 + git |
 | `test_version_identifier_policy.py` | `check_version_identifier.py` 项目级策略：配置声明（`version_identifier.exempt_paths/exempt_names/extra_names`）、code-constant 默认只告警并标注外部契约风险、`--apply` 后文档残留旧版本串清单、规则版本串默认不检出 | `python3 .aidp/scripts/tests/test_version_identifier_policy.py` | Python 标准库 |
+| `test_object_storage.py` | 自动建桶唯一配置读取、缺省/关闭/非法值、类内写入线索、文案来源、读取失败与统一自检 | `python3 .aidp/scripts/tests/test_object_storage.py` | Python 标准库 |
+| `test_constraint_provenance.py` | 来源标记、外部资源依赖表与配置注释后果双侧对照及发布入口 | `python3 .aidp/scripts/tests/test_constraint_provenance.py` | Python 标准库 |
 | `test_sql_contract_hardening.py` | 字符串/注释安全拆分、块豁免边界、单轨选择、预期错误与状态变化停止 | `python3 .aidp/scripts/tests/test_sql_contract_hardening.py` | Python 标准库 |
 | `test_sql_split.py` | `sql_split.py`：分号安全拆分（注释 / 字符串 / q-quote 里的分号不拆）、PL/SQL 块与独占一行 `/` 检测（含注释 / 字符串误报反例、事务 `BEGIN;` 不算块）、豁免标注、替换点统计 | `python3 .aidp/scripts/tests/test_sql_split.py` | Python 标准库 |
 | `test_sql_verify.py` | `sql_verify.py`（约定 37.3-12 / 37.3-13）：离线拆分 / 替换点统计、缺省关闭与未授权拒绝执行、授权后逐条执行汇总（成功 / 预期内报错 / 意外报错）、DML 回滚、打码、缺驱动提示、含块脚本拒绝、执行器可插拔、`aidp_config` 三层键 / 授权记录、`release_baseline_check` 第 20 项核对 | `python3 .aidp/scripts/tests/test_sql_verify.py` | Python 标准库（sqlite3 作参照库驱动） |

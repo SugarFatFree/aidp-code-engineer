@@ -38,7 +38,7 @@ AUDIT_LANDED_EXIT=$?
 
 ### 部署操作指引集中校准（版本规划汇合）
 
-按 `{{AIDP_HOME}}/reference/部署操作约定.md`，对照本版 diff/现状集中校准真实资产；已有操作入口原地维护，无内容不新建目录。
+按 `{{AIDP_HOME}}/reference/部署操作约定.md`，校准资产与外部资源依赖表，部署前置风险上浮用户确认；原地维护操作入口。
 
 ### Step 2.5：初始化 memory/{version}/{user}/progress.md
 

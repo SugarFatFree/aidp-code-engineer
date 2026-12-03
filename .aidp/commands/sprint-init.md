@@ -179,7 +179,7 @@ echo "✅ 目录骨架核验通过（由 Phase 0 脚手架产出）"
 
 **Step 2.2：生成 memory/systemPatterns.md**（项目级）
 
-从脚手架代码和约束文档中提取：技术选型总览、系统架构概述、代码规范约定、关键约束、禁止事项、初始 ADR。
+从代码与既有文档提取技术选型、架构概述、规范和初始 ADR。**先读 `{{AIDP_HOME}}/reference/来源标记与外部资源依赖.md`**，区分现状/约束/决策，生成后运行 `python3 {{AIDP_HOME}}/scripts/check_constraint_provenance.py`；不把未实现写成禁令。
 如无脚手架，生成空模板占位。
 模板参考 `docs/init/03_memory文件详细规范.md` 第 3 节。
 

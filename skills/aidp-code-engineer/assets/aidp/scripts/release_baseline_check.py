@@ -49,7 +49,7 @@
                       `# 权威源码：` 声明的源码同形（环境变量名 / 写法 / 默认值），且跨 profile
                       不缺项（有意不配须 `# baseline-check: profile-skip <路径> <理由>`）（约定 37.4-2）
 
-## 部署 SQL 只用普通 SQL（约定 37.3-11；增量 + 全量 `.sql`）
+## 部署 SQL 只用普通 SQL（19–20，约定 37.3-11）与来源标记 / 外部资源 / 注释后果（21–23，B 类）
 
  19. 普通 SQL          不含 PL/SQL 匿名块（DECLARE / BEGIN）、不含独占一行的 `/` → ERROR（注释、字符串里的不算）；
                       块内做 DDL 幂等（EXECUTE IMMEDIATE / CREATE·ALTER·DROP）恒 ERROR、不可豁免；确需存储过程 / 触发器的脚本
@@ -60,6 +60,10 @@
  20. SQL 逐条验证      建表说明.md 须有「SQL 逐条验证」行：语句总数 / 成功 / 预期内报错（意外报错 > 0 → ERROR；总数与当前脚本
                       不一致 → WARN），或「未执行（部署前须验证）」（INFO）；验证本身只在用户授权的参照库由
                       `sql_verify.py run` 执行（约定 37「全程只读」的明确例外，缺省关闭，约定 37.3-13）
+ 21. 来源标记          架构约束 / ADR 里否定式约束句（禁止 / 不得 / 严禁…）无 `〔来源：…〕` 标记，或文档声称「应用会 / 不会自动做某事」
+                      同行无 `〔来源：代码|测试 …〕` 依据 → WARN（逆向生成只写「现状」，B1 / B4；`check_constraint_provenance.py` 同一实现）
+ 22. 外部资源依赖      版本部署文档里「外部资源依赖表」的「由谁创建」为空 / 未知 / 不在枚举，或「部署前置」无用户确认来源 → WARN（B2）
+ 23. 配置注释后果      注释只写动作（必须先 / 提前）没写后果，或写了自动创建却没写所需权限与无权限表现 → WARN（B3）
 
 ## 配置增量专项（约定 37.2 / 37.5；强度读 `release.config_increment_gate`，缺省 WARN、显式 `error` 才 ERROR）
 
@@ -95,6 +99,8 @@ import aidp_config
 import config_increment as ci
 import sql_split
 import sql_verify
+import check_constraint_provenance
+import check_object_storage
 import argparse
 import hashlib
 import json
@@ -821,6 +827,107 @@ def check_sql_verify_note(root, ver_dir, version, rep):
     pending = re.search(r"未执行\s+(\d+)", line)
     if pending and int(pending.group(1)):
         rep.error("SQL逐条验证", f"验证中止，仍有 {pending.group(1)} 条未执行，不能当作整轨通过")
+
+
+def check_comment_consequence(ver_dir, rep):
+    """23. 配置注释写后果、不只写动作（B3，约定 37.4-13）——恒为 WARN，保守判据。
+
+    注释写了「必须先 / 提前 / 预先……」却没写不做会怎样（「所以必须先……，否则……」），或写了「自动创建」却没写
+    所需账号权限与无权限时的表现 → WARN。只检「有没有写后果」，不检写得对不对。
+    """
+    labels = {"auto_create": "写了自动创建，但没写所需账号权限与无权限时的表现（如「不存在时首次使用自动创建，需账号有建桶权限；"
+                             "无权限时存储不可用，日志提示检查权限」）",
+              "action_only": "只写了动作（必须先 / 提前 / 预先……），没写不做会怎样（「所以必须先……，否则……」）"}
+    for label, p, rel in _kv_config_files(ver_dir):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        for kind in ("auto_create", "action_only"):
+            keys = [k for k, c in ci.consequence_findings(text, rel) if c == kind]
+            if keys:
+                rep.warn("配置注释后果", f"{label} 有 {len(keys)} 个配置项的注释{labels[kind]}：{_cap(keys)}")
+
+
+EXT_CREATOR_ENUM = ("部署前置", "应用自动创建", "待确认")
+_EXT_EMPTY_RE = re.compile(r"^[\s\-—–/、]*$|^(?:未知|不知道|不详|待定|tbd|todo|n/?a|无)$", re.I)
+_EXT_USER_SOURCE_RE = re.compile(r"〔来源[:：]\s*用户确认\s*\d{4}-\d{2}-\d{2}[^〕]*〕")
+_EXT_BUCKET_RE = re.compile(r"桶|bucket|\bOSS\b|minio|\bS3\b|对象存储", re.I)
+
+
+def _table_cells(line):
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def external_resource_rows(text):
+    """版本部署文档里的「外部资源依赖表」→ [(行号, 资源, 由谁创建, 整行文本)]；表头含「由谁创建」列才识别。"""
+    rows, cols = [], None
+    for no, line in enumerate(text.splitlines(), 1):
+        if not line.strip().startswith("|"):
+            cols = None
+            continue
+        cells = _table_cells(line)
+        if cols is None:
+            cols = cells.index("由谁创建") if "由谁创建" in cells else -1
+            res = cells.index("资源") if "资源" in cells else 0
+            head = (cols, res)
+            continue
+        if cols < 0 or re.fullmatch(r"[:\-\s|]+", line.strip()):
+            continue
+        cols_idx, res_idx = head
+        if cols_idx < len(cells):
+            rows.append((no, cells[res_idx] if res_idx < len(cells) else "", cells[cols_idx], line))
+    return rows
+
+
+def check_external_resources(ver_dir, rep, bucket_auto=True):
+    """22. 外部资源依赖表（B2，约定 37 / reference/来源标记与外部资源依赖.md）——恒为 WARN。
+
+    表里「由谁创建」为空 / 未知 / 不在枚举 → WARN；「部署前置」（资源必须预先存在、应用不会创建）是待确认风险项，
+    没有 `〔来源：用户确认 日期〕` 一律 WARN，提示上浮给用户问「是否改成应用幂等自动创建」（默认倾向后者）。
+    `object_storage.auto_create_bucket: false` 时，桶类资源的「部署前置」是用户已选的写法，缺来源只降为 INFO。
+    没有这张表时不报（是否有外部资源依赖由代码决定，机器无从判断）。
+    """
+    for md in sorted(ver_dir.rglob("*.md")):
+        try:
+            text = md.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        rel = md.relative_to(ver_dir).as_posix()
+        for no, res, creator, line in external_resource_rows(text):
+            if _EXT_EMPTY_RE.match(creator):
+                rep.warn("外部资源依赖", f"{rel}:{no} 资源「{res}」的「由谁创建」为空或未知 —— 逐项核对代码：只能填 部署前置 / 应用自动创建 / 待确认")
+            elif not any(x in creator for x in EXT_CREATOR_ENUM):
+                rep.warn("外部资源依赖", f"{rel}:{no} 资源「{res}」的「由谁创建」写成「{creator}」—— 只能填 部署前置 / 应用自动创建 / 待确认")
+            elif "部署前置" in creator and not _EXT_USER_SOURCE_RE.search(line):
+                msg = (f"{rel}:{no} 资源「{res}」标为「部署前置」（必须预先存在、应用不会创建）却没有用户确认来源 —— 这是待确认风险项，"
+                       f"须上浮给用户问「是否改成应用幂等自动创建」（默认倾向后者：密钥各环境自配、资源名一般不变），"
+                       f"确认保持前置的写 〔来源：用户确认 YYYY-MM-DD〕，⛔ 不得直接写成约束")
+                if not bucket_auto and _EXT_BUCKET_RE.search(res):
+                    rep.note("外部资源依赖", msg + "（object_storage.auto_create_bucket=false，桶类资源缺来源降为 INFO）")
+                else:
+                    rep.warn("外部资源依赖", msg)
+
+
+def check_object_storage_policy(root, rep):
+    """24. 对象存储默认自动建桶的静态线索；关闭时 O1/O2 降 INFO，读取失败显式报告覆盖缺口。"""
+    result = check_object_storage.scan(root)
+    if result["policy"]["status"] == "invalid":
+        rep.warn("对象存储", result["policy"]["error"] + "，按缺省 true 检查")
+    for finding in result["findings"]:
+        emit = rep.note if finding["level"] == "INFO" else rep.warn
+        emit("对象存储", f"{finding['file']}:{finding['line']} {finding['rule']} {finding['message']}")
+    for error in result["read_errors"]:
+        rep.warn("对象存储", f"{error['file']} 读取失败（{error['error']}），扫描不完整，不能当作通过")
+    return result["policy"]["auto_create_bucket"]
+
+
+def check_source_marks(root, rep):
+    """21. 约束 / 自动行为声称的来源标记（B1 / B4，约定 7 / reference/来源标记与外部资源依赖.md）——恒为 WARN。"""
+    for f in check_constraint_provenance.scan(root):
+        why = ("否定式约束句无来源标记 —— 逆向生成只写「现状」，无来源降级为「当前未实现」，不得进入架构约束 / ADR"
+               if f["kind"] == "constraint" else "声称「自动 / 不自动做某事」但同行没有 〔来源：代码|测试 …〕 依据")
+        rep.warn("来源标记", f"{f['file']}:{f['line']} {f['text']} —— {why}")
 
 
 def config_keys(cfg_full):
@@ -1568,6 +1675,10 @@ def run(root, version):
     check_config_increment(ver_dir, rep, gate["effective"])
     check_address_annotations(ver_dir, rep)
     check_comment_single_source(ver_dir, rep)
+    check_comment_consequence(ver_dir, rep)
+    bucket_auto = check_object_storage_policy(root, rep)
+    check_external_resources(ver_dir, rep, bucket_auto=bucket_auto)
+    check_source_marks(root, rep)
     check_yaml_blocks_and_links(ver_dir, rep)
     check_ddl_comment_verified(root, ver_dir, version, rep)
     check_placeholder_residue(root, ver_dir, version, rep)

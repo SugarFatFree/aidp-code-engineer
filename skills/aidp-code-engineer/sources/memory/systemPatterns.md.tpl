@@ -36,11 +36,11 @@
 
 ## 关键约束（来自 docs/architecture/）
 
-（由 Architect Agent 提取）
+（由 Architect Agent 提取；逆向事实只写现状，规范约束须带行内 `〔来源：规范 约定 N〕` 或 `〔来源：用户确认 YYYY-MM-DD〕`。来源规则见 `{{AIDP_HOME}}/reference/来源标记与外部资源依赖.md`。）
 
 ## 禁止事项（反模式）
 
-（由 Architect Agent 提取）
+（由 Architect Agent 提取；逆向事实只写现状，规范约束须带行内 `〔来源：规范 约定 N〕` 或 `〔来源：用户确认 YYYY-MM-DD〕`。来源规则见 `{{AIDP_HOME}}/reference/来源标记与外部资源依赖.md`。）
 
 ## 架构决策记录（ADR）
 
@@ -49,6 +49,7 @@
 - **状态**：待定
 - **背景**：
 - **方案对比**：
+- **确认来源**：〔来源：用户确认 YYYY-MM-DD〕（填真实确认来源，ADR 编号不能代替用户确认）
 - **决策**：
 - **影响**：
 - **相关 Sprint**：-

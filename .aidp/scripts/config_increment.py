@@ -416,6 +416,33 @@ def address_findings(text, name):
     return len(addr), missing
 
 
+# 配置注释要写「后果」而不只是「动作」（约定 37.4-13，B3）：保守判据，只判两种明显缺后果的写法
+AUTO_CREATE_RE = re.compile(r"自动创建|自动建|首次[^，。,.\n]{0,8}(?:创建|建)|不存在时[^，。,.\n]{0,8}(?:创建|建)")
+PERMISSION_RE = re.compile(r"权限")
+PRE_ACTION_RE = re.compile(r"(?:必须|须|需要?|得)先|提前|预先|事先")
+CONSEQUENCE_RE = re.compile(r"否则|不然|失败|报错|无法|不可用|导致|不生效|拒绝|异常|丢失|不存在时|没有权限|无权限|表现")
+
+
+def consequence_findings(text, name):
+    """→ [(键路径, 类别)]：类别 `auto_create`（写了自动创建，却没写所需权限或无权限时的表现）/
+    `action_only`（写了「必须先 / 提前 / 预先」之类动作，却没写不做会怎样）。
+
+    注释 = 行内 + 紧邻上方连续注释块。保守：没有这两类措辞的注释一律不报；只检「有没有写后果」，不检写得对不对。
+    """
+    _, entries = scan_kv(text, name)
+    out = []
+    for e in entries:
+        comment = (e["inline"] + " " + " ".join(e["comment_above"])).strip()
+        if not comment:
+            continue
+        if AUTO_CREATE_RE.search(comment):
+            if not (PERMISSION_RE.search(comment) and re.search(r"失败|报错|无法|不可用|导致|拒绝|异常|不生效", comment)):
+                out.append((e["path"], "auto_create"))
+        elif PRE_ACTION_RE.search(comment) and not CONSEQUENCE_RE.search(comment):
+            out.append((e["path"], "action_only"))
+    return out
+
+
 def header_missing(text, name):
     """含地址类键但文件头没有「生产内外网独立」说明 → True。"""
     n, _ = address_findings(text, name)

@@ -142,6 +142,12 @@ deployment:
     # 不要手填；结构同 execution_policy.authorization_source（kind: project-policy）。
     authorization_source: null
 
+object_storage:
+  # 对象存储写入前默认确认桶存在，缺失时创建并缓存确认结果；只建桶、不改策略，默认私有。
+  # false = 用户关闭自动建桶，代码与文档的相关提示降为 INFO；读取走 aidp_config.py object-storage。
+  # 未配置 / null 默认 true；非法值标 invalid 并按 true 处理。改值：aidp_config.py set object_storage.auto_create_bucket true|false。
+  auto_create_bucket: true
+
 scheduler:
   # 7×24 操作系统调度（python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install）：
   # 开发、测试链路各一个用户级定时任务，另装独立 watchdog 巡检（默认 5m）；两链路互不阻塞。

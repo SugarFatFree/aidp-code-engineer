@@ -65,6 +65,8 @@ echo "✅ 目录骨架核验通过"
 
 > ★ **架构约束模板补齐**：若 `docs/architecture/{架构约束,技术选型,UI规范约束}.md` 不存在，按 `/sprint-init` 同款生成空模板骨架（动态填充），保证分步 init 与全量 init 等价、`/sprint-design` 阶段有架构约束可读。
 
+**逆向约束回检**：补齐的架构约束与 ADR 按 `{{AIDP_HOME}}/reference/来源标记与外部资源依赖.md` 区分现状/约束/决策；生成后运行 `python3 {{AIDP_HOME}}/scripts/check_constraint_provenance.py`。
+
 **Step 4.2：生成 memory/{version}/{user}/activeContext.md**
 
 初始状态：项目已初始化，等待 Sprint-001。

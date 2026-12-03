@@ -45,6 +45,8 @@ python3 {{AIDP_HOME}}/scripts/version_reverse.py --root . window --version {vers
 | 迭代回顾 | `docs/plans/{version}/反向整理-迭代回顾.md` | 按提交归并的任务清单与时间线（取窗口首尾提交日期），⛔ 不虚构 Sprint / 工时 |
 | 测试用例 | `docs/testing/{version}/反向整理-测试用例.md` | 据实现反推的用例表，列：编号 / 用例 / 依据 / **执行结果**；结果列只能是「未执行」或「待确认」 |
 
+**★ 只写「现状」，不把「代码没做的事」写成「禁止」**：据代码反推的文档里，逆向只写「现状」（「当前未实现 X」），「禁止 / 不得」类措辞须带 用户确认或规范的行内来源标记（决策还须 ADR 编号，格式按来源详规），无来源降级为「当前未实现」，⛔ 不进架构约束与 ADR；「应用会 / 不会自动做某事」须有 `〔来源：代码|测试 …〕` 依据；外部资源（桶 / 队列 / 目录 / 表与初始行 / 定时任务）另成「外部资源依赖表」，「资源必须预先存在」作待确认风险上浮用户（全文 `{{AIDP_HOME}}/reference/来源标记与外部资源依赖.md`）；生成后跑 `python3 {{AIDP_HOME}}/scripts/check_constraint_provenance.py`。
+
 文档第一段 = 上面的标注行。引用代码时用反引号包裹类名 / 路径（如 `UserService`、`code/backend/app/src/Foo.java`），这是 `check` 核对存在性的对象。
 
 ## R3：导航 README（新建历史版本目录时补）

@@ -1,6 +1,6 @@
 # 核心约定完整协议
 
-formal 进入正式流程时读取本文件及对应细则；light 只读 `{{AIDP_HOME}}/reference/light-entry.md` 与受影响的 rules，不自动加载本协议。编号 1–41 保持稳定，引用「约定 N」定位到下文主行及其详规。
+formal 进入正式流程时读取本文件及对应细则；light 只读 `{{AIDP_HOME}}/reference/light-entry.md` 与受影响的 rules，不自动加载本协议。编号 1–41 保持稳定，引用「约定 N」定位到下文主行及其详规。各条在 light 路径下有无机器检查（自动拦截 / 须主动调用 / 非 light 触发 / 仅靠自觉）见 `{{AIDP_HOME}}/reference/约定覆盖清单.md`。
 
 ## 核心约定（必须遵守）
 

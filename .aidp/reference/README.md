@@ -16,6 +16,7 @@
 | `约定细则-1.md` ~ `约定细则-5.md` | 核心约定 1–41 中「有外置细则」那些条的子项 / Why / 示例 | `core-conventions.md` |
 | `container-tools.md` | 容器工具以宿主用户运行（`docker_host_user.py`、`--check` 现有包装脚本、与入口护栏的关系） | 在项目里跑 `docker run/exec` 前 |
 | `light-entry.md` | light 任务精简入口：固定流程、`light_task.py` 用法、硬边界、何时再读 `light-context.md` | `/sprint-dev`、`/sprint-bugfix` 独立 light 路径、`light-context.md` 开头 |
+| `约定覆盖清单.md` | 核心约定 1–41 逐条的机器检查覆盖状态（自动拦截 / 须主动调用 / 非 light 触发 / 仅靠自觉），写明对应脚本与 hook | `core-conventions.md`、`light-entry.md`「动作 → 必读约定」 |
 | `review-evidence.md` | 已授权审查的报告结构、差量复用与等价证据 | `light-context.md` 的 review / full-cvl / equivalent-evidence 分支 |
 | `命令速查.md` | 各命令的完整实操示例、flag 组合、7×24 前置、AI 测试入口前置规则全文 | `task-routing.md`「常用命令速查」 |
 | `skills.md` | 各 SKILL 的详细用途 | `task-routing.md`「本项目使用的 Skills」 |

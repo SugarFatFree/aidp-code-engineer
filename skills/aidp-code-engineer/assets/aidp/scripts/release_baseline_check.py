@@ -24,7 +24,8 @@
   1. 结构完整性        两轨对称落位（根下不得散落 .sql / 配置项清单）+ 全量轨目录 / README.md · 建表说明.md · 配置说明.md 就位
                       + 仓库里的 nginx / compose / k8s 运行时文件在 全量/ 有同名份（⛔ 不只收后端，37.4-2）
   2. YAML 语法         全量配置每个 .yml 逐文件解析 + .md 内 ```yaml 代码块逐块解析
-  3. SQL 环境绑定物     schema 限定前缀 / TABLESPACE / STORAGE 命中数须为 0
+  3. SQL 环境绑定物     schema 限定前缀 / TABLESPACE / STORAGE 命中数须为 0；建表幂等判据按 `project.sql_dialect`
+                      可插拔（通用 `IF NOT EXISTS`；达梦 / Oracle 另认「先查 USER_TABLES 再 EXECUTE IMMEDIATE」）
   4. 密码明文          密码类键（password / passwd / pwd / secret-key …）与 URL userinfo、
                       HTTP Basic 里的口令须为示例值（注释声明「示例值」或值含 Example）。
                       ★ 按 `project.visibility`：public / 未选择 = ERROR；internal（团队内闭源，凭据允许带入
@@ -510,8 +511,60 @@ def check_runtime_files_presence(root, cfg_full, rep):
                  "环境只读取回现网那份；确无 nginx（如走其它网关 / 静态托管）就在 配置说明.md 写明（约定 37.4-2）")
 
 
-def check_sql_env_bound(sql_full, rep):
-    """3. SQL 环境绑定物残留（命中数须为 0）+ 建表幂等。"""
+# ── 建表幂等判据：按 project.sql_dialect 可插拔 ───────────────────────────────
+# 通用写法 `CREATE TABLE IF NOT EXISTS`；Oracle / 达梦没有该语法，惯用「先查 USER_TABLES 再 EXECUTE IMMEDIATE 建表」。
+# 方言 → 判据函数 (body, create_match) -> bool；新增方言用 `register_idempotency()`，未登记的方言回落通用判据。
+_IF_NOT_EXISTS_RE = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\b", re.I)
+_CREATE_TABLE_RE = re.compile(r"CREATE\s+TABLE\b", re.I)
+_CATALOG_GUARD_RE = re.compile(r"\b(?:USER|ALL|DBA)_(?:TABLES|OBJECTS|TAB_COLUMNS)\b", re.I)
+IDEMPOTENT_RULE_DESC = {
+    "default": "须写 CREATE TABLE IF NOT EXISTS",
+    "oracle-like": "IF NOT EXISTS，或先查 USER_TABLES/ALL_TABLES 再 EXECUTE IMMEDIATE 建表",
+}
+
+
+def _idem_default(body, match):
+    return bool(_IF_NOT_EXISTS_RE.match(body, match.start()))
+
+
+def _idem_oracle_like(body, match):
+    """IF NOT EXISTS，或同一 PL/SQL 块内先查目录视图（USER_TABLES 等）再建表（含 EXECUTE IMMEDIATE 内的 CREATE）。"""
+    if _idem_default(body, match):
+        return True
+    start = max((m.end() for m in re.finditer(r"(?m)^\s*/\s*$", body[:match.start()])), default=0)
+    region = body[start:match.start()]
+    return bool(_CATALOG_GUARD_RE.search(region) and re.search(r"\bIF\b|\bWHERE\s+NOT\s+EXISTS\b", region, re.I))
+
+
+_IDEMPOTENCY_RULES = {"default": _idem_default, "oracle-like": _idem_oracle_like}
+_DIALECT_FAMILIES = [
+    (re.compile(r"^(dm\d*|dameng.*|达梦.*|oracle.*|oceanbase.*)$", re.I), "oracle-like"),
+]
+
+
+def register_idempotency(family, rule, patterns=()):
+    """登记一种方言的建表幂等判据：rule(body, create_match)->bool；patterns 为 sql_dialect 的匹配正则。"""
+    _IDEMPOTENCY_RULES[family] = rule
+    for pattern in patterns:
+        _DIALECT_FAMILIES.append((re.compile(pattern, re.I), family))
+
+
+def _dialect_family(dialect):
+    for pattern, family in _DIALECT_FAMILIES:
+        if dialect and pattern.match(dialect.strip()):
+            return family
+    return "default"
+
+
+def create_table_idempotency(body, dialect=None):
+    """→ (CREATE TABLE 总数, 幂等数)；判据按方言族选取，未登记的方言回落通用 IF NOT EXISTS。"""
+    rule = _IDEMPOTENCY_RULES.get(_dialect_family(dialect), _idem_default)
+    matches = list(_CREATE_TABLE_RE.finditer(body))
+    return len(matches), sum(1 for m in matches if rule(body, m))
+
+
+def check_sql_env_bound(sql_full, rep, dialect=None):
+    """3. SQL 环境绑定物残留（命中数须为 0）+ 建表幂等（判据按 sql_dialect）。"""
     if not sql_full.is_dir():
         return
     files = sorted(sql_full.glob("*.sql"))
@@ -552,11 +605,11 @@ def check_sql_env_bound(sql_full, rep):
                           f"{f.name} 含{label} × {len(hits)} —— 全量轨是「从零建库」，"
                           f"迁移语句属增量轨；混进来后在空库上必然执行失败（要改的表还不存在），"
                           f"在老库上又会造成二次改动。两轨绝不叠加执行（约定 37）")
-        creates = re.findall(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?", body, re.I)
-        idem = re.findall(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS", body, re.I)
-        if creates and len(idem) < len(creates):
+        total, idem = create_table_idempotency(body, dialect)
+        if total and idem < total:
             rep.warn("SQL 环境绑定物",
-                     f"{f.name} 有 {len(creates)} 处 CREATE TABLE、仅 {len(idem)} 处带幂等判断 —— "
+                     f"{f.name} 有 {total} 处 CREATE TABLE、仅 {idem} 处带幂等判断（判据按 project.sql_dialect="
+                     f"{dialect or '通用'}：{IDEMPOTENT_RULE_DESC.get(_dialect_family(dialect), IDEMPOTENT_RULE_DESC['default'])}）—— "
                      f"约定 37 要求建表一律幂等（共享表重复执行才无害）")
 
 
@@ -981,6 +1034,12 @@ def check_ddl_comment_verified(root, ver_dir, version, rep):
     st = res.get("status")
     if st == "no-add-column":
         return                       # 本版不涉及改表结构，静默
+    if st == "baseline-missing":
+        # 依赖的 baseline 状态文件根本不存在（非 autopilot 项目 / 尚未建立）：无从核验实查记录，如实跳过，
+        # 不把原始异常（`[Errno 2] …`）当 ERROR；有该文件但缺实查记录才是 ERROR（见下）。
+        rep.note("DDL 注释实查", f"{res.get('detail')} —— 本项跳过：本版增量含 ADD COLUMN，请由基线采集器报告或人工"
+                                f"对 ALL_COL_COMMENTS / information_schema.COLUMNS 实查注释覆盖，并在 baseline 建立后补记录")
+        return
     if res.get("passed"):
         rep.note("DDL 注释实查", res.get("detail") or "已实查并落台账")
         return
@@ -1008,7 +1067,7 @@ def run(root, version):
                              f"改为 internal / public 或 null")
     sql_full, cfg_full = check_structure(ver_dir, rep)
     check_runtime_files_presence(root, cfg_full, rep)
-    check_sql_env_bound(sql_full, rep)
+    check_sql_env_bound(sql_full, rep, aidp_config.sql_dialect(str(root)))
     check_configs(cfg_full, rep)
     check_nonyaml_runtime_files(cfg_full, rep)
     check_increment_values(ver_dir, rep)

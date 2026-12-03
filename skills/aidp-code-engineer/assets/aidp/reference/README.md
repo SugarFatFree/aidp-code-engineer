@@ -24,6 +24,7 @@
 | `子Agent必读.md` | 项目级踩坑清单（**用户填充型**，见下）| `agents/frontend.md`·`agents/backend.md`、`/sprint-close` Step 5.1 |
 | `上游调用日志参考实现.md` | 约定 40 的拦截器骨架（traceId 配对 / 截断 / 脱敏 / 二进制降级）| `rules/code.md`·`rules/backend.md` 约定 40 |
 | `agent-tools.md` | Claude Code / Codex / DeepSeek Harness 的判定依据、记忆文件、SKILL / 命令 / 插件目录、工具名与定时循环对照 | 项目记忆文件「多 Agent 兼容」段、`agent_sync.py` 适配入口 |
+| `基线采集器生成规约.md` | 约定 37 全量基线「代码 × 真实环境」采集器的**生成规约**（脚手架不内置采集脚本：由 Agent 探测 pom/package 依赖、`project.sql_dialect`、配置中心后生成到项目 `scripts/baseline/`；全程只读 / 凭据来自环境 / 输出打码 / 逐项核对报告 / 可重跑，生成后过 `check_collector_readonly.py` 只读断言）| `约定细则-5.md` 37.6；`flows/version/release-4.md` Step 3.3.7.9 第 3 步 |
 | `部署操作约定.md` | 默认部署动作、部署文档时机与内容、SQL 台账精简口径（命令侧规则，不复制到下游 `docs/deployment/`）| `/version` 规划期与发布期集中校准、`docs/deployment/README.md` |
 | `SKILL编排层接入.md` | 版本规划四个子命令接入 SKILL「编排层调用协议」的命令端契约（入参来源 / 移交清单校验 / 打点落盘）| `/version`、`/sprint-requirements`、`/sprint-design`、`/sprint-plan`、`/sprint-selftest` |
 

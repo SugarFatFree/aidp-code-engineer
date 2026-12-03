@@ -132,6 +132,7 @@ run "test_delivery_boundaries.py（通知诊断与交付补偿保持报告不可
 run "cicd_watch.py --selftest（CICD 多提供方监听：脚本自带离线自测）" python3 .aidp/scripts/cicd_watch.py --selftest
 run "test_agent_sync.py（多 Agent 装配：agent_env / agent_sync）" python3 .aidp/scripts/tests/test_agent_sync.py
 run "test_guard_scripts.py（确定性护栏全套）" python3 .aidp/scripts/tests/test_guard_scripts.py
+run "test_collector_readonly.py（基线采集器只读断言：数据库仅 SELECT / 配置中心仅 GET / 打码与硬编码口令告警）" python3 .aidp/scripts/tests/test_collector_readonly.py
 run "test_release_gates.py（发布域：增量轨/只读采集/零残留总闸/推送状态）" python3 .aidp/scripts/tests/test_release_gates.py
 run "test_release_baseline_policy.py（发布基线策略：项目性质 visibility / 首版无增量轨 / 部署规则正文）" python3 .aidp/scripts/tests/test_release_baseline_policy.py
 run "test_report_immutability.py（测试链：单一信源/不可变锁/renderMode/3i 窗口）" python3 .aidp/scripts/tests/test_report_immutability.py

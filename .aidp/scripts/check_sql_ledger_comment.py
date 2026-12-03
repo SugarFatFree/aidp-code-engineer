@@ -41,8 +41,14 @@ def run(root, version):
     if not hashes:
         res.update(status="no-add-column", passed=True, detail="本版增量无新增列，本门不适用")
         return res
+    state_file = root / "memory/.sprint-autopilot-baseline.json"
+    if not state_file.is_file():
+        # 依赖文件不存在 ≠ 实查记录缺失：单列状态，调用方可据此降级为提示并说明跳过，而不是抛原始 OSError 文案
+        res.update(status="baseline-missing",
+                   detail="memory/.sprint-autopilot-baseline.json 不存在，无法核验本版新增列的实查记录")
+        return res
     try:
-        state = json.loads((root / "memory/.sprint-autopilot-baseline.json").read_text(encoding="utf-8"))
+        state = json.loads(state_file.read_text(encoding="utf-8"))
         entries = state.get("deployment_sql_checks", {}).get(version, [])
         if not isinstance(entries, list):
             raise ValueError("实查记录必须是数组")

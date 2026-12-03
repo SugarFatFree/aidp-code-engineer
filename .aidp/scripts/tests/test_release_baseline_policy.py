@@ -260,6 +260,77 @@ class UnattendedPendingChoiceTest(unittest.TestCase):
 REPO = SCRIPTS.parents[1]
 
 
+class SqlDialectIdempotencyTest(unittest.TestCase):
+    """A4：建表幂等判据按 project.sql_dialect 可插拔。"""
+
+    DM = ("DECLARE\n  v INT;\nBEGIN\n  SELECT COUNT(*) INTO v FROM USER_TABLES WHERE TABLE_NAME = 'T_DEMO';\n"
+          "  IF v = 0 THEN\n    EXECUTE IMMEDIATE 'CREATE TABLE T_DEMO (ID INT PRIMARY KEY)';\n  END IF;\nEND;\n/\n")
+
+    def make(self, dialect, sql):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = build_root(tmp.name, visibility="public")
+        text = "project:\n  name: demo\n  visibility: public\n" + (f"  sql_dialect: {dialect}\n" if dialect else "")
+        (root / "memory/aidp-config.yaml").write_text(text, encoding="utf-8")
+        (root / "docs/deployment/V0.1.0/sql/全量/01_建表.sql").write_text(sql, encoding="utf-8")
+        return run_check(root, "V0.1.0")
+
+    def idem_warns(self, out):
+        return [m for m in by(out, "warns", "SQL 环境绑定物") if "幂等" in m]
+
+    def test_dameng_catalog_guard_before_execute_immediate_counts_as_idempotent(self):
+        self.assertEqual(self.idem_warns(self.make("dameng", self.DM)), [])
+
+    def test_generic_dialect_still_requires_if_not_exists(self):
+        warns = self.idem_warns(self.make(None, self.DM))
+        self.assertTrue(warns and "IF NOT EXISTS" in warns[0], warns)
+        self.assertTrue(self.idem_warns(self.make("mysql", self.DM)))
+
+    def test_dameng_unguarded_create_is_still_reported(self):
+        warns = self.idem_warns(self.make("dm8", self.DM + "CREATE TABLE T_PLAIN (ID INT);\n"))
+        self.assertTrue(warns and "2 处 CREATE TABLE、仅 1 处" in warns[0], warns)
+
+    def test_new_dialects_can_be_registered(self):
+        import release_baseline_check as RB
+        body = "CREATE TABLE T (ID INT) -- guarded-by-tool\n"
+        self.assertEqual(RB.create_table_idempotency(body, "tool-db"), (1, 0))
+        RB.register_idempotency("tool-family", lambda b, m: "guarded-by-tool" in b, patterns=(r"^tool-db$",))
+        try:
+            self.assertEqual(RB.create_table_idempotency(body, "tool-db"), (1, 1))
+        finally:
+            RB._DIALECT_FAMILIES.pop()
+            RB._IDEMPOTENCY_RULES.pop("tool-family")
+
+
+class MissingBaselineStateTest(unittest.TestCase):
+    """A4：依赖的 baseline 状态文件缺失 → INFO 并说明跳过，不是 `[Errno 2]` 的 ERROR。"""
+
+    def run_with(self, state=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = build_root(tmp.name, incremental={"V0.1.0": True})
+        # 实查委派 check_sql_ledger_comment.py：项目里没有该脚本时本项本就静默跳过，这里必须装上才真走到判定
+        (root / ".aidp/scripts").mkdir(parents=True)
+        (root / ".aidp/scripts/check_sql_ledger_comment.py").write_bytes(
+            (SCRIPTS / "check_sql_ledger_comment.py").read_bytes())
+        if state is not None:
+            (root / "memory").mkdir(exist_ok=True)
+            (root / "memory/.sprint-autopilot-baseline.json").write_text(json.dumps(state), encoding="utf-8")
+        return run_check(root, "V0.1.0")
+
+    def test_missing_state_file_is_info_with_skip_explanation(self):
+        out = self.run_with()
+        self.assertEqual(by(out, "errors", "DDL 注释实查"), [])
+        notes = by(out, "notes", "DDL 注释实查")
+        self.assertTrue(notes and "不存在" in notes[0] and "跳过" in notes[0], notes)
+        self.assertFalse(any("Errno" in e["msg"] for e in out["errors"]), out["errors"])
+
+    def test_state_file_present_without_evidence_is_still_an_error(self):
+        out = self.run_with(state={"deployment_sql_checks": {}})
+        errors = by(out, "errors", "DDL 注释实查")
+        self.assertTrue(errors and "缺少唯一实查记录" in errors[0], errors)
+
+
 def _text(rel):
     return (REPO / rel).read_text(encoding="utf-8")
 

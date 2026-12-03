@@ -56,12 +56,10 @@
                       「片段，禁止整文件覆盖现网」且不得等同全量整份
  首个版本无增量轨，两项都不检查（INFO）。diff / 增量文件 / 清单草稿由 `config_increment.py` 确定性生成。
 
-## 地址类配置项专项（约定 37.4-11；恒 WARN，不受 config_increment_gate 影响）
+## 注释与文档单信源（约定 37.4-12；恒 WARN，保守判据）
 
- 16. 地址内外网标注    URL / 地址 / 端点类配置项的注释须含「内网」或「外网」字样（后端调用写内网，浏览器使用 / 跳转写外网）
- 17. 内外网文件头说明  含地址类配置项的文件头须有「研发、测试可同值，生产内外网独立、互不可达，必须分别填写」
- ⛔ 只检「是否标注」，不检「标得对不对」（取决于代码里的实际使用点）；只扫键值型应用配置（yml / yaml / properties，
- 全量与增量），nginx / compose / k8s 的 proxy_pass、root 等指令一律不扫、不误报（B3）。
+ 18. 配置注释单信源    某键上方的多行注释（≥2 行、去标点空白后 ≥30 字）被整段复制进版本部署目录的某份 .md 且该 .md 提到此键
+                      → WARN；单行 / 短注释、只引用键名、各写各的、全量与增量配置文件各带同一注释都不报（宁可漏报不要误报）
 
 ## 用法
 
@@ -1189,6 +1187,38 @@ def check_address_annotations(ver_dir, rep):
                      f"{label} 含地址类配置，但文件头缺统一说明 —— 文件头写一行「{ci.HEADER_SENTENCE}」")
 
 
+def check_comment_single_source(ver_dir, rep):
+    """18. 注释与文档只留一份信源（C1）——恒为 WARN，保守判据。
+
+    键的含义 / 取值 / 换环境是否必改只写在配置文件注释里；文档只写配置文件里没有的内容（文件去向、生效步骤、公共配置依赖、
+    导出源与剔除结论），引用某个键时指向文件、不复制值与解释。
+    判据（宁可漏报不要误报）：某键上方的**多行**注释（≥2 行、去标点空白后 ≥30 字）被整段搬进了版本部署目录里的某份 `.md`，
+    且该 `.md` 提到这个键。单行 / 短注释、只引用键名、各写各的解释都不报；
+    全量与增量两份配置文件各带同一注释是设计（增量沿用原注释），不算重复。
+    """
+    mds = {}
+    for md in sorted(ver_dir.rglob("*.md")):
+        try:
+            mds[md.relative_to(ver_dir).as_posix()] = md.read_text(encoding="utf-8")
+        except Exception:
+            continue
+    if not mds:
+        return
+    seen = set()
+    for label, p, rel in _kv_config_files(ver_dir):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        for key, md_name in ci.duplicate_explanations(text, rel, mds):
+            if (key, md_name) in seen:
+                continue
+            seen.add((key, md_name))
+            rep.warn("配置注释单信源",
+                     f"配置键 `{key}`（{label}）上方的多行解释被整段复制进了 {md_name} —— 键的含义 / 取值 / 换环境是否必改"
+                     f"只留在配置文件注释，文档改为指向该文件（只写文件去向、生效步骤、公共配置依赖、导出源与剔除结论）")
+
+
 def check_yaml_blocks_and_links(ver_dir, rep):
     """2（.md 内 yaml 代码块）+ 9（相对链接有效性）。"""
     for md in sorted(ver_dir.rglob("*.md")):
@@ -1363,6 +1393,7 @@ def run(root, version):
                                  f"改为 warn / error 或 null")
     check_config_increment(ver_dir, rep, gate["effective"])
     check_address_annotations(ver_dir, rep)
+    check_comment_single_source(ver_dir, rep)
     check_yaml_blocks_and_links(ver_dir, rep)
     check_ddl_comment_verified(root, ver_dir, version, rep)
     check_placeholder_residue(root, ver_dir, version, rep)

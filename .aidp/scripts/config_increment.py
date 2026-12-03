@@ -422,6 +422,35 @@ def header_missing(text, name):
     return n > 0 and HEADER_KEY not in header_comment(text)
 
 
+_STRIP_RE = re.compile(r"[\s#|*>`\-_,.;:，。；：、()（）\[\]「」『』\"'！!？?]+")
+
+
+def _squash(s):
+    return _STRIP_RE.sub("", s)
+
+
+def duplicate_explanations(config_text, config_name, md_texts, min_lines=2, min_chars=30):
+    """保守判据：某键上方的**多行**注释（≥2 行、去标点空白后 ≥30 字）被整段搬进了某份 .md（且该 .md 提到这个键）。
+
+    → [(键路径, md 名)]。单行 / 短注释、只引用键名、各写各的解释一律不报——宁可漏报不要误报。
+    """
+    _, entries = scan_kv(config_text, config_name)
+    hits = []
+    squashed = {n: _squash(t) for n, t in md_texts.items()}
+    for e in entries:
+        block = [c for c in e["comment_above"] if c]
+        if len(block) < min_lines:
+            continue
+        sig = _squash("".join(block))
+        if len(sig) < min_chars:
+            continue
+        leaf = e["path"].rsplit(".", 1)[-1]
+        for n, sq in squashed.items():
+            if sig in sq and leaf in md_texts[n]:
+                hits.append((e["path"], n))
+    return hits
+
+
 # ── CLI ─────────────────────────────────────────────────────────────────
 
 def _resolve(args):

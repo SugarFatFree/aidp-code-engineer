@@ -6,6 +6,7 @@ A（强度由 `release.config_increment_gate` 控制，缺省 WARN、显式 erro
   · A1 全量轨有差异的配置文件，`配置文件/增量/` 须有同名增量文件（清单不能代替）；
   · A2 增量文件键集合 = 两版全量键级 diff 的「新增 + 取值变化」；清单删除项 = diff 删除集合；
 B（恒 WARN）：B1 地址类配置项缺内外网标注、B2 含地址类配置的文件头缺统一说明、B3 nginx 等指令不误报；
+C（恒 WARN）：C1 配置键的多行解释被整段复制进文档（保守判据，带误报反例）。
 """
 import json
 import subprocess
@@ -424,6 +425,55 @@ class AddressAnnotationTest(Base):
         p = run_rbc(self.root, "V0.1.0")
         self.assertEqual([], by(p, "warns", "地址内外网标注"))
 
+
+# ───────────────────────── C：注释与文档单信源 ─────────────────────────
+
+CFG_COMMENTED = (
+    "# 研发、测试可同值，生产内外网独立、互不可达，必须分别填写\n"
+    "sso:\n"
+    "  # 内网地址：后端调用认证服务获取用户信息，生产环境必须改成内网域名。\n"
+    "  # 换环境必改；填错会导致全部登录请求失败。\n"
+    "  server-url: http://sso.inner:8080\n"
+)
+
+
+class SingleSourceTest(Base):
+    def run_with_doc(self, doc_text, cfg=CFG_COMMENTED, inc=None):
+        d = mk_version(self.root, "V0.1.0", {"app.yml": cfg}, inc=inc)
+        put(d / "配置文件/全量/配置说明.md", NOTE + doc_text)
+        return run_rbc(self.root, "V0.1.0")
+
+    def test_multiline_explanation_copied_into_doc_is_warned(self):
+        doc = ("\n## sso\n\n`sso.server-url`：内网地址：后端调用认证服务获取用户信息，生产环境必须改成内网域名。"
+               "换环境必改；填错会导致全部登录请求失败。\n")
+        p = self.run_with_doc(doc)
+        msgs = by(p, "warns", "配置注释单信源")
+        self.assertEqual(1, len(msgs), p["warns"])
+        self.assertIn("sso.server-url", msgs[0])
+        self.assertEqual([], by(p, "errors", "配置注释单信源"), "C 类恒为 WARN")
+
+    def test_doc_only_referencing_the_key_is_not_warned(self):
+        p = self.run_with_doc("\n`sso.server-url` 见 `app.yml` 注释，生效步骤：重启服务。\n")
+        self.assertEqual([], by(p, "warns", "配置注释单信源"))
+
+    def test_doc_with_its_own_wording_is_not_warned(self):
+        p = self.run_with_doc("\n`sso.server-url` 是认证服务地址。部署后执行健康检查确认可达。\n")
+        self.assertEqual([], by(p, "warns", "配置注释单信源"))
+
+    def test_single_line_or_short_comment_copy_is_not_warned(self):
+        cfg = "sso:\n  # 认证服务地址\n  server-url: http://sso.inner:8080\n"
+        p = self.run_with_doc("\n`sso.server-url`：认证服务地址\n", cfg=cfg)
+        self.assertEqual([], by(p, "warns", "配置注释单信源"))
+
+    def test_copied_comment_in_doc_that_never_mentions_the_key_is_not_warned(self):
+        doc = "\n后端调用认证服务获取用户信息，生产环境必须改成内网域名。换环境必改；填错会导致全部登录请求失败。\n"
+        p = self.run_with_doc(doc)
+        self.assertEqual([], by(p, "warns", "配置注释单信源"))
+
+    def test_same_comment_in_full_and_increment_config_files_is_by_design(self):
+        """增量文件沿用全量原注释是设计，不算「同一解释出现在两个文件」。"""
+        p = self.run_with_doc("\n见各配置文件。\n", inc={"app.yml": CFG_COMMENTED})
+        self.assertEqual([], by(p, "warns", "配置注释单信源"))
 
 
 if __name__ == "__main__":

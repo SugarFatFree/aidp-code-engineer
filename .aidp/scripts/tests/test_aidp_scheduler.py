@@ -1101,6 +1101,90 @@ def test_install_auto_renew_authorization():
             shutil.rmtree(home, ignore_errors=True)
 
 
+def test_install_records_authorization_before_enabling_and_rolls_back():
+    print("【install：先落授权再启用定时器；启用失败回退授权；deny 整体禁用必需工具时拒绝】")
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    def make_args(text, request_id, platform="systemd"):
+        return SimpleNamespace(agent="codex", platform=platform, dev_interval=None, test_interval=None,
+                               dry_run=False, authorization_text=text, authorization_request_id=request_id,
+                               auto_renew_budget=0)
+
+    # ① 顺序：启用命令执行时授权已在盘上
+    root, home = _mkproj(authorized=False), tempfile.mkdtemp()
+    try:
+        seen = []
+
+        def fake_run(argv):
+            if "enable" in argv:
+                seen.append(S.load_authorization(root))
+            return 0, ""
+
+        with patch.dict(os.environ, HOME=home), patch.object(S, "install_preflight", return_value=([], [])), \
+                patch.object(S, "_run", side_effect=fake_run):
+            rc, res = S.do_install(root, make_args("请持续运行 autopilot", "order-1"))
+        check("① 启用定时器时授权已落盘（先授权、后启用）", rc == 0 and seen and all(x is not None for x in seen))
+        check("① 成功后授权回显在结果里", bool(res.get("authorization")))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
+
+    # ② 授权写不进去 → 根本不启用
+    root, home = _mkproj(authorized=False), tempfile.mkdtemp()
+    try:
+        with patch.dict(os.environ, HOME=home), patch.object(S, "install_preflight", return_value=([], [])), \
+                patch.object(S, "_run", return_value=(0, "")) as run, \
+                patch.object(S, "record_authorization", side_effect=OSError("disk full")):
+            rc, res = S.do_install(root, make_args("请持续运行 autopilot", "fail-1"))
+        check("② 授权记录失败 → rc=2 且一条启用命令都没执行", rc == 2 and "disk full" in res.get("error", "")
+              and run.call_count == 0)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
+
+    # ③ 启用失败：新装 → 授权文件不留；重装 → 授权回到旧值
+    root, home = _mkproj(authorized=False), tempfile.mkdtemp()
+    try:
+        with patch.dict(os.environ, HOME=home), patch.object(S, "install_preflight", return_value=([], [])):
+            with patch.object(S, "_run", return_value=(1, "boom")):
+                rc, res = S.do_install(root, make_args("请持续运行 autopilot", "new-1"))
+            check("③ 新装启用失败 → rc=2，授权不残留", rc == 2 and S.load_authorization(root) is None
+                  and "authorization" not in res)
+            with patch.object(S, "_run", return_value=(0, "")):
+                rc, _ = S.do_install(root, make_args("请持续运行 autopilot", "old-1"))
+            old = S.load_authorization(root)
+            check("③ 之后成功安装 → 记录旧授权", rc == 0 and old and old["install_request_id"] == "old-1")
+            with patch.object(S, "_run", return_value=(1, "boom")):
+                rc, res = S.do_install(root, make_args("改成另一句持续运行原话", "new-2"))
+            check("③ 重装启用失败 → rc=2，授权回到安装前的旧值", rc == 2 and S.load_authorization(root) == old)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
+
+    # ④ deny 整体禁用必需工具 → 拒绝；仅缺 allow → 仍 WARN 照装（不能证明必然卡住）
+    root, home = _mkproj(), tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(root, ".claude"), exist_ok=True)
+        settings = os.path.join(root, ".claude", "settings.json")
+        for deny, expect_refuse in ((["Bash"], True), (["Skill(*)"], True), (["Bash(rm:*)"], False), ([], False)):
+            with open(settings, "w", encoding="utf-8") as fh:
+                json.dump({"permissions": {"allow": ["Bash", "Agent", "Skill"], "deny": deny}}, fh)
+            r = _sched(["install", "--platform", "cron", "--dry-run", "--json", "--agent", "claude"], root, home)
+            res = json.loads(r.stdout or "{}")
+            check(f"④ deny={deny} → {'拒绝' if expect_refuse else '不拒绝'}",
+                  (r.returncode == 2 and "permissions.deny" in (res.get("error") or "")) if expect_refuse
+                  else "permissions.deny" not in (res.get("error") or ""))
+        os.remove(settings)
+        r = _sched(["install", "--platform", "cron", "--dry-run", "--json", "--agent", "claude"], root, home)
+        res = json.loads(r.stdout or "{}")
+        check("④ 只是没配 allow → 仍只 WARN（可能由更宽权限模式或托管策略补上）", r.returncode == 0
+              and any("permissions.allow" in w for w in res.get("warnings") or []))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def test_authorization_not_needed_with_existing_persistent_root():
     print("【已有根带持续来源时不再供给来源（避免每 tick 修订授权）】")
     import entry_context as E
@@ -1434,6 +1518,7 @@ if __name__ == "__main__":
     test_headless_autopilot_authorization()
     test_install_records_user_instruction()
     test_install_auto_renew_authorization()
+    test_install_records_authorization_before_enabling_and_rolls_back()
     test_authorization_not_needed_with_existing_persistent_root()
     test_authorization_take()
     test_baseline_epoch()

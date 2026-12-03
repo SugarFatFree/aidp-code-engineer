@@ -445,8 +445,8 @@ def resolve_intervals(root, a):
 CLAUDE_REQUIRED_ALLOW = ("Bash", "Agent", "Skill")
 
 
-def _claude_allow_gaps(root):
-    """`.claude/settings.json` 的 permissions.allow 未覆盖的必需工具（读不到配置视为全缺）。"""
+def _claude_permission_rules(root):
+    """用户级 + 项目级 settings 里的 (allow, deny) 规则；读不到的文件当空。"""
     allow, deny = [], []
     for path in (os.path.expanduser("~/.claude/settings.json"),
                  os.path.join(root, ".claude", "settings.json"),
@@ -458,9 +458,26 @@ def _claude_allow_gaps(root):
             deny.extend(permissions.get("deny") or [])
         except (OSError, ValueError, AttributeError, TypeError):
             continue
+    return allow, deny
+
+
+def _claude_allow_gaps(root):
+    """`.claude/settings.json` 的 permissions.allow 未覆盖的必需工具（读不到配置视为全缺）。"""
+    allow, deny = _claude_permission_rules(root)
     # 细粒度规则不证明整轮可执行（Bash(python3:*) 不能覆盖 git/curl）；仍提示人工核验。
     return [t for t in CLAUDE_REQUIRED_ALLOW if t not in allow
             or any(isinstance(x, str) and (x == t or x.startswith(t + "(")) for x in deny)]
+
+
+def _claude_denied_tools(root):
+    """被 permissions.deny **整体**禁用的必需工具（`Bash` / `Bash(*)` 这类）。
+
+    与 allow 缺口不同，这是确定性证据：deny 优先于 allow，且在 bypass 权限模式下同样生效，
+    无头 tick 一调用该工具就被拒、整轮零进展。allow 缺口则可能由更宽的权限模式或托管策略补上，只能 WARN。
+    """
+    _allow, deny = _claude_permission_rules(root)
+    whole = lambda rule, tool: isinstance(rule, str) and rule.strip() in (tool, tool + "(*)", tool + "(:*)")  # noqa: E731
+    return [t for t in CLAUDE_REQUIRED_ALLOW if any(whole(x, t) for x in deny)]
 
 
 def _env_file_has(key):
@@ -518,6 +535,11 @@ def install_preflight(root, agent, plat):
         errors.append("Agent=dsh 没有内置的非交互执行命令：请先在 memory/aidp-config.yaml 的 "
                       "scheduler.exec.dsh 配置（{prompt} 为占位符），否则每轮 agent_loop 都会 exit 2")
     if eff == "claude":
+        denied = _claude_denied_tools(root)
+        if denied:
+            errors.append(f"permissions.deny 整体禁用了 {'/'.join(denied)}：deny 优先于 allow 且 bypass 模式下同样生效，"
+                          "无人值守 tick 必被拒绝、整轮零进展（rc=0 也不会被记账）。请先由用户解除该 deny 再安装；"
+                          "仅「未配置 allow」不在此列，那只给 WARN")
         gaps = _claude_allow_gaps(root)
         if gaps:
             warns.append(f"permissions.allow 尚不能确认覆盖 {'/'.join(gaps)}（含用户级与项目级配置）："
@@ -612,6 +634,53 @@ def do_install(root, a):
     if a.dry_run:
         return 0, res
     from baseline_edit import LockedBaseline
+    # ★ 先落授权、再启用定时器：启用后第一轮 tick 就可能触发，授权晚于启用会让那一轮以 UNVERIFIED 告警停下；
+    #   而「已启用却记不下授权」更糟（每轮都无来源）。授权写不进去就根本不启用；启用失败则把授权回退到安装前状态，
+    #   不留下「没装上调度、授权文件却已更新」的半成品（卸载即撤销，同口径）。
+    auth_snapshot, installed = None, False
+    if auth_text:
+        auth_snapshot = _authorization_snapshot(root)
+        try:
+            res["authorization"] = record_authorization(root, auth_text, request_id, auto_renew=auto_renew)
+        except (ValueError, OSError) as exc:
+            res["error"] = str(exc)
+            return 2, res
+    try:
+        rc = _activate_schedule(root, plat, intervals, res, LockedBaseline)
+        installed = rc == 0
+    finally:
+        if auth_text and not installed:
+            _authorization_restore(root, auth_snapshot)
+            res.pop("authorization", None)
+    return rc, res
+
+
+def _authorization_snapshot(root):
+    """装配前的授权文件原始字节（不存在 → None），供启用失败时回退。"""
+    try:
+        with open(os.path.join(root, AUTHORIZATION_STATE_REL), "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def _authorization_restore(root, snapshot):
+    path = os.path.join(root, AUTHORIZATION_STATE_REL)
+    try:
+        if snapshot is None:
+            if os.path.exists(path):
+                os.remove(path)
+        else:
+            tmp = path + ".restore"
+            with open(tmp, "wb") as fh:
+                fh.write(snapshot)
+            os.replace(tmp, path)
+    except OSError:
+        pass  # 回退失败只会留下一份用户确实给出过的授权，不放宽任何权限；装配错误本身已报告。
+
+
+def _activate_schedule(root, plat, intervals, res, LockedBaseline):
+    """写单元 / crontab 并启用；成功 0，失败 2（错误写入 res["error"]）。"""
     # 装配与记录共用一把锁，避免并发重装把较早的周期覆盖到较晚的任务上。
     # 只有全部成功才写回；dry-run / schtasks 仅输出命令均不会进入此处。
     with LockedBaseline(os.path.join(root, INSTALLATION_STATE_REL), write=True) as locked:
@@ -623,7 +692,7 @@ def do_install(root, a):
             rc, err = _write_crontab(keep + res["cron_lines"])
             if rc != 0:
                 res["error"] = f"crontab 写入失败：{err.strip()[:200]}"
-                return 2, res
+                return 2
         else:
             for p, body in res["files"].items():
                 os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -633,17 +702,11 @@ def do_install(root, a):
                 rc, out = _run(argv)
                 if rc != 0:
                     res["error"] = f"{' '.join(argv)} 失败（rc={rc}）：{out.strip()[:200]}"
-                    return 2, res
+                    return 2
         locked.data = {"platform": plat, "intervals": intervals,
                        "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         locked.write = True
-    if auth_text:
-        try:
-            res["authorization"] = record_authorization(root, auth_text, request_id, auto_renew=auto_renew)
-        except (ValueError, OSError) as exc:
-            res["error"] = str(exc)
-            return 2, res
-    return 0, res
+    return 0
 
 
 def _check_install_authorization(text, request_id, auto_renew, previous=None):

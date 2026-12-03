@@ -503,6 +503,95 @@ def test_pending_cicd():
         check("advisory 不进入欠账清单", "cicd-push-pending" not in G.debt_items({"pending_cicd": r}))
 
 
+# ── B3：纯重命名/移动与反向整理文档不误报「绕过约定 22」 ──
+def _renamed_repo(d):
+    _init_repo(d)
+    mkfile(os.path.join(d, "README.md"))
+    mkfile(os.path.join(d, "code/backend/app/pom.xml"), "<project/>\n")
+    mkfile(os.path.join(d, "code/backend/app/src/main/java/A.java"), "class A { int a; }\n")
+    mkfile(os.path.join(d, "code/backend/app/src/main/java/C.java"), "class C { int c; }\n")
+    mkfile(os.path.join(d, "docs/deployment/V0.1.0/配置文件/全量/app.yml"), "a: 1\n")
+    mkfile(os.path.join(d, "docs/design/detail/V0.1.0/01_详细设计.md"), "# 设计\n")
+    _git(d, "add", "-A")
+    _git(d, "commit", "-qm", "init")
+
+
+def test_pure_rename_and_reverse_doc_exempt():
+    print("【B3：纯重命名/移动、反向整理文档不误报约定 22 绕过】")
+    old, new = "code/backend/app/src/main/java/A.java", "code/backend/app/src/main/java/x/A.java"
+    with tempfile.TemporaryDirectory() as d:
+        _renamed_repo(d)
+        os.makedirs(os.path.join(d, "code/backend/app/src/main/java/x"))
+        _git(d, "mv", old, new)
+        r = CCM.classify_commit_change(d)
+        check("classify：git mv 纯重命名 → 不计正式代码改动、不触发监听",
+              r["has_formal_code_change"] is False and r["cicd_should_watch"] is False
+              and r["pure_renames"] == [{"from": old, "to": new}] and r["classification_error"] is False)
+        import classify_push as CP
+        check("classify_push schema 接受 pure_renames 可选键", CP.validate_payload(r)[0] is True)
+        cp = subprocess.run([sys.executable, os.path.join(os.path.dirname(GATE), "classify_push.py"),
+                             "--root", d, "--json"], capture_output=True, text=True)
+        check("classify_push：纯重命名 → skip 且无 error",
+              json.loads(cp.stdout).get("decision") == "skip" and json.loads(cp.stdout).get("error") is False)
+        por = _git(d, "status", "--porcelain", "--untracked-files=all").stdout
+        r = G.suspected_cascade_bypass(por + " M docs/design/detail/V0.1.0/01_详细设计.md\n", root=d)
+        check("commit_gate：纯重命名 + 改规划文档 → 不报绕过，且披露豁免文件",
+              r["suspected"] is False and r["pure_move_count"] == 1 and r["pure_move_files"] == [new])
+        mkfile(os.path.join(d, "docs/design/detail/V0.1.0/01_详细设计.md"), "# 设计 改\n")
+        cp, info = _run_gate(d, "--quiet")
+        check("CLI：纯重命名 + 改规划文档 → 不报绕过、提示「无语义变更」",
+              "cascade-bypass" not in info.get("debts", []) and "无语义变更" in cp.stderr)
+        _git(d, "checkout", "--", "docs/design/detail/V0.1.0/01_详细设计.md")
+        # 改了内容的重命名不豁免
+        mkfile(os.path.join(d, new), "class A { int a; int b; }\n")
+        por = _git(d, "status", "--porcelain", "--untracked-files=all").stdout
+        r = G.suspected_cascade_bypass(por + " M docs/design/detail/V0.1.0/01_详细设计.md\n", root=d)
+        check("★ 重命名同时改了内容 → 仍计正式代码，照常报绕过",
+              r["suspected"] is True and r["pure_move_count"] == 0)
+        _git(d, "add", "-A")
+        r = CCM.classify_commit_change(d)
+        check("classify：改了内容的重命名（相似度<100%）→ 仍是正式代码改动",
+              r["has_formal_code_change"] is True and r["pure_renames"] == [])
+    with tempfile.TemporaryDirectory() as d:
+        _renamed_repo(d)
+        # 未暂存的 mv：D + ?? 以 blob 一致判纯移动
+        os.makedirs(os.path.join(d, "code/backend/app/src/main/java/y"))
+        os.rename(os.path.join(d, "code/backend/app/src/main/java/C.java"),
+                  os.path.join(d, "code/backend/app/src/main/java/y/C.java"))
+        por = _git(d, "status", "--porcelain", "--untracked-files=all").stdout
+        r = G.suspected_cascade_bypass(por + " M docs/design/detail/V0.1.0/01_详细设计.md\n", root=d)
+        check("commit_gate：未暂存 mv（D+??，blob 相同）按纯移动豁免",
+              r["suspected"] is False and r["pure_move_files"] == ["code/backend/app/src/main/java/y/C.java"])
+        mkfile(os.path.join(d, "code/backend/app/src/main/java/y/C.java"), "class C { int changed; }\n")
+        por = _git(d, "status", "--porcelain", "--untracked-files=all").stdout
+        r = G.suspected_cascade_bypass(por + " M docs/design/detail/V0.1.0/01_详细设计.md\n", root=d)
+        check("★ 未暂存 mv 后内容变了 → 不豁免", r["suspected"] is True and r["pure_move_count"] == 0)
+    with tempfile.TemporaryDirectory() as d:
+        _renamed_repo(d)
+        cfg_old = "docs/deployment/V0.1.0/配置文件/全量/app.yml"
+        cfg_new = "docs/deployment/V0.1.0/配置文件/全量/conf/app.yml"
+        os.makedirs(os.path.join(d, os.path.dirname(cfg_new)))
+        _git(d, "mv", cfg_old, cfg_new)
+        r = CCM.classify_commit_change(d)
+        check("★ 部署配置的纯移动仍属保守类 → 照常监听（fail-closed 不放宽）",
+              r["has_formal_code_change"] is True and r["pure_renames"] == []
+              and cfg_new in r["conservative_files"])
+    with tempfile.TemporaryDirectory() as d:
+        _renamed_repo(d)
+        mkfile(os.path.join(d, "code/backend/app/src/main/java/A.java"), "class A { int a; int z; }\n")
+        doc = "docs/design/detail/V0.1.0/02_反向.md"
+        mkfile(os.path.join(d, doc), "> 据代码与提交历史反向整理，非规划期产物\n\n# 内容\n")
+        por = _git(d, "status", "--porcelain", "--untracked-files=all").stdout
+        r = G.suspected_cascade_bypass(por, root=d)
+        check("反向整理文档不算上游规划产物 → 代码 + 反向文档不报绕过",
+              r["suspected"] is False and r["reverse_doc_files"] == [doc] and r["planning_count"] == 0)
+        mkfile(os.path.join(d, doc), "# 普通规划文档\n")
+        por = _git(d, "status", "--porcelain", "--untracked-files=all").stdout
+        r = G.suspected_cascade_bypass(por, root=d)
+        check("★ 无标注的同路径文档仍计规划产物 → 照常报绕过",
+              r["suspected"] is True and r["reverse_doc_count"] == 0)
+
+
 # ── classify_commit_change / classify_push ──
 def test_classify_commit_change():
     print("【classify_commit_change 正式代码变更分类】")
@@ -569,7 +658,7 @@ def test_classify_commit_change():
     check("输出字段完整且无多余字段",
           set(r) == {"has_formal_code_change", "changed_files", "formal_code_files",
                      "non_formal_files", "cicd_should_watch", "skip_reason",
-                     "classification_error", "source_roots", "conservative_files"})
+                     "classification_error", "source_roots", "conservative_files", "pure_renames"})
     with tempfile.TemporaryDirectory() as d:
         mkfile(os.path.join(d, "package.json"), "{}\n")
         mkfile(os.path.join(d, "mystery/package.json"), "{}\n")
@@ -1283,6 +1372,7 @@ def main():
     test_pending_cicd()
     test_ledger_forms()
     test_classify_commit_change()
+    test_pure_rename_and_reverse_doc_exempt()
     test_classify_push_flow()
     test_classify_conservative_and_readonly()
     test_plain_flow_leaves_tree_untouched()

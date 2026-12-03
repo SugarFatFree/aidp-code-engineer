@@ -482,6 +482,8 @@ _PLANNING_DIRS = ("docs/requirements/", "docs/design/", "docs/plans/", "docs/tes
 # ★ 增量册基名集合（四族）——`suspected_cascade_bypass` 的③用它判"动没动册子"。
 _LEDGER_BASENAMES = frozenset(n for _f, _b, _s, n in CASCADE_FAMILIES)
 
+_REVERSE_DOC_MARK = "反向整理"
+
 # 结构性新增信号：只认「新增行」里最无歧义的三类（约定 22 第一/二类触发的确定性子集）。
 # ⛔ 刻意不认「改了某个方法体」这类——那需要语义判断，误报会让这道门当天被关掉。
 _STRUCT_PATTERNS = (
@@ -513,6 +515,63 @@ def _added_structural_signals(code_files, root=None):
     return out
 
 
+def pure_move_paths(porcelain: str, root=None) -> dict:
+    """待提交改动里「纯重命名/移动」的目的路径 → 来源路径（内容一字未改，无语义变更）。
+
+    两类证据（都只读 git）：① 暂存区 `R100`（`git mv` / 已 `add` 的移动，`-M100%` 保证内容相同）且工作区无新改动；
+    ② 未暂存的 `D` + `??`/`A` 配对，且新文件 blob 与 HEAD 中被删文件 blob 相同。
+    相似度不足 100% 的重命名不豁免（仍按改动计入）；取不到 git 事实时返回空（不臆测，保守按改动计）。
+    """
+    if not root:
+        return {}
+    rows = []
+    for line in porcelain.splitlines():
+        if len(line) < 4:
+            continue
+        xy, rest = line[:2], line[3:]
+        src = None
+        if " -> " in rest:
+            src, rest = rest.split(" -> ", 1)
+            src = _unquote_path(src)
+        rows.append((xy, src, _unquote_path(rest)))
+    moved = {}
+    staged = [(src, dest) for xy, src, dest in rows if xy == "R " and src]
+    if staged:
+        out, rc = _git(root, "diff", "--cached", "--raw", "-z", "-M100%", strip=False)
+        if rc == 0:
+            from classify_commit_change import _parse_raw
+            exact = {new: old for old, new in _parse_raw(out.encode("utf-8", "surrogateescape"))[2]}
+            for src, dest in staged:
+                if exact.get(dest) == src:
+                    moved[dest] = src
+    deleted = [dest for xy, src, dest in rows if "D" in xy and not src]
+    added = [dest for xy, src, dest in rows if xy in ("??", "A ") and not src]
+    if deleted and added and len(deleted) <= 200 and len(added) <= 200:
+        tree, rc = _git(root, "ls-tree", "-r", "-z", "HEAD", "--", *deleted, strip=False)
+        old_oid = {}
+        if rc == 0:
+            for entry in tree.split("\0"):
+                meta, _, name = entry.partition("\t")
+                fields = meta.split()
+                if len(fields) == 3 and name:
+                    old_oid.setdefault(fields[2], []).append(name)
+        if old_oid:
+            for path in added:
+                oid, rc = _git(root, "hash-object", "--", path)
+                if rc == 0 and old_oid.get(oid):
+                    moved[path] = old_oid[oid].pop(0)
+    return moved
+
+
+def is_reverse_organized_doc(root, rel: str) -> bool:
+    """文档头部带「反向整理」标注（据代码与提交历史整理的非规划期产物）→ 不算上游规划产物。"""
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
+            return _REVERSE_DOC_MARK in fh.read(4096)
+    except OSError:
+        return False
+
+
 def suspected_cascade_bypass(porcelain: str, root=None) -> dict:
     """约定 22「攒批被整段绕过」的**反向可检测性**判据（确定性、零语义判断）。
 
@@ -528,17 +587,28 @@ def suspected_cascade_bypass(porcelain: str, root=None) -> dict:
     合法例外 = 显式 `--cascade-now`（调用方传入即抑制本判据）。
     """
     paths = [p for p in _porcelain_paths(porcelain) if not _is_scaffold_contract(p)]
+    moves = pure_move_paths(porcelain, root)          # 纯重命名/移动：无语义变更，不计正式代码
+    move_sources = set(moves.values())                # 未暂存的移动里，被删的旧路径也单独出现在 porcelain
     code_hits, plan_hits, ledger_touched = [], [], False
+    pure_moves, reverse_docs = [], []
     for p in paths:
         q = p.replace("\\", "/")
         if os.path.basename(q) in _LEDGER_BASENAMES:
             ledger_touched = True
             continue
         if _is_business_code(q):
+            if p in moves:
+                pure_moves.append(q)
+                continue
+            if p in move_sources:
+                continue
             code_hits.append(q)
         elif any(q.startswith(d) for d in _PLANNING_DIRS):
             # ★ 必须有 `{version}` 这一段：`docs/plans/README.md` 只有两段、不是迭代产物。
             if len(q.split("/")) >= 4:
+                if root and is_reverse_organized_doc(root, q):
+                    reverse_docs.append(q)        # 反向整理文档：据代码事后整理，不是绕过台账改规划
+                    continue
                 plan_hits.append(q)
     hit = bool(code_hits) and bool(plan_hits) and not ledger_touched
 
@@ -562,6 +632,10 @@ def suspected_cascade_bypass(porcelain: str, root=None) -> dict:
         "code_count": len(code_hits),
         "planning_count": len(plan_hits),
         "ledger_touched": ledger_touched,
+        "pure_move_files": sorted(pure_moves)[:5],
+        "pure_move_count": len(pure_moves),
+        "reverse_doc_files": sorted(reverse_docs)[:5],
+        "reverse_doc_count": len(reverse_docs),
     }
 
 
@@ -983,6 +1057,13 @@ def _print_obligations(info: dict) -> None:
                          % json.dumps(allocation.get("errors", []), ensure_ascii=False))
     casc = info.get("pending_cascade") or {}
     byp = info.get("suspected_cascade_bypass") or {}
+    if byp.get("pure_move_count") or byp.get("reverse_doc_count"):
+        sys.stderr.write(
+            "ℹ️ 无语义变更（已豁免约定 22 绕过判据，无需记台账）："
+            f"纯重命名/移动 {byp.get('pure_move_count', 0)} 个"
+            f"（{', '.join(byp.get('pure_move_files') or []) or '-'}）；"
+            f"反向整理文档 {byp.get('reverse_doc_count', 0)} 份"
+            f"（{', '.join(byp.get('reverse_doc_files') or []) or '-'}）。\n")
     if byp.get("suspected"):
         if byp.get("shape") == "结构性新增零台账":
             sys.stderr.write(
@@ -998,7 +1079,8 @@ def _print_obligations(info: dict) -> None:
                 f"{byp.get('planning_count')} 份上游规划产物，但四族增量册（及存量台账）均无对应改动。\n"
                 f"   代码：{', '.join(byp.get('code_files') or []) or '-'}\n"
                 f"   规划：{', '.join(byp.get('planning_files') or []) or '-'}\n"
-                "   → 合规路径 = **先记台账**（一行一条），由收口点批量级联；确要当场级联请显式\n"
+                "   → 需先记台账（本次含**有语义的代码/规划改动**；纯重命名与反向整理文档已被豁免、不在其列）：\n"
+                "     合规路径 = **先记台账**（一行一条），由收口点批量级联；确要当场级联请显式\n"
                 "     `--cascade-now`。⛔ 作用域 = **变更事实、与命令入口无关**：裸对话路径\n"
                 "     （口述→直接改码→直接提交）同样必须先记台账。\n")
 

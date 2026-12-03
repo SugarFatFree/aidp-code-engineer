@@ -934,6 +934,7 @@ M2 从未执行且无任何告警**（不报错、不重试、结论是"成功"�
 ## classify_commit_change.py / classify_push.py — 正式代码变更分类与 push 分流（约定 31.5）
 
 `classify_commit_change.py` 判定一批改动里是否含**正式代码**（`code/**`、`web/**`、`server/**`、`src/**` 及各布局入口/锁文件）；保守类一律按正式变更：git 子模块指针（gitlink）变更、嵌套 `.git` 子仓内的改动、源码根下的配置类文件及 `docs/deployment` 内实际 SQL、配置资产（`.yml/.xml/.properties/.sql/.env` 等，列在输出 `conservative_files`；操作说明和报告仍属文档）。纯只读，不写任何文件。
+**纯重命名/移动不计正式代码**：`git diff -M100%` 识别内容一字未改的移动（`R100`），两端都能确定归类（普通源码/非正式）时不计入正式代码改动并列入输出 `pure_renames`；落在保守类（部署配置、子模块、源码根配置）或布局不明的移动仍 fail-closed；相似度不足 100% 的重命名照常按改动计。`commit_gate.py` 的「疑似绕过约定 22」同口径豁免纯重命名/移动（暂存 `R100`，或未暂存 `D`+`??` 且 blob 一致），并豁免头部带「反向整理」标注的 `docs/{requirements,design,plans,testing}/{version}/` 文档；豁免后输出「无语义变更」提示，与「需先记台账」的告警分开。
 用法：`python3 {{AIDP_HOME}}/scripts/classify_commit_change.py --root . [--base-ref <ref>] [--head <ref>] --json`；`--base-ref ""` 按未提供处理；只给 `--head` = 该提交相对其首个父提交（根提交相对空树）；都不给 = 工作区相对 HEAD。
 `classify_push.py` = 上者的**纯只读**推送分流，**不写 baseline、不写任何文件**：`python3 {{AIDP_HOME}}/scripts/classify_push.py --root . [--base-ref <ref>] [--head <ref>] [--json]`，stdout 恒为一个 JSON：`{"decision":"watch|skip","paths":{changed_files,formal_code_files,non_formal_files,conservative_files,source_roots},"reason":…,"error":bool}`，退出码 0（非 git 根为 3）。分类缺失/出错 → `decision=watch,error=true`（**fail-closed**）。旧的 `--version/--build/--standalone/--baseline/--record-terminal` 已删除（传入即 argparse 报错）。仅在 CICD 已启用（`aidp_config.py cicd-enabled`）时才需要它；未启用时推送只有 `git push`。⛔ 不得反过来用远端流水线状态反推分类。
 

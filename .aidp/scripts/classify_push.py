@@ -39,13 +39,19 @@ REQUIRED_KEYS = {
     "source_roots",
     "conservative_files",
 }
-ALLOWED_KEYS = REQUIRED_KEYS
+# 可选键：pure_renames = 内容未变的纯重命名/移动 [{"from","to"}]（已不计入正式代码改动，仅供展示）
+ALLOWED_KEYS = REQUIRED_KEYS | {"pure_renames"}
 PATH_KEYS = ("changed_files", "formal_code_files", "non_formal_files", "conservative_files", "source_roots")
 
 
 def validate_payload(payload: object) -> tuple[bool, str]:
-    if not isinstance(payload, dict) or set(payload) != ALLOWED_KEYS:
+    if not isinstance(payload, dict) or not (REQUIRED_KEYS <= set(payload) <= ALLOWED_KEYS):
         return False, "classifier JSON schema has missing or unknown fields"
+    renames = payload.get("pure_renames", [])
+    if not isinstance(renames, list) or any(
+            not isinstance(item, dict) or set(item) != {"from", "to"}
+            or not all(isinstance(item[k], str) and item[k] for k in ("from", "to")) for item in renames):
+        return False, "classifier JSON schema has invalid pure_renames"
     bool_keys = ("has_formal_code_change", "cicd_should_watch", "classification_error")
     if any(not isinstance(payload.get(key), bool) for key in bool_keys):
         return False, "classifier JSON schema has invalid boolean fields"

@@ -81,28 +81,43 @@ def _empty_tree(root: str) -> str:
     return (out or b"").decode().strip() or "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
-def _parse_raw(blob: bytes) -> tuple[List[str], Set[str]]:
-    """解析 `git diff --raw -z --no-renames`：返回 (路径, 其中的 gitlink 路径)。"""
+def _parse_raw(blob: bytes) -> tuple[List[str], Set[str], List[tuple[str, str]]]:
+    """解析 `git diff --raw -z -M100%`：返回 (路径, 其中的 gitlink 路径, 纯重命名 [(旧, 新)])。
+
+    `-M100%` 只把内容完全一致的移动识别为 `R100`（相似度不足 100% 仍拆成删除 + 新增，照常按改动计入）；
+    重命名条目在 `-z` 下带两个路径（旧、新），两端都计入路径集合。
+    """
     tokens = blob.split(b"\0")
     paths: List[str] = []
     gitlinks: Set[str] = set()
+    renames: List[tuple[str, str]] = []
     k = 0
-    while k + 1 < len(tokens):
+    while k < len(tokens):
         meta = tokens[k].decode("utf-8", "replace")
-        path = _norm(os.fsdecode(tokens[k + 1]))
-        k += 2
         if not meta.startswith(":"):
+            k += 1
             continue
         fields = meta[1:].split()
-        if path:
-            paths.append(path)
-            if len(fields) >= 2 and "160000" in fields[:2]:
-                gitlinks.add(path)
-    return paths, gitlinks
+        status = fields[-1] if fields else ""
+        is_rename = status.startswith(("R", "C"))
+        width = 3 if is_rename else 2
+        if k + width > len(tokens):
+            break
+        names = [_norm(os.fsdecode(t)) for t in tokens[k + 1:k + width]]
+        k += width
+        for path in names:
+            if path:
+                paths.append(path)
+        if names and names[-1] and len(fields) >= 2 and "160000" in fields[:2]:
+            gitlinks.add(names[-1])
+        if status.startswith("R") and len(names) == 2 and all(names):
+            renames.append((names[0], names[1]))
+    return paths, gitlinks, renames
 
 
-def _git_paths(root: str, base_ref: Optional[str], head: Optional[str] = None) -> tuple[List[str], bool, Set[str]]:
-    """只读取得变更路径与 gitlink（子模块指针）路径；第三项 = gitlink 集合。
+def _git_paths(root: str, base_ref: Optional[str], head: Optional[str] = None
+               ) -> tuple[List[str], bool, Set[str], List[tuple[str, str]]]:
+    """只读取得变更路径与 gitlink（子模块指针）路径；第三项 = gitlink 集合，第四项 = 纯重命名 [(旧, 新)]。
 
     - 给了 base_ref：`base_ref..head`（head 缺省 HEAD），不混入工作区文件；
     - 只给 head：该提交相对其首个父提交的变更（根提交相对空树）；
@@ -112,29 +127,32 @@ def _git_paths(root: str, base_ref: Optional[str], head: Optional[str] = None) -
     head = head or None
     paths: Set[str] = set()
     gitlinks: Set[str] = set()
+    renames: List[tuple[str, str]] = []
     failed = False
     if base_ref is not None or head is not None:
         if any(ref and ref.startswith("-") for ref in (base_ref, head)):
-            return [], True, set()  # 拒绝选项形态的 ref
+            return [], True, set(), []  # 拒绝选项形态的 ref
         tip = head or "HEAD"
         base = base_ref
         if base is None:
             base = tip + "^" if _run_git(root, "rev-parse", "--verify", "-q", tip + "^") is not None else _empty_tree(root)
-        raw = _run_git(root, "diff", "--raw", "-z", "--no-renames", base, tip)
+        raw = _run_git(root, "diff", "--raw", "-z", "-M100%", base, tip)
         if raw is None:
             failed = True
         else:
-            found, links = _parse_raw(raw)
+            found, links, moved = _parse_raw(raw)
             paths.update(found)
             gitlinks |= links
-        return sorted(paths), failed, gitlinks
-    raw = _run_git(root, "diff", "--raw", "-z", "--no-renames", "HEAD")
+            renames.extend(moved)
+        return sorted(paths), failed, gitlinks, renames
+    raw = _run_git(root, "diff", "--raw", "-z", "-M100%", "HEAD")
     if raw is None:
         failed = True
     else:
-        found, links = _parse_raw(raw)
+        found, links, moved = _parse_raw(raw)
         paths.update(found)
         gitlinks |= links
+        renames.extend(moved)
     others = _run_git(root, "ls-files", "--others", "--exclude-standard", "-z")
     if others is None:
         failed = True
@@ -149,7 +167,7 @@ def _git_paths(root: str, base_ref: Optional[str], head: Optional[str] = None) -
             if sub and status:
                 paths.add(sub)
                 gitlinks.add(sub)
-    return sorted(paths), failed, gitlinks
+    return sorted(paths), failed, gitlinks, renames
 
 
 def _nested_repo_root(root: str, path: str) -> Optional[str]:
@@ -285,8 +303,9 @@ def classify_commit_change(
     root = os.path.abspath(root)
     collection_error = False
     gitlinks: Set[str] = set()
+    renames: List[tuple[str, str]] = []
     if changed_files is None:
-        raw_changed, collection_error, gitlinks = _git_paths(root, base_ref, head)
+        raw_changed, collection_error, gitlinks, renames = _git_paths(root, base_ref, head)
     else:
         raw_changed = [str(path) for path in changed_files]
     changed = sorted({_norm(path) for path in raw_changed if _norm(path)})
@@ -297,28 +316,49 @@ def classify_commit_change(
 
     conservative: List[str] = []
 
-    for path in changed:
+    def classify_path(path: str) -> str:
+        """单个路径归类：formal / conservative（正式且须保守监听）/ non_formal / unrecognized（非正式但像源码）。"""
         if _valid_relative_path(path) and (path in gitlinks or _nested_repo_root(root, path)
                                            or _is_deployment_input(path)):
             # 子仓改动和真实部署输入都可能改变运行行为，保守要求监听。
-            formal.append(path)
-            conservative.append(path)
-            continue
+            return "conservative"
         if _is_non_formal_path(path, source_roots):
-            non_formal.append(path)
-            continue
+            return "non_formal"
         ext = os.path.splitext(path.lower())[1]
         basename = os.path.basename(path).lower()
         matched_root = next((candidate for candidate in source_roots if _matches_source_root(path, candidate)), None)
         is_entry = basename in PROJECT_ENTRY_FILES and matched_root is not None
         if matched_root is not None and (ext in SOURCE_EXTENSIONS or is_entry):
-            formal.append(path)
-        elif matched_root is not None and ext in CONFIG_EXTENSIONS and not basename.startswith("."):
+            return "formal"
+        if matched_root is not None and ext in CONFIG_EXTENSIONS and not basename.startswith("."):
+            return "conservative"
+        return "unrecognized" if ext in SOURCE_EXTENSIONS else "non_formal"
+
+    # 纯重命名/移动（相似度 100%，内容未变）：两端都能确定归类、且都不属保守类/无法识别布局时，
+    # 不计入「正式代码改动」；任一端落在保守类或不明布局仍按原规则 fail-closed。
+    pure_renames: List[dict] = []
+    exempt: Set[str] = set()
+    for old, new in renames:
+        if not (_valid_relative_path(old) and _valid_relative_path(new)):
+            continue
+        if old in changed and new in changed and \
+                {classify_path(old), classify_path(new)} <= {"formal", "non_formal"}:
+            pure_renames.append({"from": old, "to": new})
+            exempt.update((old, new))
+
+    for path in changed:
+        if path in exempt:
+            non_formal.append(path)
+            continue
+        kind = classify_path(path)
+        if kind == "conservative":
             formal.append(path)
             conservative.append(path)
+        elif kind == "formal":
+            formal.append(path)
         else:
             non_formal.append(path)
-            if ext in SOURCE_EXTENSIONS:
+            if kind == "unrecognized":
                 unrecognized_source = True
 
     classification_error = unrecognized_source
@@ -339,6 +379,7 @@ def classify_commit_change(
         "classification_error": classification_error,
         "source_roots": source_roots,
         "conservative_files": sorted(conservative),
+        "pure_renames": sorted(pure_renames, key=lambda item: item["to"]),
     }
 
 

@@ -1410,6 +1410,140 @@ class BranchPolicyTest(unittest.TestCase):
             self.assertEqual(list(target.iterdir()), [])
 
 
+class ProjectVisibilityTest(unittest.TestCase):
+    """A3：项目性质 project.visibility 的一次性选择——init / migrate / upgrade 沿用现值，缺失时只提示待选择。"""
+
+    def options(self, mode="init", visibility=None, version="V0.1.0"):
+        return Namespace(mode=mode, agent="claude", user="alice", json=True,
+                         version=version, name_cn=None, force=False,
+                         adapter_mode="copy", no_agent_sync=True,
+                         keep_backups=1, keep_days=7, branch_policy=None, visibility=visibility)
+
+    def config(self, root):
+        return (root / "memory/aidp-config.yaml").read_text(encoding="utf-8")
+
+    def test_unset_install_reports_pending_choice_and_writes_null(self):
+        with H.TempRepo() as root, mock.patch.object(S, "_install_native_skill"):
+            result = S.run(root, self.options())
+            self.assertIsNone(result["visibility"])
+            self.assertTrue(result["visibility_needs_choice"])
+            self.assertTrue(any("项目性质" in w for w in result["warnings"]), result["warnings"])
+            self.assertIn("visibility: null", self.config(root))
+
+    def test_explicit_choice_is_saved_and_later_runs_keep_or_change_it(self):
+        for mode in ("init", "migrate"):
+            with self.subTest(mode=mode), H.TempRepo() as root, mock.patch.object(S, "_install_native_skill"):
+                result = S.run(root, self.options(mode, "internal"))
+                self.assertEqual("internal", result["visibility"])
+                self.assertFalse(result["visibility_needs_choice"])
+                self.assertFalse(any("项目性质" in w for w in result["warnings"]))
+                self.assertIn("visibility: internal", self.config(root))
+                kept = S.run(root, self.options("upgrade"))            # 沿用现值，不再询问
+                self.assertEqual("internal", kept["visibility"])
+                self.assertFalse(kept["visibility_needs_choice"])
+                changed = S.run(root, self.options("upgrade", "public"))
+                self.assertEqual("public", changed["visibility"])
+
+    def test_upgrade_of_legacy_config_without_the_key_asks_once(self):
+        with H.TempRepo() as root, mock.patch.object(S, "_install_native_skill"):
+            S.run(root, self.options())
+            path = root / "memory/aidp-config.yaml"
+            path.write_text("\n".join(l for l in self.config(root).splitlines()
+                                      if not l.strip().startswith("visibility:")) + "\n", encoding="utf-8")
+            self.assertNotIn("visibility:", self.config(root).replace("project.visibility", ""))
+            result = S.run(root, self.options("upgrade"))
+            self.assertIn("visibility: null", self.config(root), "升级补齐缺失的配置键")
+            self.assertTrue(result["visibility_needs_choice"])
+
+    def test_invalid_visibility_is_rejected_before_any_write(self):
+        with H.TempRepo() as root, mock.patch.object(S, "_install_native_skill"):
+            with self.assertRaisesRegex(ValueError, "visibility"):
+                S.run(root, self.options(visibility="secret"))
+            self.assertFalse((root / "memory").exists())
+        with H.TempRepo() as root:
+            p = H.run_script("scaffold.py", root, "--visibility", "secret", check=False)
+            self.assertEqual(2, p.returncode)
+
+    def test_detect_reports_state_and_stays_read_only(self):
+        with H.TempRepo() as root:
+            before = BranchPolicyTest.snapshot(root)
+            result = scaffold(root, "--detect")
+            self.assertIsNone(result["visibility"])
+            self.assertTrue(result["visibility_needs_choice"])
+            self.assertEqual(BranchPolicyTest.snapshot(root), before)
+            S.aidp_config.set_scalar(root, "project.visibility", "internal")
+            chosen = scaffold(root, "--detect")
+            self.assertEqual("internal", chosen["visibility"])
+            self.assertFalse(chosen["visibility_needs_choice"])
+
+    def test_gitignore_credential_wording_follows_visibility(self):
+        wording = "绝不入库"
+        for visibility, expect in (("public", True), ("internal", False), (None, True)):
+            with self.subTest(visibility=visibility), H.TempRepo() as root, \
+                    mock.patch.object(S, "_install_native_skill"):
+                S.run(root, self.options(visibility=visibility))
+                text = (root / ".gitignore").read_text(encoding="utf-8")
+                self.assertIn("env/.env", text, "忽略规则本身不随项目性质变化")
+                self.assertEqual(expect, wording in text, text)
+
+    def test_credential_tracking_is_downgraded_for_internal_in_verify(self):
+        for visibility, expect_error in (("public", True), ("internal", False)):
+            with self.subTest(visibility=visibility), H.TempRepo() as root:
+                scaffold(root, "--version", "V0.1.0", "--agent", "claude", "--visibility", visibility)
+                (root / "env").mkdir(exist_ok=True)
+                (root / "env/.env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(root), "add", "-f", "env/.env"], check=True, capture_output=True)
+                rc, errors, out = H.verify(root)
+                self.assertEqual(expect_error, any("凭证类文件被 git 跟踪" in e for e in errors), out)
+                if not expect_error:
+                    self.assertIn("项目性质=内部", out)
+
+
+class FirstVersionDeploymentSkeletonTest(unittest.TestCase):
+    """A2：docs/deployment 下无更早版本即首版——不建增量目录；后续版本才建。"""
+
+    def options(self, mode="init", version="V0.1.0"):
+        return Namespace(mode=mode, agent="claude", user="alice", json=True,
+                         version=version, name_cn=None, force=False,
+                         adapter_mode="copy", no_agent_sync=True,
+                         keep_backups=1, keep_days=7, branch_policy=None, visibility=None)
+
+    def test_first_version_gets_full_track_dirs_only(self):
+        with H.TempRepo() as root, mock.patch.object(S, "_install_native_skill"):
+            S.run(root, self.options())
+            base = root / "docs/deployment/V0.1.0"
+            self.assertTrue((base / "sql/全量").is_dir() and (base / "配置文件/全量").is_dir())
+            self.assertFalse((base / "sql/增量").exists())
+            self.assertFalse((base / "配置文件/增量").exists())
+
+    def test_later_version_gets_incremental_dirs(self):
+        with H.TempRepo() as root, mock.patch.object(S, "_install_native_skill"):
+            S.run(root, self.options())
+            S.run(root, self.options("upgrade", "V0.2.0"))
+            base = root / "docs/deployment/V0.2.0"
+            self.assertTrue((base / "sql/增量").is_dir() and (base / "配置文件/增量").is_dir())
+            self.assertFalse((root / "docs/deployment/V0.1.0/sql/增量").exists(), "已有首版不回头补建")
+
+    def test_version_dirs_helper_and_numeric_ordering(self):
+        self.assertNotIn("docs/deployment/V0.1.0/sql/增量", L.version_dirs("V0.1.0", "u", first=True))
+        self.assertIn("docs/deployment/V0.1.0/sql/增量", L.version_dirs("V0.1.0", "u"))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "docs/deployment/V0.11.0").mkdir(parents=True)
+            self.assertTrue(L.is_first_deployment_version(root, "V0.9.0"), "V0.9.0 早于 V0.11.0")
+            self.assertFalse(L.is_first_deployment_version(root, "V0.12.0"))
+            (root / "docs/deployment/归档").mkdir()
+            (root / "docs/deployment/tools").mkdir()
+            self.assertTrue(L.is_first_deployment_version(root, "V0.9.0"), "归档 / tools 不是版本")
+
+    def test_verify_does_not_demand_incremental_dirs_for_first_version(self):
+        with H.TempRepo() as root:
+            scaffold(root, "--version", "V0.1.0", "--agent", "claude")
+            rc, errors, out = H.verify(root)
+            self.assertEqual([], errors, out)
+            self.assertFalse((root / "docs/deployment/V0.1.0/sql/增量").exists())
+
+
 class InitSmokeTest(unittest.TestCase):
     def _init(self, agents):
         with H.TempRepo() as root:

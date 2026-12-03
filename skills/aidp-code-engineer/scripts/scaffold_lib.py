@@ -375,16 +375,37 @@ PROJECT_DIRS = (
 )
 
 
-def version_dirs(version: str, user: str):
-    return (
+def is_first_deployment_version(root: Path, version: str) -> bool:
+    """`docs/deployment` 下没有更早的版本目录即首版（`归档` / `tools` 与非版本目录不计；按数字段比较）。
+
+    与 `release_baseline_check.py::is_first_version` 同口径。首版没有「已有环境」可升级，不建增量目录。
+    """
+    mine = parse_ver(version)
+    base = Path(root) / "docs/deployment"
+    if mine is None or not base.is_dir():
+        return True
+    for child in base.iterdir():
+        if not child.is_dir() or child.name in ("tools", "归档") or child.name == version:
+            continue
+        other = parse_ver(child.name) if VERSION_RE.match(child.name) else None
+        if other is not None and other < mine:
+            return False
+    return True
+
+
+def version_dirs(version: str, user: str, first: bool = False):
+    """迭代级目录；first=True（首版）不含增量轨目录——增量轨回答「已有环境怎么升级」，首版无从谈起。"""
+    incremental = () if first else (
+        f"docs/deployment/{version}/sql/增量",
+        f"docs/deployment/{version}/配置文件/增量",
+    )
+    dirs = (
         f"docs/requirements/{version}/产品提供",
         f"docs/requirements/{version}/研发需求",
         f"docs/design/detail/{version}",
         f"docs/prototype/{version}/code",
         f"docs/prototype/{version}/mockup",
-        f"docs/deployment/{version}/sql/增量",
         f"docs/deployment/{version}/sql/全量",
-        f"docs/deployment/{version}/配置文件/增量",
         f"docs/deployment/{version}/配置文件/全量",
         f"docs/deployment/{version}/部署流程",
         f"docs/testing/{version}/研发自测",
@@ -395,6 +416,7 @@ def version_dirs(version: str, user: str):
         f"docs/implementation/{version}/{user}",
         f"memory/{version}/{user}/sprints",
     )
+    return dirs + incremental
 
 
 # 源码根标志：出现在 code/{side}/ 根下即缺 {子项目} 中间层
@@ -419,7 +441,7 @@ def code_has_custom_subdirs(root: Path) -> bool:
 def skeleton_dirs(root: Path, version: str, user: str, include_version: bool = True):
     dirs = list(PROJECT_DIRS)
     if include_version:
-        dirs += list(version_dirs(version, user))
+        dirs += list(version_dirs(version, user, first=is_first_deployment_version(root, version)))
     if not code_has_custom_subdirs(root):
         dirs += ["code/frontend", "code/backend"]
     return dirs
@@ -676,8 +698,24 @@ GITIGNORE_BEGIN = "# >>> AIDP-GITIGNORE-MANAGED:BEGIN >>>"
 GITIGNORE_END = "# <<< AIDP-GITIGNORE-MANAGED:END <<<"
 
 
-def gitignore_block(tpl_text: str) -> list:
-    lines = tpl_text.splitlines()
+_VISIBILITY_TAG_RE = re.compile(r"^#@(public|internal) ?(.*)$")
+
+
+def apply_visibility_tags(tpl_text: str, visibility: str = "public") -> str:
+    """模板按项目性质（project.visibility 的 effective 值）条件渲染：`#@public ` / `#@internal ` 前缀的行
+    只在对应性质下保留（去掉前缀），其余行恒保留。用于「凭据不入库」类措辞：internal 项目不下发这类禁令。"""
+    out = []
+    for line in tpl_text.splitlines():
+        m = _VISIBILITY_TAG_RE.match(line)
+        if m is None:
+            out.append(line)
+        elif m.group(1) == visibility:
+            out.append(m.group(2))
+    return "\n".join(out) + ("\n" if tpl_text.endswith("\n") else "")
+
+
+def gitignore_block(tpl_text: str, visibility: str = "public") -> list:
+    lines = apply_visibility_tags(tpl_text, visibility).splitlines()
     if GITIGNORE_BEGIN in lines and GITIGNORE_END in lines:
         return lines[lines.index(GITIGNORE_BEGIN):lines.index(GITIGNORE_END) + 1]
     return [GITIGNORE_BEGIN] + lines + [GITIGNORE_END]
@@ -687,12 +725,12 @@ def _gi_norm(rule: str) -> str:
     return rule.strip().lstrip("/").rstrip("/")
 
 
-def merge_gitignore(existing, tpl_text: str) -> str:
+def merge_gitignore(existing, tpl_text: str, visibility: str = "public") -> str:
     """返回同步后的 .gitignore 文本：托管区整块替换，区外项目规则原样保留。
 
     无标记的既有文件首次收编：与托管区重复的规则行移入托管区，其余留作项目自定义。
     """
-    block = gitignore_block(tpl_text)
+    block = gitignore_block(tpl_text, visibility)
     if existing is None:
         return "\n".join(block) + "\n"
     lines = existing.splitlines()

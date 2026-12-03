@@ -38,8 +38,10 @@ def check(name, cond):
         print(f"  ❌ FAIL: {name}")
 
 
-def _mk_version_dir(root, *, inc_content=True, zero_decl=False, readonly_decl=True):
-    """造一个最小可判定的 docs/deployment/V0.1 双轨目录。"""
+def _mk_version_dir(root, *, inc_content=True, zero_decl=False, readonly_decl=True, non_first=False):
+    """造一个最小可判定的 docs/deployment/V0.1 双轨目录；non_first=True 另放一个更早版本（首版不要求增量轨）。"""
+    if non_first:
+        (root / "docs/deployment/V0.0.9").mkdir(parents=True, exist_ok=True)
     v = root / "docs/deployment/V0.1"
     for sub in ("sql/全量", "配置文件/全量", "sql/增量", "配置文件/增量"):
         (v / sub).mkdir(parents=True, exist_ok=True)
@@ -71,7 +73,7 @@ def test_increment_presence():
     """增量轨存在性：空是合法的，空得没有交代不是。"""
     print("\n[R1] 增量轨存在性（约定 37.2 两轨对称 + 37.5-7 零变更显式成文）")
     d = Path(tempfile.mkdtemp())
-    _mk_version_dir(d, inc_content=False, zero_decl=False)
+    _mk_version_dir(d, inc_content=False, zero_decl=False, non_first=True)
     hits = _rbc(d, "增量轨存在性")
     check("★ 阳性：增量轨为空且索引无零变更声明 → ERROR（此前 12 项门全绿放行）",
           any("❌" in h for h in hits) and len([h for h in hits if "❌" in h]) == 2)
@@ -83,8 +85,14 @@ def test_increment_presence():
     shutil.rmtree(d, ignore_errors=True)
 
     d = Path(tempfile.mkdtemp())
-    _mk_version_dir(d, inc_content=False, zero_decl=True)
+    _mk_version_dir(d, inc_content=False, zero_decl=True, non_first=True)
     check("★ 阴性：空但索引显式声明零变更 → 合法放行（⛔ 零变更本就是合法结论）",
+          not any("❌" in h for h in _rbc(d, "增量轨存在性")))
+    shutil.rmtree(d, ignore_errors=True)
+
+    d = Path(tempfile.mkdtemp())
+    _mk_version_dir(d, inc_content=False, zero_decl=False)
+    check("★ 首个版本（无更早版本）增量轨缺失 → 不是 ERROR（INFO 跳过），回归见 test_release_baseline_policy.py",
           not any("❌" in h for h in _rbc(d, "增量轨存在性")))
     shutil.rmtree(d, ignore_errors=True)
 

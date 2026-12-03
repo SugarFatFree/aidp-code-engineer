@@ -1,7 +1,7 @@
 ---
 name: aidp-code-engineer
 description: AIDP 范式项目脚手架。把空项目初始化（init）、把已有非 AIDP 项目改建（migrate）、把本脚手架的旧版本项目升级（upgrade）为 AIDP 范式项目；按项目使用的 AI 编码 Agent（Claude Code / Codex / DeepSeek Harness）装配入口，执行后校验结构完整性。当用户要求初始化 AIDP 项目、接入 AIDP、改建为 AIDP 结构、升级 AIDP 脚手架时使用。
-argument-hint: "[init|migrate|upgrade] [--version V0.1.0] [--user NAME] [--agent claude|codex|dsh] [--adapter-mode link|copy] [--branch-policy current|new] [--name-cn 中文名] [--force]"
+argument-hint: "[init|migrate|upgrade] [--version V0.1.0] [--user NAME] [--agent claude|codex|dsh] [--adapter-mode link|copy] [--branch-policy current|new] [--visibility internal|public] [--name-cn 中文名] [--force]"
 user-invocable: true
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 ---
@@ -29,6 +29,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 | `--agent claude\|codex\|dsh` | 项目根没有任何 Agent 标记目录时装配哪些 Agent，可逗号多选 |
 | `--adapter-mode link\|copy` | 入口装配方式；Windows 默认 `copy`，其他默认 `link` |
 | `--branch-policy current\|new` | 项目工作分支偏好：current 直接修改当前分支；new 每个独立任务新建一次。显式提供才写入，缺省保留原值；未选择保持 null，首次修改前由用户选择 |
+| `--visibility internal\|public` | 项目性质，写入 `memory/aidp-config.yaml` 的 `project.visibility`：internal = 团队内闭源项目，所有凭据（含数据库口令、令牌）允许带入提交，全量基线写真实值；public = 公共开源项目，敏感项一律写 `${ENV_NAME:示例值}`。显式提供才写入，缺省保留原值；未选择保持 null（按 public 处理并提示待选择） |
 | `--name-cn 中文名` | 项目中文名，写入 `memory/aidp-config.yaml` 的 `project.name_cn` |
 | `--force` | 无视版本门控，覆盖全部契约文件（已填写的用户填充型契约仍受保护） |
 
@@ -87,7 +88,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
    python3 {SKILL_DIR}/scripts/scaffold.py <项目根> --detect
    ```
 
-   输出 JSON：`mode`（已安装 `.claude/` 或 `.agents/` 运行包 → upgrade；未安装但有代码 → migrate；否则 init）、`user`、`version_guess`、`agents.markers`、`scaffold`（脚手架版本 / 项目版本 / pending / 队列条数）、`memory_files`、`code_units`、`docs`、`inputs`（根目录 PRD / 原型）、`vcs_mode`、`branch_policy`、`needs_choice`（工作分支的一次性选择状态）。
+   输出 JSON：`mode`（已安装 `.claude/` 或 `.agents/` 运行包 → upgrade；未安装但有代码 → migrate；否则 init）、`user`、`version_guess`、`agents.markers`、`scaffold`（脚手架版本 / 项目版本 / pending / 队列条数）、`memory_files`、`code_units`、`docs`、`inputs`（根目录 PRD / 原型）、`vcs_mode`、`branch_policy`、`needs_choice`（工作分支的一次性选择状态）、`visibility`、`visibility_needs_choice`（项目性质的一次性选择状态）。
 
 2. 确定模式：`$ARGUMENTS` 显式给出则用之；否则用探测结果，并用 `AskUserQuestion` 向用户确认（可切换）。
 3. 确定 `{version}`：`--version` → `version_guess` → 询问（默认 `V0.1.0`，格式 `V主.次[.修订]`）。
@@ -97,6 +98,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
    - 脚本会创建对应标记目录。以后要追加 Agent：先创建其标记目录，再跑 `upgrade`。
 5. 适配层方式：Windows 默认 `copy`，其他默认 `link`（符号链接）；用户要求时传 `--adapter-mode copy|link`。
 6. **工作分支策略（init / migrate / upgrade 共用，代码移动前完成）**：显式 `--branch-policy` 表示本次用户选择；否则已有 `current/new` 直接保留，不再询问；项目自定义指令已明确选定时据其保存并说明，不重复问。Git 项目 `needs_choice=true` 时只问固定两项：①直接修改当前分支；②每个独立任务新建一次工作分支。将用户答案通过下方脚手架命令的 `--branch-policy current|new` 保存到 `memory/aidp-config.yaml`；未答复不代选。无 Git 不问、不自动建仓。非交互安装可先完成装配但保持 null，报告“工作分支尚未选择，首次修改前需选择”；绝不把安装成功当业务修改授权。升级缺配置时同此规则，已选值不重置，其他 Agent 适配共用该项目配置。安装器自身不创建/切换 Git 分支或 worktree。
+7. **项目性质（init / migrate / upgrade 共用，与工作分支、Agent 选择同一阶段，在装配前完成）**：显式 `--visibility` 表示本次用户选择；否则 `visibility_needs_choice=false`（已有 `internal/public`）直接沿用、不再询问；缺失（null）时用 `AskUserQuestion` 只问一次固定两项：①团队内闭源项目（`internal`：所有凭据含数据库口令、令牌允许带入提交，全量基线写真实值，检查器「密码明文」降为 INFO）；②公共开源项目（`public`：敏感项一律写 `${ENV_NAME:示例值}`，字面真实口令判 ERROR）。答案经脚手架命令的 `--visibility internal|public` 保存到 `memory/aidp-config.yaml` 的 `project.visibility`；未答复不代选。无人值守无法询问时按「未选择」处理，沿用 public 行为，安装输出 `warnings` 与基线检查报告提示待选择（做法同工作分支）。它只影响凭据写法，不影响自有系统标识（园区 ID / 地址 / 端口等一律写基线环境真实值，约定 37.4-7）。
 
 ### Mode 1：init（空项目）
 
@@ -109,10 +111,10 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 2. **执行脚手架**：
 
    ```bash
-   python3 {SKILL_DIR}/scripts/scaffold.py <项目根> --mode init --version {version} --agent {agents} [--adapter-mode link|copy] [--branch-policy current|new]
+   python3 {SKILL_DIR}/scripts/scaffold.py <项目根> --mode init --version {version} --agent {agents} [--adapter-mode link|copy] [--branch-policy current|new] [--visibility internal|public]
    ```
 
-   脚本确定性完成：目录骨架与 `.gitkeep` → `{{AIDP_HOME}}/` 全部契约 → 脚手架自身安装 → `docs/init` 范式文档、`docs/**/README.md`、`docs/architecture/` 三份约束骨架 → `memory/aidp-config.yaml`、`memory/README.md`、5 份项目级 memory → 根 `README.md`、`env/.env`、`.gitignore` 托管区 → 项目记忆文件 → 导航 README → 写 `scaffold.version` → `agent_sync.py` 装配入口与 Stop hook。
+   脚本确定性完成：目录骨架与 `.gitkeep`（首个版本不建 `sql/增量`、`配置文件/增量`：`docs/deployment` 下无更早版本即首版，没有已有环境可升级）→ `{{AIDP_HOME}}/` 全部契约 → 脚手架自身安装 → `docs/init` 范式文档、`docs/**/README.md`、`docs/architecture/` 三份约束骨架 → `memory/aidp-config.yaml`、`memory/README.md`、5 份项目级 memory → 根 `README.md`、`env/.env`、`.gitignore` 托管区 → 项目记忆文件 → 导航 README → 写 `scaffold.version` → `agent_sync.py` 装配入口与 Stop hook。
 
 3. **项目记忆文件形态**（由 `agent_sync.py` 保证）：只有 Claude Code → `CLAUDE.md`；否则正文在 `AGENTS.md`，与 Claude Code 并存时 `CLAUDE.md` 为一行 `@AGENTS.md`。项目根原有的 CLAUDE.md / AGENTS.md 内容会并入「项目自定义」段并进入语义改写队列（处理方式同 Mode 2 第 4 步）。
 
@@ -136,7 +138,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 3. **执行脚手架**：
 
    ```bash
-   python3 {SKILL_DIR}/scripts/scaffold.py <项目根> --mode migrate --version {version} --agent {agents} [--branch-policy current|new]
+   python3 {SKILL_DIR}/scripts/scaffold.py <项目根> --mode migrate --version {version} --agent {agents} [--branch-policy current|new] [--visibility internal|public]
    ```
 
    与 init 的差异：先备份将被触及的文件到 `.aidp-backup-<时间戳>/`；已存在的根 `README.md`、非 AIDP 形态的 `docs/**/README.md` 与 `memory/README.md` 保留原文；`code/` 下已有自定义代码目录时不补建 `code/frontend|backend`；原有 CLAUDE.md / AGENTS.md 的非 AIDP 内容并入新记忆文件「项目自定义」段并进入语义改写队列复核。
@@ -170,7 +172,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 2. **执行脚手架**：
 
    ```bash
-   python3 {SKILL_DIR}/scripts/scaffold.py <项目根> --mode upgrade [--version {version}] [--force] [--branch-policy current|new]
+   python3 {SKILL_DIR}/scripts/scaffold.py <项目根> --mode upgrade [--version {version}] [--force] [--branch-policy current|new] [--visibility internal|public]
    ```
 
    契约处置由版本门控决定（输出 `contract_decision`）：
@@ -228,7 +230,7 @@ python3 {SKILL_DIR}/scripts/verify.py <项目根> {version} {user} --read-only
 | 结构 | 目录骨架（含版本级目录）；关键脚本、hook、合规 Agent、`docs/init` 八份范式文档、memory 与 docs 骨架文件存在 |
 | 多 Agent | 项目记忆文件形态与 `agent_env.py` 判定一致、必需区域齐全；`agent_sync.py --check` 无漂移 |
 | 同步 | `docs/init` 与脚手架一致；契约文件与 `CONTRACT_MANIFEST.json` 逐文件比对、孤儿契约；项目脚手架版本是否落后 |
-| 约定 | 代码目录 `code/frontend\|backend/{子项目}` 中间层；README 三档策略（约定 19）；部署双轨布局与 SQL 版本落位（约定 37 / 11）；部署文档齐备 |
+| 约定 | 代码目录 `code/frontend\|backend/{子项目}` 中间层；README 三档策略（约定 19）；部署双轨布局、部署资产边界（`配置文件/` 下的构建脚本 / CI 配置）与 SQL 版本落位（约定 37 / 11）；部署文档齐备 |
 | 安全与卫生 | 运行时产物入库策略、凭证文件未入库、`.gitignore` 托管区为最新、占位符已替换、备份目录体积、语义改写队列与 pending 已收口、「项目自定义」段与约定 35 冲突 |
 | 契约正文守卫 | flow 分片体积、锚点、单一信源指针、WebMCP、术语、约定 30 正文、shell 围栏、计数声明、幽灵旗标等，委派 `{{AIDP_HOME}}/scripts/check_*.py`；仓库根有 `设计目标.md` 时加设计目标棘轮（`--no-guards` 跳过本类） |
 

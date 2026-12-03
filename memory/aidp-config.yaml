@@ -17,6 +17,15 @@ project:
   # 映射为 dameng 后才传，其余值（mysql 等）不传。由用户在技术选型确认数据库后记录
   # （无人值守下达梦由技术边界判定回写，仅在本键为空时），Agent 不自行推断。
   sql_dialect: null
+  # 项目性质（凭据写法的唯一开关，约定 37.4-7）：
+  #   internal = 团队内闭源项目：所有凭据（含数据库口令、令牌）允许带入提交，全量基线写真实值，
+  #              release_baseline_check 的「密码明文」降为 INFO 并标注项目性质=内部；
+  #   public   = 公共开源项目（未选择时按此处理）：敏感项一律写成 `${ENV_NAME:示例值}`，字面真实口令判 ERROR；
+  #   null     = 尚未选择：按 public 处理并在检查报告里提示待选择（无人值守无法询问时同此，做法同 development.branch_policy）。
+  # 由 init / migrate / upgrade 向用户询问一次后写入（脚手架 --visibility），也可
+  # `aidp_config.py set project.visibility internal|public`；读取走 `aidp_config.py visibility`。
+  # 只影响凭据写法：自有系统标识（园区 ID / 地址 / 端口 / context-path 等）无论哪种性质都写基线环境真实值（约定 37.4-7）。
+  visibility: public
 
 development:
   # 首次修改需求或修复漏洞前由用户选择，之后在本项目沿用。

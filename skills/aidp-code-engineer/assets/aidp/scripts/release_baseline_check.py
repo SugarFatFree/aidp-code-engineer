@@ -26,7 +26,9 @@
   2. YAML 语法         全量配置每个 .yml 逐文件解析 + .md 内 ```yaml 代码块逐块解析
   3. SQL 环境绑定物     schema 限定前缀 / TABLESPACE / STORAGE 命中数须为 0
   4. 密码明文          密码类键（password / passwd / pwd / secret-key …）与 URL userinfo、
-                      HTTP Basic 里的口令须为示例值（注释声明「示例值」或值含 Example）
+                      HTTP Basic 里的口令须为示例值（注释声明「示例值」或值含 Example）。
+                      ★ 按 `project.visibility`：public / 未选择 = ERROR；internal（团队内闭源，凭据允许带入
+                      提交）= 降为 INFO 并标注「项目性质=内部」，引导层副本口令也须与源码一致
   5. 占位符残留        `__FILL_ME__` / 无默认值的 `${ENV}` → ERROR；`${ENV:默认值}` 放行（37.4-1）
   6. ${a.b} 引用可解析  被引用键须在合并后的配置集中存在或自带默认值（37.4-8）
   7. 注释完备性        「无行内注释且上一行非注释」的配置行数须为 0
@@ -58,6 +60,7 @@ _aidp_scripts = str(_AidpPath(__file__).resolve().parent)
 if _aidp_scripts not in _aidp_sys.path:
     _aidp_sys.path.insert(0, _aidp_scripts)
 from aidp_runtime import runtime_relpath, runtime_text
+import aidp_config
 import argparse
 import hashlib
 import json
@@ -156,6 +159,8 @@ class Report:
 
     def __init__(self):
         self.errors, self.warns, self.notes = [], [], []
+        # 项目性质（project.visibility 的 effective 值）：只影响凭据写法判据，由 run() 注入；缺省按最严的 public
+        self.visibility = "public"
 
     def error(self, check, msg):
         self.errors.append({"check": check, "msg": msg})
@@ -308,12 +313,23 @@ def _ref_findings(value, known_keys=None, nginx=False):
 def _report_refs(rep, where, findings):
     for check, src in findings:
         if check == "占位符残留":
+            hint = "" if getattr(rep, "visibility", "public") == "internal" else f"；{PASSWORD_HINT}"
             rep.error(check, f"{where} 残留占位 `{src}` —— 全量配置是「拿到即可对照使用的示例配置」，"
                              f"写具体值，或至少写成 `${{ENV:默认值}}` 让值可见（取基线环境实况值，"
-                             f"不知道怎么填就用研发环境的值；约定 37.4-1）；{PASSWORD_HINT}")
+                             f"不知道怎么填就用研发环境的值；约定 37.4-1）{hint}")
         else:
             rep.error(check, f"{where} 引用 `{src}`，但合并后的配置集中不存在该键（且无默认值）"
                              f"—— 启动期占位符解析会失败（约定 37.4-8）")
+
+
+def _report_password(rep, where, why, detail=""):
+    """密码明文命中：public / 未选择 = ERROR；internal = INFO（凭据允许带入提交，仍留痕不静默）。"""
+    if getattr(rep, "visibility", "public") == "internal":
+        rep.note("密码明文", f"{where} 含真实口令（{why}）{detail}—— 项目性质=内部（project.visibility=internal），"
+                             f"凭据允许带入提交，仅提示；换成 public 项目前须改成 `${{ENV:示例值}}` 写法")
+        return
+    rep.error("密码明文", f"{where} 疑似真实口令（{why}）{detail}—— 真实口令不进 git（历史不可逆）；"
+                          f"{PASSWORD_HINT}（如 `Nacos@Example2026`）")
 
 
 def scan_entries(rep, label, text, known_keys=None, nginx=False):
@@ -328,8 +344,7 @@ def scan_entries(rep, label, text, known_keys=None, nginx=False):
         bare = val.split("#")[0].strip()
         where = f"{label}:{lineno} `{path}`"
         for why in _password_findings(path.split(".")[-1], bare, raw, prev):
-            rep.error("密码明文", f"{where} 疑似真实口令（{why}）—— 真实口令不进 git（历史不可逆）；"
-                                  f"{PASSWORD_HINT}（如 `Nacos@Example2026`）")
+            _report_password(rep, where, why)
         refs = _ref_findings(bare, known_keys, nginx)
         if MUST_INJECT in raw or MUST_INJECT in prev:
             # 源码故意无默认值、部署侧必须注入：与源码同形保留 `${ENV}` 是合规写法（约定 37.4-2）
@@ -669,9 +684,7 @@ def check_nonyaml_runtime_files(cfg_full, rep):
                 whys += _password_findings(m.group(1), m.group(2), raw, prev)
             whys += [w for w in _password_findings("", ln, raw, prev) if w not in whys]
             if whys:
-                rep.error("密码明文",
-                          f"{where} 疑似真实口令（{' / '.join(whys)}）—— {ln[:70]} · {PASSWORD_HINT}"
-                          f"（本文件随 tag 入 git，真实口令进去不可逆）")
+                _report_password(rep, where, " / ".join(whys), f"：{ln[:70]} ")
             _report_refs(rep, where, _ref_findings(ln, known_keys, nginx))
 
 
@@ -744,7 +757,8 @@ def check_profile_snapshots(root, cfg_full, rep):
                     continue
                 cval, cln = copy[path]
                 where = f"{rel}:{cln} `{path}`"
-                pw = bool(PASSWORD_KEY_RE.search(path.split(".")[-1]))
+                # internal：口令也照写源码真实值（凭据允许带入提交）；public：口令可换示例值
+                pw = bool(PASSWORD_KEY_RE.search(path.split(".")[-1])) and rep.visibility != "internal"
                 sform, cform = _env_form(sval), _env_form(cval)
                 if sform:
                     if not cform or cform[0] != sform[0]:
@@ -804,6 +818,34 @@ _ZERO_DECL_RE = re.compile(
     r"|无需(执行|升级)[^\n]{0,8}(增量|脚本)?)")
 
 
+def is_first_version(ver_dir):
+    """`docs/deployment` 下没有更早的版本目录即首版（`归档` / `tools` 与非版本目录不计；版本号按数字段比较）。
+
+    首版没有「已有环境」，增量轨回答的「怎么升级」无从谈起——不建增量目录、检查器跳过（INFO）。
+    """
+    from release_scope import parse_version
+
+    def key(name):
+        parsed = parse_version(name)
+        if parsed is None:
+            return None
+        nums = list(parsed[0])
+        while len(nums) > 1 and nums[-1] == 0:
+            nums.pop()                      # V0.1 与 V0.1.0 同版本，不互为「更早」
+        return tuple(nums)
+
+    mine = key(ver_dir.name)
+    if mine is None:
+        return False
+    for sibling in ver_dir.parent.iterdir():
+        if sibling == ver_dir or not sibling.is_dir() or sibling.name in ("tools", "归档"):
+            continue
+        other = key(sibling.name)
+        if other is not None and other < mine:
+            return False
+    return True
+
+
 def check_increment_presence(ver_dir, rep):
     """9bis. 增量轨存在性（约定 37.2 两轨对称 + 37.5-7 零变更显式成文）。
 
@@ -825,12 +867,17 @@ def check_increment_presence(ver_dir, rep):
     if idx.is_file():
         idx_text = idx.read_text(encoding="utf-8", errors="replace")
     declared = bool(_ZERO_DECL_RE.search(idx_text))
+    first = is_first_version(ver_dir)
 
     for sub, pat, cn in (("sql", "*.sql", "SQL"), ("配置文件", "*.md", "配置")):
         inc = ver_dir / sub / "增量"
         has = inc.is_dir() and any(inc.glob(pat))
         if has:
             rep.note("增量轨存在性", f"{sub}/增量/ 有产出（{cn} 升级路径已交代）")
+        elif first:
+            rep.note("增量轨存在性",
+                     f"{ver_dir.name} 是首个版本（docs/deployment 下无更早版本）：没有「已有环境」可升级，"
+                     f"{sub}/增量/ 不建、本项跳过；零变更声明只用于非首版（约定 37.5-7）")
         elif declared:
             rep.note("增量轨存在性",
                      f"{sub}/增量/ 为空，但版本 README.md 已显式声明本版零变更 —— 合法（约定 37.5-7）")
@@ -948,6 +995,17 @@ def run(root, version):
     ver_dir = root / "docs" / "deployment" / version
     if not ver_dir.is_dir():
         return rep, None, f"部署目录不存在：docs/deployment/{version}"
+    state = aidp_config.project_visibility(str(root))
+    rep.visibility = state["effective"]
+    rep.visibility_state = state
+    if state["status"] == "needs-choice":
+        rep.note("项目性质", runtime_text(
+            "project.visibility 尚未选择，按 public 处理（凭据一律写 `${ENV:示例值}`，真实口令判 ERROR）；"
+            "请用户选择一次：`python3 __AIDP_HOME__/scripts/aidp_config.py set project.visibility internal|public`"
+            "（internal = 团队内闭源，凭据允许带入提交）", __file__))
+    elif state["status"] == "invalid":
+        rep.warn("项目性质", f"project.visibility 非法（{state.get('error')}），已按 public 处理；"
+                             f"改为 internal / public 或 null")
     sql_full, cfg_full = check_structure(ver_dir, rep)
     check_runtime_files_presence(root, cfg_full, rep)
     check_sql_env_bound(sql_full, rep)
@@ -1023,6 +1081,8 @@ def main(argv=None):
         "notes": rep.notes,
         "counts": {"error": len(rep.errors), "warn": len(rep.warns), "info": len(rep.notes)},
         "yaml_strict": _HAS_YAML,
+        "visibility": rep.visibility,
+        "visibility_policy": getattr(rep, "visibility_state", {}).get("policy"),
     }
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))

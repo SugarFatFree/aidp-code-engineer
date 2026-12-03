@@ -121,7 +121,8 @@ memory/.test-report-*.json
 # 远程 Chrome 地址写项目根 .mcp.json 的 server 条目 chrome-{git_user}，入库提交、团队共享
 # （按 git 用户名分键，每人各持一条不冲突）——故 .mcp.json 不忽略。写入/校验由
 # .aidp/scripts/chrome-mcp-doctor.py 负责。
-# === 环境变量文件（含数据库/中间件凭据，绝不入库）===
+#@public # === 环境变量文件（含数据库/中间件凭据，绝不入库）===
+#@internal # === 环境变量文件（本地环境配置，默认不入库；团队内闭源项目允许凭据入库，需共享的值自行移出忽略）===
 # ⚠️ 忽略 + `git rm --cached` 只是**停止继续跟踪**，并不能撤销已进入 git 历史的旧值。
 env/.env
 env/.env.*

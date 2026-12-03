@@ -533,6 +533,13 @@ def install_preflight(root, agent, plat):
                           "累计失败。请先由用户选择一次：`python3 aidp_config.py set development.branch_policy current|new`")
     except Exception:  # noqa: BLE001 —— 预检旁路，判不出不阻断安装
         pass
+    try:
+        from aidp_config import project_visibility as _visibility
+        if _visibility(root).get("needs_choice"):
+            warns.append("project.visibility 尚未选择：无人值守无法询问，凭据一律按 public 口径处理（写 `${ENV:示例值}`，字面真实口令判 ERROR）。"
+                         "团队内闭源项目请由用户选择一次：`python3 aidp_config.py set project.visibility internal|public`")
+    except Exception:  # noqa: BLE001 —— 预检旁路，判不出不阻断安装
+        pass
     if not os.path.isfile(os.path.join(root, "docs", "architecture", "技术选型.md")):
         warns.append("docs/architecture/技术选型.md 不存在：若 PRD 也没有技术边界声明，autopilot 规划阶段会冻结等人补声明（D3 门）。"
                      "请在挂载前补齐技术选型或在 PRD 中声明技术边界，避免首个版本才停下")

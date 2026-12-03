@@ -99,7 +99,7 @@ def render_memory_readme(text: str) -> str:
 
 
 def render_config_tpl(text: str) -> str:
-    """下游模板：project 取占位符，scaffold 与维护项目的分支偏好清空。"""
+    """下游模板：project 取占位符，scaffold、维护项目的分支偏好与项目性质清空。"""
     lines = text.splitlines()
     out, sec = [], None
     hit = {"name": False, "name_cn": False}
@@ -112,6 +112,10 @@ def render_config_tpl(text: str) -> str:
                 val = "{{project}}" if m.group(2) == "name" else '"{{project_cn}}"'
                 out.append(f"{m.group(1)}{m.group(2)}: {val}")
                 hit[m.group(2)] = True
+                continue
+            m = re.match(r"^(\s+)visibility\s*:", ln)
+            if m:
+                out.append(f"{m.group(1)}visibility: null")   # 维护者自己的项目性质不下发，由 init 向下游用户询问
                 continue
         if sec == "development":
             m = re.match(r"^(\s+)branch_policy\s*:", ln)

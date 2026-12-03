@@ -205,6 +205,45 @@ class DeploymentGuideScopeTest(unittest.TestCase):
             self.assertFalse((sql.parents[2] / 'README.md').exists())
 
 
+class DeploymentAssetBoundaryTest(unittest.TestCase):
+    """A1：`配置文件/` 只收运维拿来部署的东西；构建脚本 / CI 配置 / 仓库级规则文件不属部署资产。"""
+
+    def run_check(self, files):
+        import verify
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for rel in files:
+                path = root / 'docs/deployment/V0.1.0/配置文件' / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('x\n')
+            result = verify.VerifyResult()
+            verify.check_deployment_asset_boundary(root, result)
+            return result
+
+    def test_build_ci_and_repo_rule_files_are_warned_with_their_paths(self):
+        result = self.run_check(['全量/nginx.conf', '全量/build.sh', '全量/.gitattributes',
+                                 '增量/Jenkinsfile', '全量/app/pom.xml', '全量/.gitlab-ci.yml'])
+        self.assertEqual([], result.errors)
+        self.assertEqual(1, len(result.warnings), result.warnings)
+        text = result.warnings[0]
+        for name in ('build.sh', '.gitattributes', 'Jenkinsfile', 'pom.xml', '.gitlab-ci.yml'):
+            self.assertIn(name, text)
+        self.assertNotIn('nginx.conf', text)
+        self.assertIn('成品包', text)
+
+    def test_whitelist_assets_are_not_flagged(self):
+        result = self.run_check(['全量/nginx.conf', '全量/docker-compose.yml', '全量/k8s-app.yaml',
+                                 '全量/bootstrap-prod.yml', '全量/start.sh', '全量/stop.sh', '全量/配置说明.md',
+                                 '增量/配置项清单.md', '全量/nacos/app.yml'])
+        self.assertEqual([], result.warnings)
+        self.assertTrue(any('部署资产边界' in n for n in result.info))
+
+    def test_ci_workflow_directory_is_flagged(self):
+        result = self.run_check(['全量/.github/workflows/deploy.yml'])
+        self.assertEqual(1, len(result.warnings))
+        self.assertIn('.github/workflows', result.warnings[0])
+
+
 class NativeRecoveryConsumerTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

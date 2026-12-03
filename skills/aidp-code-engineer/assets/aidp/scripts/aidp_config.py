@@ -47,7 +47,7 @@ ENTRY_GUARD_OFF_REL = os.path.join("memory", ".entry-guard-off")
 LEGACY_ENTRY_GUARD_OFF_REL = os.path.join("memory", ".pretool-guard-off")
 TEST_GUARD_OFF_REL = os.path.join("memory", ".test-guard-off")
 
-TEMPLATE = runtime_text("# AIDP 项目配置（**人维护**，团队共享、随 git 提交）\n#\n# 这是你可以直接改的那一份。程序写的运行时状态在\n# memory/.sprint-autopilot-baseline.json —— 那份别手动动，会被下一轮覆盖。\n#\n# 改完无需重启任何东西，下一次命令运行即生效。\n# 例外：scheduler.dev_interval / test_interval（调度周期）已写进操作系统定时任务，改后须重跑\n# aidp_scheduler.py install 才生效（watchdog / status 优先读上次安装快照）。\n\nproject:\n  # 项目标识。name = 英文应用编码（默认 git 仓库目录名）；name_cn = 对外中文名称，\n  # 里程碑通知标题、OpenAPI 文档标题、子项目默认命名取它（缺省回退 name → git 仓库名）。\n  name: null\n  name_cn: null\n  # 目标数据库方言（可空，通用键）。null = 通用，不启用任何库专项规则。目前 SKILL 脚本\n  # （--db / --sql-db）只有 dameng 有专项规则：dm / dameng / 达梦* 经 `aidp_config.py sql-db-flag`\n  # 映射为 dameng 后才传，其余值（mysql 等）不传。由用户在技术选型确认数据库后记录\n  # （无人值守下达梦由技术边界判定回写，仅在本键为空时），Agent 不自行推断。\n  sql_dialect: null\n\ndevelopment:\n  # 首次修改需求或修复漏洞前由用户选择，之后在本项目沿用。\n  # null = 尚未选择；current = 直接在当前分支修改；new = 每次独立任务新建分支。\n  # 只记录开发偏好，不创建分支，也不替代部署源对齐或版本发布规则。\n  branch_policy: null\n\n# 可选执行策略；null 表示普通开发/修复默认实现、必要静态检查及本任务相关单测。\n# 额外动作仅采纳明确用户选择的 project-policy 来源，不迁移旧模板自动开关。\n# 来源键 authorization_source 由 Agent 在用户明确选择后记录，不要自行手填；形如：\n#   execution_policy: {authorization_source: {kind: project-policy, user_selected: true, request_id: <请求标识>, text: <用户原话>}}\n# 执行预算（execution_policy.execution_budget，可选；省略 = 按项目规模自适应的默认值）：\n#   并发硬限  agents / processes        = 同时运行的上限，父任务/子 Agent 共用同一并发池，满额排队\n#   总量软限  scanned_files / elapsed_seconds = 默认只预警并按「缩小范围→用缓存→减少重复取证→才请用户决策」降级，不停止\n#   固定硬限  selected_tests / retries   = 始终阻断\n# 此处显式写入的值一律视为硬上限（旧配置同样，不会被静默放宽或降为软限）；autopilot 无人值守链路与部署/推送等高风险动作按硬限处理。\n# 放宽额度不等于业务授权：不会授予全量回归、启动服务、扩大写集或部署。预算分类查看：execution_policy.py budget-report。\nexecution_policy: null\n\ncommit_gate:\n  # 提交前门禁总开关（约定 24：每次 git commit 前跑 __AIDP_HOME__/scripts/commit_gate.py）。\n  # 关掉之后：不再检查台账积压 / CICD 推送欠账。\n  enabled: true\n\nnotify:\n  # 里程碑通知总开关（约定 32：__AIDP_HOME__/scripts/notify.py）。\n  # 未开启或未配置任何渠道时，播报节点静默跳过，不阻断链路。\n  enabled: false\n  # 一个渠道失败时是否尝试下一个\n  fallback: true\n  # autopilot 启动时是否发 #0a「渠道已连通」通知（默认不发，避免噪音）\n  channel_ready_card: false\n  # 渠道按顺序尝试，成功即停。⛔ webhook 地址 / 密钥只经环境变量引用，不明文入库。\n  channels: []\n  # 例：\n  #   - {type: feishu, webhook_env: AIDP_FEISHU_WEBHOOK, secret_env: AIDP_FEISHU_SECRET}\n  #   - {type: dingtalk, webhook_env: AIDP_DINGTALK_WEBHOOK, secret_env: AIDP_DINGTALK_SECRET}\n  #   - {type: wecom, webhook_env: AIDP_WECOM_WEBHOOK}\n  #   - {type: lark-cli, chat_id: \"<chat id>\"}\n  #   - {type: command, command: \"<读 stdin JSON 的发送命令>\"}\n\ncicd:\n  # CICD 提供方（约定 31.5）：github-actions（默认）/ gitlab-ci / jenkins / command / none。\n  provider: github-actions\n  # 兼容旧键（默认值 false，不表达禁令）：单独设 true 或 false 都不改变行为（旧布尔不是授权，是否触发以当次 deploy 授权为准）。\n  # 只有同时存在用户明确选择的禁用来源 auto_trigger_source（kind: project-policy，结构同\n  # execution_policy.authorization_source，由 Agent 在用户明确要求禁止自动触发后记录，不要手填）\n  # 且 auto_trigger: false，才拦截自动触发 / 重试。\n  auto_trigger: false\n  max_retries: 3\n  # 部署环境 → 流水线标识。github-actions = workflow 文件名；gitlab-ci = 分支名（可留空）；\n  # jenkins = Job 路径；command = 原样代入命令模板的 {pipeline}。例：{test: deploy-test.yml}\n  pipelines: {}\n  # 各提供方专属参数（只填所选那个）。⛔ 令牌 / 密码只写环境变量名。\n  # gitlab-ci: {url: https://gitlab.com, project: group/name, token_env: AIDP_GITLAB_TOKEN}\n  # jenkins:   {url: https://jenkins.example.com, user_env: AIDP_JENKINS_USER, token_env: AIDP_JENKINS_TOKEN}\n  # command:   {list: \"...\", view: \"...\", trigger: \"...\", retry: \"...\", check: \"...\"}\n  # ★ 本项目「推送即自动部署」吗（约定 31.5）：true = 推送本身就是触发，⛔ 不再主动触发流水线。\n  # 只记事实、不改 CICD 配置。由 `__AIDP_HOME__/scripts/aidp_state.py cicd-push-autodeploy-yes|-no` 写。\n  push_auto_deploy: false\n  # 推送即自动部署时，推送后最短等待秒数：等满仍取不到流水线状态 → cicd_watch.py 返回 rc=4\n  # （降级放行就绪探针），⛔ 不冻结。防的是「流水线无法被单独触发 + 平台取不到状态」时链路被误冻\n  # 且无恢复路径 —— 那种项目里主动触发恒失败，按失败熔断等于永不放行。\n  push_deploy_min_wait_seconds: 300\n\nstop_guard:\n  # autopilot Stop 护栏（防止无人值守链路在未收口时静默停下）。\n  # 关掉 = 临时逃生舱：护栏误报把你挡住时用，⛔ 排除故障后记得改回 true。\n  enabled: true\n\nentry_guard:\n  # 只控制入口门：Edit 与常见 Bash 写 code/** 前，须绑定本任务 resolve、读取 branch-policy 且目标在 write_set 内。\n  # 临时关闭：touch memory/.entry-guard-off；旧 .pretool-guard-off 仅兼容为入口关闭，迁移后删除旧文件。\n  # 关闭本门不影响 test_guard；故障排除后恢复 true 并删除相应逃生文件。\n  enabled: true\n\ntest_guard:\n  # 独立控制测试范围门：无参/目录/越界测试与 git stash；默认开启。\n  # 临时关闭：touch memory/.test-guard-off；不影响 entry_guard。\n  enabled: true\n\nscheduler:\n  # 7×24 操作系统调度（python3 __AIDP_HOME__/scripts/aidp_scheduler.py install）：\n  # 开发、测试链路各一个用户级定时任务，另装独立 watchdog 巡检（默认 5m）；两链路互不阻塞。\n  dev_interval: 10m\n  test_interval: 5m\n  # 执行 Agent：auto（按 agent_env.py detect）/ claude / codex / dsh\n  agent: auto\n  # 任一链路连续多少个周期无心跳即本地告警（memory/.aidp/alerts.jsonl）+ 里程碑通知\n  stale_cycles: 3\n  # 单轮 tick 的硬上限（秒）。⛔ 它防的是最安静的一种故障：Agent 进程挂死 → 互斥锁被永久\n  # 持有 → 之后每次调度都「上一轮仍在运行，跳过」→ watchdog 永远判 running → 零告警停摆。\n  # agent_loop.sh 用它给 tick 套 timeout（环境变量 AIDP_TICK_MAX_SECONDS 优先，默认 7200）；\n  # watchdog 用 max(stale 阈值, 本值 + 180s 收尾宽限, 1h) 作「持锁超期 = 挂死」的判据（环境变量覆盖后同样生效）。\n  # 0 = 不设上限（不推荐）。\n  tick_max_seconds: 7200\n  # 各 Agent 的非交互执行命令模板（{prompt} 为占位符）；留空用内置默认。\n  # ⛔ 内置默认之外的 CLI 写法请按所用 Agent 当前版本的官方文档自行确认。\n  exec: {}\n  # 例：exec: {codex: \"codex exec --sandbox workspace-write {prompt}\"}\n\nscaffold:\n  # 本项目上次同步到的脚手架版本号。**由 aidp-code-engineer 脚手架写入，人别改**——\n  # 改小会触发不必要的全量覆盖，改大会让真正的升级被跳过。\n  version: null\n  # 升级中途留下的待消费语义改写队列；非 null 表示**上一轮升级尚未真正交付**。\n  pending: null\n\n# autopilot 决策兜底（★ 权威是本版 PRD frontmatter 的 autopilot_decisions 段，\n# 本段仅在 PRD 未声明时生效；全项目一份、无版本维度）。\nautopilot_decisions: {}\n", __file__)
+TEMPLATE = runtime_text("# AIDP 项目配置（**人维护**，团队共享、随 git 提交）\n#\n# 这是你可以直接改的那一份。程序写的运行时状态在\n# memory/.sprint-autopilot-baseline.json —— 那份别手动动，会被下一轮覆盖。\n#\n# 改完无需重启任何东西，下一次命令运行即生效。\n# 例外：scheduler.dev_interval / test_interval（调度周期）已写进操作系统定时任务，改后须重跑\n# aidp_scheduler.py install 才生效（watchdog / status 优先读上次安装快照）。\n\nproject:\n  # 项目标识。name = 英文应用编码（默认 git 仓库目录名）；name_cn = 对外中文名称，\n  # 里程碑通知标题、OpenAPI 文档标题、子项目默认命名取它（缺省回退 name → git 仓库名）。\n  name: null\n  name_cn: null\n  # 目标数据库方言（可空，通用键）。null = 通用，不启用任何库专项规则。目前 SKILL 脚本\n  # （--db / --sql-db）只有 dameng 有专项规则：dm / dameng / 达梦* 经 `aidp_config.py sql-db-flag`\n  # 映射为 dameng 后才传，其余值（mysql 等）不传。由用户在技术选型确认数据库后记录\n  # （无人值守下达梦由技术边界判定回写，仅在本键为空时），Agent 不自行推断。\n  sql_dialect: null\n  # 项目性质（凭据写法的唯一开关，约定 37.4-7）：\n  #   internal = 团队内闭源项目：所有凭据（含数据库口令、令牌）允许带入提交，全量基线写真实值，\n  #              release_baseline_check 的「密码明文」降为 INFO 并标注项目性质=内部；\n  #   public   = 公共开源项目（未选择时按此处理）：敏感项一律写成 `${ENV_NAME:示例值}`，字面真实口令判 ERROR；\n  #   null     = 尚未选择：按 public 处理并在检查报告里提示待选择（无人值守无法询问时同此，做法同 development.branch_policy）。\n  # 由 init / migrate / upgrade 向用户询问一次后写入（脚手架 --visibility），也可\n  # `aidp_config.py set project.visibility internal|public`；读取走 `aidp_config.py visibility`。\n  # 只影响凭据写法：自有系统标识（园区 ID / 地址 / 端口 / context-path 等）无论哪种性质都写基线环境真实值（约定 37.4-7）。\n  visibility: null\n\ndevelopment:\n  # 首次修改需求或修复漏洞前由用户选择，之后在本项目沿用。\n  # null = 尚未选择；current = 直接在当前分支修改；new = 每次独立任务新建分支。\n  # 只记录开发偏好，不创建分支，也不替代部署源对齐或版本发布规则。\n  branch_policy: null\n\n# 可选执行策略；null 表示普通开发/修复默认实现、必要静态检查及本任务相关单测。\n# 额外动作仅采纳明确用户选择的 project-policy 来源，不迁移旧模板自动开关。\n# 来源键 authorization_source 由 Agent 在用户明确选择后记录，不要自行手填；形如：\n#   execution_policy: {authorization_source: {kind: project-policy, user_selected: true, request_id: <请求标识>, text: <用户原话>}}\n# 执行预算（execution_policy.execution_budget，可选；省略 = 按项目规模自适应的默认值）：\n#   并发硬限  agents / processes        = 同时运行的上限，父任务/子 Agent 共用同一并发池，满额排队\n#   总量软限  scanned_files / elapsed_seconds = 默认只预警并按「缩小范围→用缓存→减少重复取证→才请用户决策」降级，不停止\n#   固定硬限  selected_tests / retries   = 始终阻断\n# 此处显式写入的值一律视为硬上限（旧配置同样，不会被静默放宽或降为软限）；autopilot 无人值守链路与部署/推送等高风险动作按硬限处理。\n# 放宽额度不等于业务授权：不会授予全量回归、启动服务、扩大写集或部署。预算分类查看：execution_policy.py budget-report。\nexecution_policy: null\n\ncommit_gate:\n  # 提交前门禁总开关（约定 24：每次 git commit 前跑 __AIDP_HOME__/scripts/commit_gate.py）。\n  # 关掉之后：不再检查台账积压 / CICD 推送欠账。\n  enabled: true\n\nnotify:\n  # 里程碑通知总开关（约定 32：__AIDP_HOME__/scripts/notify.py）。\n  # 未开启或未配置任何渠道时，播报节点静默跳过，不阻断链路。\n  enabled: false\n  # 一个渠道失败时是否尝试下一个\n  fallback: true\n  # autopilot 启动时是否发 #0a「渠道已连通」通知（默认不发，避免噪音）\n  channel_ready_card: false\n  # 渠道按顺序尝试，成功即停。⛔ webhook 地址 / 密钥只经环境变量引用，不明文入库。\n  channels: []\n  # 例：\n  #   - {type: feishu, webhook_env: AIDP_FEISHU_WEBHOOK, secret_env: AIDP_FEISHU_SECRET}\n  #   - {type: dingtalk, webhook_env: AIDP_DINGTALK_WEBHOOK, secret_env: AIDP_DINGTALK_SECRET}\n  #   - {type: wecom, webhook_env: AIDP_WECOM_WEBHOOK}\n  #   - {type: lark-cli, chat_id: \"<chat id>\"}\n  #   - {type: command, command: \"<读 stdin JSON 的发送命令>\"}\n\ncicd:\n  # CICD 提供方（约定 31.5）：github-actions（默认）/ gitlab-ci / jenkins / command / none。\n  provider: github-actions\n  # 兼容旧键（默认值 false，不表达禁令）：单独设 true 或 false 都不改变行为（旧布尔不是授权，是否触发以当次 deploy 授权为准）。\n  # 只有同时存在用户明确选择的禁用来源 auto_trigger_source（kind: project-policy，结构同\n  # execution_policy.authorization_source，由 Agent 在用户明确要求禁止自动触发后记录，不要手填）\n  # 且 auto_trigger: false，才拦截自动触发 / 重试。\n  auto_trigger: false\n  max_retries: 3\n  # 部署环境 → 流水线标识。github-actions = workflow 文件名；gitlab-ci = 分支名（可留空）；\n  # jenkins = Job 路径；command = 原样代入命令模板的 {pipeline}。例：{test: deploy-test.yml}\n  pipelines: {}\n  # 各提供方专属参数（只填所选那个）。⛔ 令牌 / 密码只写环境变量名。\n  # gitlab-ci: {url: https://gitlab.com, project: group/name, token_env: AIDP_GITLAB_TOKEN}\n  # jenkins:   {url: https://jenkins.example.com, user_env: AIDP_JENKINS_USER, token_env: AIDP_JENKINS_TOKEN}\n  # command:   {list: \"...\", view: \"...\", trigger: \"...\", retry: \"...\", check: \"...\"}\n  # ★ 本项目「推送即自动部署」吗（约定 31.5）：true = 推送本身就是触发，⛔ 不再主动触发流水线。\n  # 只记事实、不改 CICD 配置。由 `__AIDP_HOME__/scripts/aidp_state.py cicd-push-autodeploy-yes|-no` 写。\n  push_auto_deploy: false\n  # 推送即自动部署时，推送后最短等待秒数：等满仍取不到流水线状态 → cicd_watch.py 返回 rc=4\n  # （降级放行就绪探针），⛔ 不冻结。防的是「流水线无法被单独触发 + 平台取不到状态」时链路被误冻\n  # 且无恢复路径 —— 那种项目里主动触发恒失败，按失败熔断等于永不放行。\n  push_deploy_min_wait_seconds: 300\n\nstop_guard:\n  # autopilot Stop 护栏（防止无人值守链路在未收口时静默停下）。\n  # 关掉 = 临时逃生舱：护栏误报把你挡住时用，⛔ 排除故障后记得改回 true。\n  enabled: true\n\nentry_guard:\n  # 只控制入口门：Edit 与常见 Bash 写 code/** 前，须绑定本任务 resolve、读取 branch-policy 且目标在 write_set 内。\n  # 临时关闭：touch memory/.entry-guard-off；旧 .pretool-guard-off 仅兼容为入口关闭，迁移后删除旧文件。\n  # 关闭本门不影响 test_guard；故障排除后恢复 true 并删除相应逃生文件。\n  enabled: true\n\ntest_guard:\n  # 独立控制测试范围门：无参/目录/越界测试与 git stash；默认开启。\n  # 临时关闭：touch memory/.test-guard-off；不影响 entry_guard。\n  enabled: true\n\nscheduler:\n  # 7×24 操作系统调度（python3 __AIDP_HOME__/scripts/aidp_scheduler.py install）：\n  # 开发、测试链路各一个用户级定时任务，另装独立 watchdog 巡检（默认 5m）；两链路互不阻塞。\n  dev_interval: 10m\n  test_interval: 5m\n  # 执行 Agent：auto（按 agent_env.py detect）/ claude / codex / dsh\n  agent: auto\n  # 任一链路连续多少个周期无心跳即本地告警（memory/.aidp/alerts.jsonl）+ 里程碑通知\n  stale_cycles: 3\n  # 单轮 tick 的硬上限（秒）。⛔ 它防的是最安静的一种故障：Agent 进程挂死 → 互斥锁被永久\n  # 持有 → 之后每次调度都「上一轮仍在运行，跳过」→ watchdog 永远判 running → 零告警停摆。\n  # agent_loop.sh 用它给 tick 套 timeout（环境变量 AIDP_TICK_MAX_SECONDS 优先，默认 7200）；\n  # watchdog 用 max(stale 阈值, 本值 + 180s 收尾宽限, 1h) 作「持锁超期 = 挂死」的判据（环境变量覆盖后同样生效）。\n  # 0 = 不设上限（不推荐）。\n  tick_max_seconds: 7200\n  # 各 Agent 的非交互执行命令模板（{prompt} 为占位符）；留空用内置默认。\n  # ⛔ 内置默认之外的 CLI 写法请按所用 Agent 当前版本的官方文档自行确认。\n  exec: {}\n  # 例：exec: {codex: \"codex exec --sandbox workspace-write {prompt}\"}\n\nscaffold:\n  # 本项目上次同步到的脚手架版本号。**由 aidp-code-engineer 脚手架写入，人别改**——\n  # 改小会触发不必要的全量覆盖，改大会让真正的升级被跳过。\n  version: null\n  # 升级中途留下的待消费语义改写队列；非 null 表示**上一轮升级尚未真正交付**。\n  pending: null\n\n# autopilot 决策兜底（★ 权威是本版 PRD frontmatter 的 autopilot_decisions 段，\n# 本段仅在 PRD 未声明时生效；全项目一份、无版本维度）。\nautopilot_decisions: {}\n", __file__)
 
 
 # ───────────────────────── 读 ─────────────────────────
@@ -275,6 +275,43 @@ def read_branch_policy(root="."):
     if not isinstance(section, dict):
         raise ValueError("development 必须是配置映射")
     return validate_branch_policy(section.get("branch_policy"))
+
+
+VISIBILITY_VALUES = ("internal", "public")
+
+
+def validate_visibility(value):
+    """项目性质：未选择（None）或 internal / public；非法值不能静默放宽凭据策略。"""
+    if value is not None and value not in VISIBILITY_VALUES:
+        raise ValueError("project.visibility 必须为 null、internal 或 public")
+    return value
+
+
+def project_visibility(root="."):
+    """项目性质（`project.visibility`）的**唯一读取点**——检查器、脚手架与后续凭据相关消费方都走它。
+
+    → {"policy": 原值|None, "effective": "internal"|"public", "needs_choice": bool, "status": ...}
+    · internal：团队内闭源，所有凭据允许带入提交；
+    · public / 未选择：沿用「示例值 / `${ENV:示例值}`」口径（`effective` 恒为 public，未选择另置 needs_choice，
+      调用方在报告里提示待选择，做法同 development.branch_policy）；
+    · 非法值或配置无法解析：`status=invalid`，`effective` 仍取最严的 public，绝不因配置损坏放宽凭据策略。
+    读取不创建配置、不改动任何文件。
+    """
+    data, ok = load(root)
+    if not ok or not isinstance(data, dict):
+        return {"policy": None, "effective": "public", "needs_choice": False, "status": "invalid",
+                "error": "无法解析 memory/aidp-config.yaml"}
+    sec = data.get("project")
+    raw = sec.get("visibility") if isinstance(sec, dict) else None
+    if isinstance(raw, str):
+        raw = _str_or_none(raw)
+    try:
+        policy = validate_visibility(raw)
+    except ValueError as exc:
+        return {"policy": raw, "effective": "public", "needs_choice": False, "status": "invalid",
+                "error": str(exc)}
+    return {"policy": policy, "effective": policy or "public", "needs_choice": policy is None,
+            "status": "needs-choice" if policy is None else "ready"}
 
 
 def read_execution_policy(root="."):
@@ -594,7 +631,9 @@ def coerce_value(key, raw):
         if n < _INT_KEYS[key]:
             raise ValueError("%s 必须 >= %d：%r" % (key, _INT_KEYS[key], raw))
         return n
-    if key == "cicd.provider":
+    if key == "project.visibility":
+        validate_visibility(raw)
+    elif key == "cicd.provider":
         from cicd_providers import PROVIDERS
         if raw not in PROVIDERS:
             raise ValueError("cicd.provider 必须是 %s：%r" % ("/".join(PROVIDERS), raw))
@@ -630,6 +669,9 @@ def config_warnings(root="."):
             ok = False
         if not ok:
             out.append("%s=%r 非法（须为整数且 >= %d），已按缺省处理" % (key, v, lo))
+    vis = project_visibility(root)
+    if vis["status"] == "invalid" and vis.get("error"):
+        out.append("%s（现值 %r），已按 public 处理" % (vis["error"], vis["policy"]))
     ag = _dig(data, "scheduler.agent")
     if ag is not None and str(ag) not in SCHEDULER_AGENTS:
         out.append("scheduler.agent=%r 不在 %s 内（install 会拒绝）" % (ag, "/".join(SCHEDULER_AGENTS)))
@@ -706,6 +748,8 @@ def set_scalar(root, dotted, value):
     sec, key = parts
     if dotted == "development.branch_policy":
         validate_branch_policy(value)
+    elif dotted == "project.visibility":
+        validate_visibility(value)
     else:
         _fmt_scalar(value)  # 含换行 / 引号冲突的值在写盘前拒绝
     p = ensure(root)
@@ -783,6 +827,17 @@ def _self_check():
         ok.append(("模板缺省 project 段为空", project_config(d) == {"name": None, "name_cn": None}))
         set_scalar(d, "project.name_cn", "示例平台")
         ok.append(("project.name_cn 写入后可读", project_config(d)["name_cn"] == "示例平台"))
+        ok.append(("模板缺省 project.visibility 为空 → 待选择、按 public 处理",
+                   project_visibility(d)["policy"] is None and project_visibility(d)["needs_choice"]
+                   and project_visibility(d)["effective"] == "public"))
+        set_scalar(d, "project.visibility", "internal")
+        ok.append(("project.visibility=internal 写入后可读", project_visibility(d)["effective"] == "internal"))
+        try:
+            set_scalar(d, "project.visibility", "secret")
+            ok.append(("★ 非法 visibility 被拒绝", False))
+        except ValueError:
+            ok.append(("★ 非法 visibility 被拒绝", True))
+        set_scalar(d, "project.visibility", None)
         ok.append(("模板缺省 sql_dialect 为空（通用）", sql_dialect(d) is None))
         set_scalar(d, "project.sql_dialect", "x-db")
         ok.append(("project.sql_dialect 写入后原样可读", sql_dialect(d) == "x-db"))
@@ -904,6 +959,8 @@ def main(argv=None):
     sub.add_parser("ensure").add_argument("--root", default=argparse.SUPPRESS)
     sub.add_parser("branch-policy", help="只读查询开发分支偏好与首次选择状态（同时落「已读取」运行态标记）").add_argument(
         "--root", default=argparse.SUPPRESS)
+    sub.add_parser("visibility", help="只读查询项目性质 project.visibility（退出 0=已选 / 3=尚未选择 / 2=非法；输出 JSON）").add_argument(
+        "--root", default=argparse.SUPPRESS)
     sub.add_parser("cicd-enabled", help="只读：CICD 是否启用（退出 0=启用 / 1=未启用；--json 输出 {enabled, reason}）").add_argument(
         "--json", action="store_true")
     sub.add_parser("sql-db-flag", help="输出 SKILL 脚本 --db/--sql-db 的取值（dameng 或空 = 不传）").add_argument(
@@ -917,6 +974,10 @@ def main(argv=None):
         if a.json:
             print(json.dumps({"enabled": enabled, "reason": why}, ensure_ascii=False))
         return 0 if enabled else 1
+    if a.cmd == "visibility":
+        state = project_visibility(root)
+        print(json.dumps(state, ensure_ascii=False))
+        return 2 if state["status"] == "invalid" else 3 if state["needs_choice"] else 0
     if a.cmd == "sql-db-flag":
         print(sql_db_flag(root))
         return 0
@@ -955,6 +1016,7 @@ def main(argv=None):
                       "project": project_config(root),
                       "sql_dialect": sql_dialect(root),
                       "sql_db_flag": sql_db_flag(root),
+                      "visibility": project_visibility(root),
                       "warnings": config_warnings(root),
                       "commit_gate_enabled": commit_gate_enabled(root),
                       "notify": notify_config(root),

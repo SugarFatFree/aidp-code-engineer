@@ -641,6 +641,40 @@ def check_deployment_two_track_layout(root: Path, r: VerifyResult):
         r.note("部署产物两轨落位一致（sql/{增量,全量}/ + 配置文件/{增量,全量}/）")
 
 
+# 约定 37.2「部署资产边界」黑名单：构建与打包脚本 / CI 配置 / 仓库级规则文件不属部署资产（运维只拿成品包）
+NON_DEPLOY_FILES = {
+    "build.sh", "build.bat", "build.cmd", "build.ps1", "makefile", "pom.xml", "build.gradle", "build.gradle.kts",
+    "settings.gradle", "package.json", "package-lock.json", "jenkinsfile", ".gitlab-ci.yml", ".travis.yml",
+    "azure-pipelines.yml", ".gitattributes", ".editorconfig", ".gitignore",
+}
+NON_DEPLOY_DIRS = (".github/workflows",)
+
+
+def check_deployment_asset_boundary(root: Path, r: VerifyResult):
+    """`配置文件/` 下发现构建脚本、CI 配置或仓库级规则文件 → WARN（约定 37.2：运维只拿成品包）。"""
+    dep = root / "docs/deployment"
+    if not dep.is_dir():
+        return
+    hits, scanned = [], 0
+    for v in _version_dirs(dep):
+        cfg = v / "配置文件"
+        if not cfg.is_dir():
+            continue
+        for f in sorted(cfg.rglob("*")):
+            if not f.is_file():
+                continue
+            scanned += 1
+            rel = f.relative_to(root).as_posix()
+            if f.name.lower() in NON_DEPLOY_FILES or any(f"/{d}/" in rel for d in NON_DEPLOY_DIRS):
+                hits.append(rel)
+    if hits:
+        r.warn(f"约定 37.2 部署资产边界：配置文件/ 下有 {len(hits)} 个不属部署资产的文件（构建与打包脚本 / CI 配置 / "
+               f"仓库级规则文件）：{_head(hits, 6, '、')} —— 运维只拿成品包（名称写进部署流程），构建由开发侧 CI 负责；"
+               f"移出 配置文件/（留在代码仓库原位）。白名单：配置中心配置、nginx/compose/k8s、SQL、运维说明、启停脚本")
+    elif scanned:
+        r.note("部署资产边界：配置文件/ 下未发现构建脚本、CI 配置或仓库级规则文件")
+
+
 def check_deployment_docs(root: Path, r: VerifyResult, version=None):
     """只核当前版本的已有操作指引，不把历史资料或独立分册当日常欠账。"""
     version = version or _current_version(root)
@@ -713,13 +747,25 @@ def check_runtime_artifact_vcs(root: Path, r: VerifyResult):
         r.note(f"运行时产物入库策略一致（巡检 {len(arts)} 项）")
 
 
+def _visibility(root: Path) -> str:
+    """项目性质 effective 值（internal / public）；配置缺失或非法按最严的 public。"""
+    try:
+        import aidp_config
+        return aidp_config.project_visibility(str(root))["effective"]
+    except Exception:
+        return "public"
+
+
 def check_tracked_credentials(root: Path, r: VerifyResult):
     res = L.git(root, "ls-files", "-z")
     if res is None or res.returncode != 0:
         return
     bad = [p for p in res.stdout.split("\0") if p and (re.search(r"(^|/)auth\.[^/]+\.json$", p)
                                                         or re.search(r"(^|/)env/\.env(\..+)?$", p))]
-    if bad:
+    if bad and _visibility(root) == "internal":
+        r.note(f"凭证类文件被 git 跟踪：{_head(bad, 6, '、')} —— 项目性质=内部（project.visibility=internal），"
+               f"凭据允许带入提交，仅提示")
+    elif bad:
         r.error(f"凭证类文件被 git 跟踪：{_head(bad, 6, '、')} → `git rm --cached` 并轮换凭据")
 
 
@@ -735,7 +781,7 @@ def check_gitignore(root: Path, r: VerifyResult):
         return
     tpl = L.ASSETS / "root/gitignore.tpl"
     if tpl.is_file():
-        want = L.gitignore_block(tpl.read_text(encoding="utf-8"))
+        want = L.gitignore_block(tpl.read_text(encoding="utf-8"), _visibility(root))
         have = lines[lines.index(L.GITIGNORE_BEGIN):lines.index(L.GITIGNORE_END) + 1]
         if want != have:
             r.warn(".gitignore 托管区落后于脚手架模板 → 重跑脚手架 upgrade")
@@ -1397,6 +1443,7 @@ def main(argv=None) -> int:
     check_code_layout(root, r)
     check_code_readme(root, r)
     check_deployment_two_track_layout(root, r)
+    check_deployment_asset_boundary(root, r)
     check_deployment_docs(root, r, version)
     check_sql_version_dir_consistency(root, r)
     if vcs_mode == "git":

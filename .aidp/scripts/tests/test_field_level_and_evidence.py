@@ -349,6 +349,7 @@ def test_config_consolidation():
     _want = (REPO / "memory/aidp-config.yaml").read_text(encoding="utf-8")
     _want = re.sub(r"(?m)^(  name(?:_cn)?): .*$", r"\1: null", _want, count=2)
     _want = re.sub(r"(?m)^(  branch_policy): .*$", r"\1: null", _want, count=1)
+    _want = re.sub(r"(?m)^(  visibility): .*$", r"\1: null", _want, count=1)
     _want = _rt(_want.replace("{{AIDP_HOME}}", "__AIDP_HOME__"), str(REPO / ".aidp/scripts/aidp_config.py"))
     check("★ 配置骨架正文一致且不传播项目名称或维护者分支选择", cfg.TEMPLATE == _want)
     # ★ 读方拿得到键才算配置项存在：scheduler_config 不返回 tick_max_seconds 时，

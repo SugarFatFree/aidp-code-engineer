@@ -6,6 +6,7 @@
     python3 scaffold.py <root> --detect                       # 只探测，输出 JSON（模式 / Agent / 代码与输入扫描）
     python3 scaffold.py <root> [--mode auto|init|migrate|upgrade] [--version V0.1.0] [--user NAME]
                         [--agent claude,codex,dsh] [--adapter-mode link|copy] [--name-cn 中文名]
+                        [--branch-policy current|new] [--visibility internal|public]
                         [--force] [--keep-backups N] [--keep-days N] [--no-agent-sync] [--json]
 
 模式自动判定：项目根有 `.aidp/` → upgrade；无 `.aidp/` 但有代码 → migrate；否则 → init。
@@ -252,6 +253,7 @@ def detect(root: Path) -> dict:
     env = os.environ.get("AIDP_AGENT", "").strip()
     cfg = read_project_cfg(root)
     policy = aidp_config.branch_policy(root)
+    visibility = aidp_config.project_visibility(root)
     recovery = native_recovery_evidence(root)
     return {
         "root": str(root),
@@ -265,6 +267,8 @@ def detect(root: Path) -> dict:
         "vcs_mode": policy["vcs_mode"],
         "branch_policy": policy["policy"],
         "needs_choice": policy["needs_choice"],
+        "visibility": visibility["policy"],
+        "visibility_needs_choice": visibility["needs_choice"],
         "version_guess": guess_version(root),
         "agents": {"markers": marker_agents(root), "env": env or None,
                    "resolved_without_prompt": (marker_agents(root) or (parse_agents(env) if env else None))},
@@ -1014,8 +1018,9 @@ def report_config_state(root: Path, have: str, rep: Report, project_version=None
 
 
 def sync_config(root: Path, ctx: dict, rep: Report, bk: "Backup", agents=("claude",),
-                branch_policy=None, previous_template=None, project_version=None):
+                branch_policy=None, previous_template=None, project_version=None, visibility=None):
     aidp_config.validate_branch_policy(branch_policy)
+    aidp_config.validate_visibility(visibility)
     tpl = L.render((L.SKILL_DIR / L.CONFIG_TPL_REL).read_text(encoding="utf-8"), ctx)
     tpl = tpl.replace("{{AIDP_HOME}}", runtime_home_for(agents))
     dst = root / "memory/aidp-config.yaml"
@@ -1068,6 +1073,18 @@ def sync_config(root: Path, ctx: dict, rep: Report, bk: "Backup", agents=("claud
             rep.act("update", "memory/aidp-config.yaml", "；".join(detail))
         report_config_state(root, have, rep, project_version)
     save_branch_policy(root, branch_policy, rep, bk, backup=existed)
+    save_visibility(root, visibility, rep, bk, backup=existed)
+
+
+def save_visibility(root: Path, value, rep: Report, bk: "Backup", backup=True):
+    """项目性质：缺参保留原值（沿用现值，不重复询问）；显式选择才写入 `project.visibility`。"""
+    aidp_config.validate_visibility(value)
+    if value is not None and aidp_config.project_visibility(root)["policy"] != value:
+        if backup:
+            bk.save("memory/aidp-config.yaml")
+        with L.file_mutation(root / "memory/aidp-config.yaml"):
+            aidp_config.set_scalar(root, "project.visibility", value)
+        rep.act("update", "memory/aidp-config.yaml", "保存项目性质（project.visibility）：" + value)
 
 
 def save_branch_policy(root: Path, policy, rep: Report, bk: "Backup", backup=True):
@@ -1172,7 +1189,8 @@ def sync_root_files(root: Path, ctx: dict, agents, rep: Report, bk: "Backup"):
         rep.act("create", "env/.env")
     gi = root / ".gitignore"
     have = gi.read_text(encoding="utf-8") if gi.exists() else None
-    want = L.merge_gitignore(have, (L.ASSETS / "root/gitignore.tpl").read_text(encoding="utf-8"))
+    want = L.merge_gitignore(have, (L.ASSETS / "root/gitignore.tpl").read_text(encoding="utf-8"),
+                             aidp_config.project_visibility(root)["effective"])
     if have != want:
         bk.save(".gitignore")
         L.write_text_lf(gi, want)
@@ -2321,6 +2339,7 @@ def _run_native_impl(root: Path, a, mode: str, agents: list, agent_source: str,
         rep.warn("项目脚手架版本高于当前脚手架包，保留原运行包和 Agent 入口")
         preference_backup = Backup(root, rep)
         save_branch_policy(root, getattr(a, "branch_policy", None), rep, preference_backup)
+        save_visibility(root, getattr(a, "visibility", None), rep, preference_backup)
         dsh_extensions = install_dsh_command_plugin(mode, agents, rep)
         return {"mode": mode, "project": project, "version": version, "user": user,
                 "vcs_mode": vcs.detect_mode(root), "dsh_extensions": dsh_extensions,
@@ -2523,7 +2542,8 @@ def _run_native_impl(root: Path, a, mode: str, agents: list, agent_source: str,
         _mkdir(root / rel, parents=True, exist_ok=True)
     sync_docs(root, bool(previous), rep, bk, agents)
     sync_config(root, ctx, rep, bk, agents, branch_policy=getattr(a, "branch_policy", None),
-                previous_template=config_template_before, project_version=previous)
+                previous_template=config_template_before, project_version=previous,
+                visibility=getattr(a, "visibility", None))
     sync_memory(root, ctx, bool(previous), rep, bk, agents)
     sync_root_files(root, ctx, agents, rep, bk)
     if decision != "protect":
@@ -2669,6 +2689,7 @@ def _run_native_impl(root: Path, a, mode: str, agents: list, agent_source: str,
 def run(root: Path, a) -> dict:
     aidp_config.validate_branch_policy(getattr(a, "branch_policy", None))
     aidp_config.read_branch_policy(root)  # 非法旧配置在任何安装写入前拒绝；未选 null 不阻断安装。
+    aidp_config.validate_visibility(getattr(a, "visibility", None))
     if (root / ".aidp").is_symlink() and (root / ".aidp").exists():
         raise ValueError(f"旧运行目录是 symlink，拒绝跟随：{root / '.aidp'}")
     rep = Report()
@@ -2684,6 +2705,13 @@ def run(root: Path, a) -> dict:
         result = _run_native(root, a, mode, agents, agent_source)
     policy = aidp_config.branch_policy(root)
     result.update(branch_policy=policy["policy"], needs_choice=policy["needs_choice"])
+    visibility = aidp_config.project_visibility(root)
+    result.update(visibility=visibility["policy"], visibility_needs_choice=visibility["needs_choice"])
+    if visibility["needs_choice"]:
+        result["warnings"] = list(result.get("warnings") or []) + [
+            "项目性质（project.visibility）尚未选择，按 public 处理（凭据一律写 `${ENV:示例值}`）。"
+            "请向用户询问一次：团队内闭源（internal，凭据允许带入提交）/ 公共开源（public），"
+            "再用 `scaffold.py --visibility internal|public` 或 `aidp_config.py set project.visibility …` 保存"]
     return result
 
 
@@ -2760,6 +2788,9 @@ def main(argv=None) -> int:
     ap.add_argument("--name-cn", default=None, help="项目中文名（写入 memory/aidp-config.yaml）")
     ap.add_argument("--branch-policy", choices=("current", "new"), default=None,
                     help="显式保存开发分支偏好；缺省保留已有选择或 null，不创建或切换分支")
+    ap.add_argument("--visibility", choices=("internal", "public"), default=None,
+                    help="项目性质（写入 memory/aidp-config.yaml 的 project.visibility）：internal = 团队内闭源，凭据允许带入提交；"
+                         "public = 公共开源，敏感项写 ${ENV:示例值}；缺省保留原值，未选择保持 null 并提示")
     ap.add_argument("--force", action="store_true", help="无视版本门控覆盖契约文件")
     ap.add_argument("--keep-backups", type=int, default=L.PRUNE_KEEP_LAST_DEFAULT,
                     help="备份保留个数（0 = 不清理）")

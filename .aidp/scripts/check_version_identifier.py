@@ -208,6 +208,7 @@ def load_ignore_patterns(root, extra=None):
     这种归属靠启发式猜不准（它长得和自家子模块一模一样），故交由项目显式声明。
     """
     pats = list(extra or [])
+    pats += load_policy(root)["exempt_paths"]
     path = os.path.join(root, VERSION_IGNORE_FILE)
     text = _read(path)
     if text:
@@ -216,6 +217,48 @@ def load_ignore_patterns(root, extra=None):
             if line and not line.startswith("#"):
                 pats.append(line)
     return pats
+
+
+def _str_list(v):
+    """配置值 → 字符串列表；形态不对（数字 / 布尔 / 映射）一律当未配置，不抛错。"""
+    if isinstance(v, str):
+        v = [v]
+    if not isinstance(v, list):
+        return []
+    return [x.strip() for x in v if isinstance(x, str) and x.strip()]
+
+
+def load_policy(root):
+    """读 `memory/aidp-config.yaml` 的 `version_identifier` 段（项目级豁免 / 映射声明）。
+
+    · `exempt_paths`：不是本应用自报版本的文件 / 目录 glob，与 `.aidp-version-ignore`、`--exclude` 合并；
+    · `exempt_names`：精确常量名（不区分大小写）豁免，如 `RULE_VERSION`；
+    · `extra_names`：额外按「制品版本」对待的名字（默认只认大写 `*_VERSION`），如 `ruleVersion`；
+      只产生 `code-constant` 落点，默认档不改、仅 `--apply-scope all` 才写回。
+    配置缺失 / 解析失败 / 形态不对 → 全部按空处理（等价于没配置，行为同旧版）。
+    """
+    empty = {"exempt_paths": [], "exempt_names": set(), "extra_names": []}
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import aidp_config
+        sec = aidp_config.get(root, "version_identifier")
+    except Exception:
+        return empty
+    if not isinstance(sec, dict):
+        return empty
+    return {"exempt_paths": _str_list(sec.get("exempt_paths")),
+            "exempt_names": {n.upper() for n in _str_list(sec.get("exempt_names"))},
+            "extra_names": _str_list(sec.get("extra_names"))}
+
+
+def _extra_const_re(names):
+    """`extra_names` → 匹配 `name = "x.y.z"` / `"name": "x.y.z"` / `name := "x.y.z"` 的正则。"""
+    if not names:
+        return None
+    alt = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    return re.compile(
+        r"(?<![.\w$])(" + alt + r")[\"']?\s*(?::\s*[\w<>\[\], .?]+)?\s*(?:=|:=|:)\s*"
+        r"""["']([vV]?\d+\.\d+(?:\.\d+)?(?:[-.+][0-9A-Za-z.-]+)?)["']""")
 
 
 def is_ignored(rel, patterns):
@@ -262,19 +305,33 @@ def _read(path, limit=400_000):
         return None
 
 
-def scan_code_constants(path, rel):
-    """代码内 `*_VERSION = "x.y.z"` 常量落点。"""
+def scan_code_constants(path, rel, opts=None):
+    """代码内 `*_VERSION = "x.y.z"` 常量落点；`opts`（见 `load_policy`）可豁免名字 / 追加名字。"""
+    opts = opts or {}
+    exempt = opts.get("exempt_names") or set()
+    extra_re = opts.get("extra_re")
     text = _read(path)
-    if not text or "VERSION" not in text:
+    if not text:
         return []
-    hits = []
+    if "VERSION" not in text and not extra_re:
+        return []
+    hits, seen = [], set()
     for m in CONST_RE.finditer(text):
         name = m.group(1)
-        if is_denied_const(name):
+        if is_denied_const(name) or name.upper() in exempt:
             continue
         line = text.count("\n", 0, m.start()) + 1
+        seen.add((line, name))
         hits.append({"kind": "code-constant", "file": rel, "line": line,
                      "name": name, "value": m.group(2)})
+    if extra_re:
+        for m in extra_re.finditer(text):
+            name = m.group(1)
+            line = text.count("\n", 0, m.start()) + 1
+            if name.upper() in exempt or (line, name) in seen:
+                continue
+            hits.append({"kind": "code-constant", "file": rel, "line": line,
+                         "name": name, "value": m.group(2)})
     return hits
 
 
@@ -788,6 +845,68 @@ def _writer_for(hit):
     return None
 
 
+# 非构建描述符的落点：版本串可能被业务逻辑 / 外部接口读取（`/health` 响应、API 版本字段、网关路由…）
+ADVISORY_KINDS = {"code-constant", "runtime-config"}
+ADVISORY_NOTE = ("可能影响外部契约（该值可能被业务逻辑或外部接口读取），默认只告警不自动改；"
+                 "确认无外部依赖后用 --apply-scope all，或在 memory/aidp-config.yaml 的 "
+                 "version_identifier.exempt_names 声明豁免")
+
+# 残留旧版本串扫描：只扫文档类文件，且跳过「历史就该写旧版本」的位置
+RESIDUAL_DOC_EXTS = {".md", ".markdown", ".txt", ".rst", ".adoc"}
+RESIDUAL_SKIP_NAME_RE = re.compile(r"(更新日志|变更历史|变更记录|CHANGELOG|RELEASE[-_ ]?NOTES|HISTORY)", re.I)
+RESIDUAL_SKIP_DIR_RE = re.compile(r"^(V\d+(\.\d+)*|v\d+(\.\d+)*|audit|archive|archives|reports)$")
+RESIDUAL_LIMIT = 100
+
+
+def scan_residual_doc_refs(root, old_values, ignore_patterns=None, limit=RESIDUAL_LIMIT):
+    """`--apply` 写回后，列出文档里仍写着**旧版本串**的位置（只列清单，⛔ 不改文档）。
+
+    文档里的版本串语境各异（历史记录 / 示例 / 镜像标签），机器改写只会改错，故交人判；
+    跳过：更新日志 / 变更历史类文件、`V*.*.*` 版本目录与 `audit/`（历史归档本就该写旧版本）。
+    旧值按边界匹配（不命中 `10.2.0` / `0.2.01`），可带 `V`/`v` 前缀。
+    """
+    olds = sorted({normalize(v) for v in old_values if v and not is_placeholder(v)})
+    if not olds:
+        return []
+    pats = [re.compile(r"(?<![\w.])[vV]?" + re.escape(o) + r"(?![\w]|\.\d)") for o in olds]
+    out = []
+    ignore_patterns = ignore_patterns or []
+    targets = [os.path.join(root, "docs")]
+    targets += [os.path.join(root, n) for n in sorted(os.listdir(root))
+                if os.path.isfile(os.path.join(root, n))
+                and os.path.splitext(n)[1].lower() in RESIDUAL_DOC_EXTS]
+    for target in targets:
+        walker = [(os.path.dirname(target), [], [os.path.basename(target)])] if os.path.isfile(target) \
+            else None
+        if walker is None:
+            if not os.path.isdir(target):
+                continue
+            walker = os.walk(target)
+        for dirpath, dirnames, filenames in walker:
+            dirnames[:] = sorted(d for d in dirnames
+                                 if d not in SKIP_DIRS and not d.startswith(".")
+                                 and not RESIDUAL_SKIP_DIR_RE.match(d))
+            for fn in sorted(filenames):
+                if os.path.splitext(fn)[1].lower() not in RESIDUAL_DOC_EXTS \
+                        or RESIDUAL_SKIP_NAME_RE.search(fn):
+                    continue
+                full = os.path.join(dirpath, fn)
+                rel = os.path.relpath(full, root).replace(os.sep, "/")
+                if is_ignored(rel, ignore_patterns):
+                    continue
+                text = _read(full)
+                if not text:
+                    continue
+                for i, line in enumerate(text.split("\n"), 1):
+                    for o, pat in zip(olds, pats):
+                        if pat.search(line):
+                            out.append({"file": rel, "line": i, "old": o, "text": line.strip()[:120]})
+                            break
+                    if len(out) >= limit:
+                        return out
+    return out
+
+
 def apply_fixes(root, mismatched, want, scope):
     """把 `mismatched[]` 中属于 scope 的落点改成目标版本。
 
@@ -799,7 +918,7 @@ def apply_fixes(root, mismatched, want, scope):
     applied, skipped, failed = [], [], []
     for hit in mismatched:
         if hit["kind"] not in allow:
-            skipped.append(hit)
+            skipped.append(dict(hit, note=ADVISORY_NOTE) if hit["kind"] in ADVISORY_KINDS else hit)
             continue
         writer = _writer_for(hit)
         if writer is None:
@@ -832,7 +951,7 @@ def apply_fixes(root, mismatched, want, scope):
     return applied, skipped, failed
 
 
-def collect(root, rel_paths, ignore_patterns=None, skipped_inherited=None):
+def collect(root, rel_paths, ignore_patterns=None, skipped_inherited=None, opts=None):
     """扫全部落点，返回命中列表。`skipped_inherited` 见 scan_pom 的同名参数。"""
     found = []
     for path in walk_files(root, rel_paths, ignore_patterns):
@@ -853,7 +972,7 @@ def collect(root, rel_paths, ignore_patterns=None, skipped_inherited=None):
         elif re.match(r"^application([-.].+)?\.ya?ml$", base):
             found += scan_app_yaml(path, rel)
         elif ext in CODE_EXTS:
-            found += scan_code_constants(path, rel)
+            found += scan_code_constants(path, rel, opts)
     return found
 
 
@@ -864,7 +983,9 @@ def run(root, release_version, rel_paths, ignore_patterns=None):
     if ignore_patterns is None:
         ignore_patterns = load_ignore_patterns(root)
     skipped_inherited = []
-    found = collect(root, rel_paths, ignore_patterns, skipped_inherited)
+    policy = load_policy(root)
+    opts = {"exempt_names": policy["exempt_names"], "extra_re": _extra_const_re(policy["extra_names"])}
+    found = collect(root, rel_paths, ignore_patterns, skipped_inherited, opts)
     if not found:
         return {
             "applicable": False,
@@ -943,6 +1064,8 @@ def main():
         result["applied"] = applied
         result["skipped_out_of_scope"] = skipped
         result["apply_failed"] = failed
+        result["residual_doc_refs"] = scan_residual_doc_refs(
+            args.root, [h["value"] for h in applied], ignore_patterns) if applied else []
 
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -956,10 +1079,18 @@ def main():
         for h in result.get("skipped_out_of_scope") or []:
             loc = f"{h['file']}:{h['line']}" if h["line"] else h["file"]
             print(f"  · [scope 外未改] {loc} —— {h['name']} = {h['value']}"
-                  f"（{h['kind']}；如需一并改用 --apply-scope all）")
+                  f"（{h['kind']}；{ADVISORY_NOTE}）")
         for h in result.get("apply_failed") or []:
             loc = f"{h['file']}:{h['line']}" if h["line"] else h["file"]
             print(f"  · [写回失败] {loc} —— {h['name']}：{h['error']}")
+
+    residual = result.get("residual_doc_refs") or []
+    if residual:
+        print(f"[RESIDUAL] 文档中仍有 {len(residual)} 处残留旧版本串（只列清单、未改文档，请人核对是否应同步）：")
+        for r in residual[:30]:
+            print(f"  · {r['file']}:{r['line']} —— {r['old']}：{r['text']}")
+        if len(residual) > 30:
+            print(f"  · …另 {len(residual) - 30} 处，完整清单见 --json 的 residual_doc_refs")
 
     if not result["applicable"]:
         print(f"[SKIP] {result['reason']}")
@@ -1028,7 +1159,8 @@ def main():
           f"{result['release_version']}（归一化后应为 {result['normalized']}）：")
     for h in result["mismatched"]:
         loc = f"{h['file']}:{h['line']}" if h["line"] else h["file"]
-        print(f"  · {loc} —— {h['name']} = {h['value']}（应为 {result['normalized']}）")
+        risk = "  ⚠️ 可能影响外部契约，默认不自动改" if h["kind"] in ADVISORY_KINDS else ""
+        print(f"  · {loc} —— {h['name']} = {h['value']}（应为 {result['normalized']}）{risk}")
     print(f"  已对齐 {len(result['matched'])} 处 / 占位豁免 {len(result['placeholders'])} 处"
           f" / 共扫 {result['scanned']} 个落点。{inherit_note}")
     print("  处置：交互式由用户三选一（自动改为本版本 / 保持不变并说明理由 / 中止发布）；"

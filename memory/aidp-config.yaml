@@ -107,6 +107,18 @@ test_guard:
   # 临时关闭：touch memory/.test-guard-off；不影响 entry_guard。
   enabled: true
 
+version_identifier:
+  # 「发布版本 ↔ 代码内自报版本」对齐检查（{{AIDP_HOME}}/scripts/check_version_identifier.py，/version 规划期与发布期调用）
+  # 的项目级声明。三项都是列表，缺省 [] = 不豁免、不追加；与仓库根 .aidp-version-ignore、--exclude 合并生效。
+  # 默认档只自动改构建描述符（pom.xml / package.json …）；代码常量与 application.yml 只告警（可能影响外部契约）。
+  # exempt_paths：不是本应用自报版本的文件 / 目录 glob（相对仓库根），如 vendored 的第三方工程。例：[code/backend/third-party-lib]
+  exempt_paths: []
+  # exempt_names：精确常量名豁免（不区分大小写），该名的赋值与发布版本无关。例：[RULE_VERSION]
+  exempt_names: []
+  # extra_names：额外按「制品版本」对待的名字（默认只认大写 *_VERSION 常量）。例：[ruleVersion, rule_version]
+  # 规则版本 / 协议版本通常独立演进，故默认不检出；确需随发布同步才在此声明，且只在 --apply-scope all 下写回。
+  extra_names: []
+
 scheduler:
   # 7×24 操作系统调度（python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py install）：
   # 开发、测试链路各一个用户级定时任务，另装独立 watchdog 巡检（默认 5m）；两链路互不阻塞。

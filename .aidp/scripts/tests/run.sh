@@ -156,6 +156,7 @@ run "test_offchain_scope.py（约定41 链外动作边界 + 约定17 反向门�
 run "test_baseline_archive.py（baseline 归档回落 + decisions 双信源）" python3 .aidp/scripts/tests/test_baseline_archive.py
 run "test_unattended_recovery.py（无人值守失败处置 + 自动恢复）" python3 .aidp/scripts/tests/test_unattended_recovery.py
 run "test_stop_guard.py（结束护栏所有阻止路径有界）" python3 .aidp/scripts/tests/test_stop_guard.py
+run "test_diagnostic_authorization.py（排障复现授权与既有写集边界）" python3 .aidp/scripts/tests/test_diagnostic_authorization.py
 run "test_pretool_guard.py（PreToolUse 入口护栏 + 测试范围护栏）" python3 .aidp/scripts/tests/test_pretool_guard.py
 run "test_shell_write_targets.py（Bash 写入目标与官方围栏兼容）" python3 .aidp/scripts/tests/test_shell_write_targets.py
 run "test_entry_gate.py（入口协议门判定）" python3 .aidp/scripts/tests/test_entry_gate.py

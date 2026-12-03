@@ -893,6 +893,35 @@ class ScheduledAiautoContextFlowTests(unittest.TestCase):
         self.assertIn('NOT_REQUESTED', self.run_scheduled_entry())
         self.assertEqual(before, set((self.root / 'memory/.aidp/entry-contexts').glob('*/context.json')))
 
+    def test_new_version_skip_does_not_silence_older_missing_test_delegation(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import aidp_scheduler
+        from types import SimpleNamespace
+        parent = self.prepare_build(delegate=False)
+        newer = self.cli('entry_context.py', 'resolve-autopilot-root', '--version', 'V1.2.0',
+            '--authorization-source', json.dumps({'kind': 'explicit-command', 'request_id': 'new-version-skip',
+                'command': '/sprint-autopilot', 'options': ['--skip-aiauto-test']}))
+        path = self.root / 'memory/.sprint-autopilot-baseline.json'
+        baseline = json.loads(path.read_text())
+        baseline['autopilot']['execution_context'] = newer['execution_context']
+        baseline['versions']['V1.1.0']['autopilot_root_context'] = parent['execution_context']
+        path.write_text(json.dumps(baseline))
+        before = set((self.root / 'memory/.aidp/entry-contexts').glob('*/context.json'))
+        self.assertEqual(aidp_scheduler._test_target_state(str(self.root)), 'target')
+        args = SimpleNamespace(command='sprint-aiauto-test', execution_context=None, token='fixture-gap')
+        for _ in range(aidp_scheduler.DELEGATION_GAP_ALERT_AFTER):
+            rc, result = aidp_scheduler.do_tick_check(str(self.root), args)
+            self.assertEqual(rc, 4)
+            self.assertEqual(result['reason'], 'test-delegation-unverified')
+        self.assertTrue(result['alerted'])
+        self.assertEqual(result['version'], 'V1.1.0')
+        self.assertEqual(before, set((self.root / 'memory/.aidp/entry-contexts').glob('*/context.json')))
+        # 原版明确收窄后才是 NOT_REQUESTED，新版的宽权限也不能反向重新授权它。
+        self.cli('entry_context.py', 'revise', '--execution-context', parent['execution_context'],
+                 '--authorization-source', json.dumps({'kind': 'user-text', 'request_id': 'old-version-skip',
+                     'text': '旧版也跳过测试', 'skip_actions': ['live-tests', 'full-regression']}))
+        self.assertEqual(aidp_scheduler._test_target_state(str(self.root)), 'skipped')
+
     def test_actual_scheduler_no_deployed_target_creates_no_task(self):
         before = set((self.root / 'memory/.aidp/entry-contexts').glob('*/context.json'))
         output = self.run_scheduled_entry()

@@ -28,9 +28,9 @@ python3 {{AIDP_HOME}}/skills/dev-logic-architect/scripts/check_sql_style_consist
 2. **新增/变更 DDL 遵循 Step 3.0 的风格归纳结果**。
 3. `99_回滚脚本.sql` 序号固定保留给本版本回滚（只含本版变更的回滚）。
 4. 本版无 DDL/DML 变更 → 不产空占位文件（N3 空占位判违规）；全量建库脚本属约定 37 全量轨，由 `/version` 发布期产出，⛔ 不在本步生成。
-5. **DDL 幂等性硬要求**：所有 CREATE/ALTER 包含 `IF NOT EXISTS` / `IF EXISTS` 判断（SKILL「Module D 版本归档完整性」维度内置核验）。
+5. **DDL 幂等性按目标库能力判定**：遵循 `dev-logic-architect/references/sql-idempotency-matrix.md`，不对所有 CREATE/ALTER 一律追加 `IF [NOT] EXISTS`。设计期由 SKILL 的 `check_sql_script_portability.py` 核验 SQL 围栏；交付 `.sql` 的普通 SQL 与幂等判定由发布基线门承接，未实测不写已验证。
 
-**所有 .sql 文件统一要求**：建表语句完整可执行 / 索引齐全 / 初始化数据（如有）独立成块 / 兼容项目实际使用的数据库（MySQL/PostgreSQL/达梦 等）。标识符（表名 / 字段名）规则以 `dev-logic-architect` 核心原则 12 / 检查项 18 为准，本处不复述；目标库方言取 `python3 {{AIDP_HOME}}/scripts/aidp_config.py sql-db-flag`（仅 `dameng` 有专项规则；其余库输出空），非空时作为 `--db <值>` 随 SKILL 调用 prompt 传给子 Agent（空 = 通用，不传）；采用试验性 `run_qr_checks.py` 采集时直接传同一 `--db <值>`；无需为方言透传额外补跑叶子脚本；试验采集不能替代正式 QR 步骤 0，正式检查仍按 SKILL 执行。
+**所有 .sql 文件统一要求**：建表语句完整可执行 / 索引齐全 / 初始化数据（如有）独立成块 / 兼容项目实际使用的数据库（MySQL/PostgreSQL/达梦 等）。标识符与普通 SQL 判据以 `dev-logic-architect` 核心原则 12 / 检查项 18 为准。方言按 `{{AIDP_HOME}}/reference/SKILL编排层接入.md` §六分别供给：默认 `sql-db-flag` 只供标识符门，`--consumer portability` 供普通 SQL 门；正式 QR 以叶子脚本真实调用及 JSON 为证据，不拿试验聚合器未透传方言的结果替代。
 
 **★ Step 3.2：SQL 落位到 `docs/deployment/{version}/sql/增量/` + 版本落位一致性防护（两阶段：SKILL 暂存 → 命令端归位；堵"补充/增量 SQL 落错版本目录、文件头版本≠目录版本"）**：
 

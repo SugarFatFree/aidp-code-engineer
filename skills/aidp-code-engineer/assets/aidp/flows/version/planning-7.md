@@ -111,7 +111,7 @@ Agent(
 - mode = {fresh / supplement-NN}  （从 memory/{version}/.aidp-inputs-snapshot.json 的 snapshot_run 字段读取）
 - prev_version = {上一迭代版本号；无则填 null}  （按上方「prev_version 取值口径」的产物目录 SemVer 扫描取值，**含未发布的中间过渡版本**；不取 tag）
 - scale = {S / M / L}  （★ 必传：读 baseline `versions.{version}.req_scale.tier`，Step 2.4.1.5 判档时已留痕；
-  读不到填 L。**漏传会让 S 档必然误判阻塞**——S 档按 SKILL 约定只产 1 册合并详设、Step 2.4.4 还会
+  读不到返回 `missing-scale` 未核验，先恢复 Step 2.4.1.5 的真实判档记录，不默认 L。**漏传会让 S 档必然误判阻塞**——S 档按 SKILL 约定只产 1 册合并详设、Step 2.4.4 还会
   主动把多册合并回 `01_详细设计.md`，而审计的 A-03/A-04 若不知档位就会报"接口/数据库设计分册缺失"两个 Critical，
   `--unattended` 下 3 轮自动修复也修不好（修法与档位互斥），最终返回 audit-block 让 autopilot 熔断冻结。）
 - 产品 PRD 路径 = docs/requirements/{version}/产品提供/

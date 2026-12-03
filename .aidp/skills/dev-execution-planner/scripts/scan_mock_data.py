@@ -634,8 +634,8 @@ def main():
         msg = f"错误: 路径不存在 - {', '.join(missing)}"
         if args.json:
             print(json.dumps({"error": msg}, ensure_ascii=False))
-        else:
-            print(msg)
+        # 统一退出码约定:exit 2 必须向 stderr 打印明确原因(--json 的 stdout 契约不变,stderr 另补一份)
+        print(msg, file=sys.stderr)
         sys.exit(2)  # 入参错(路径不存在),非产物违规
 
     run_scan(scan_dirs, output_json=args.json, strict=args.strict,

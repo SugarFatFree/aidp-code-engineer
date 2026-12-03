@@ -149,10 +149,8 @@ Chrome 版本门或 secure context 前提——那些是 Web 专有。
   （运行时可变、fail-closed + 缓存）。确实无此类接口才新增，且须走**约定 22** 级联。
 
 **Step 5：生成设计文档**
-- 创建 `docs/design/detail/{version}/01_详细设计.md`（标准形态；裸 `详细设计.md` 仅 grandfather）
-- 创建 `docs/design/detail/{version}/02_数据库设计.md`（裸 `数据库设计.md` 仅 grandfather）
-- 创建 `docs/design/detail/{version}/03_接口设计.md`（裸 `接口设计.md` 仅 grandfather）
-- 如有新的架构决策，追加 ADR 到 `memory/systemPatterns.md`
+- 输出目录 `docs/design/detail/{version}/`，由 `00_索引.md` 定位实际分册；布局遵循调用方有效 scale 与 `dev-logic-architect` 契约，不固定强造三册。S 档合册仍须含全部适用接口、数据库等内容；历史裸名只作兼容读取。
+- 如有新的架构决策，按来源标记约定追加 ADR 到 `memory/systemPatterns.md`，不把逆向现状升级为禁令。
 
 ### 流程 C：SQL 脚本输出
 
@@ -163,7 +161,7 @@ Chrome 版本门或 secure context 前提——那些是 Web 专有。
 - **幂等性**：DDL 用数据库自带的 `IF NOT EXISTS` / `IF EXISTS`（可用写法见 `{{AIDP_HOME}}/reference/SQL方言能力表.md`）；无法幂等的语句放脚本末尾并注明「重复执行报不存在可忽略」；脚本只用普通 SQL，不含 PL/SQL 块与独占一行的 `/`（约定 37.3-11）
 - **增量原则**：每个版本的脚本只含本版本新增/修改内容，不累积历史（历史 DDL 留在 `docs/deployment/{prev-version}/sql/增量/`）
 - **DB 兼容**：必须兼容项目使用的数据库（注意方言差异）
-- **SQL 标识符**：规则见 `dev-logic-architect` 核心原则 12 / 检查项 18（本处不复述）；目标库方言取 `aidp_config.py sql-db-flag`（仅 `dameng` 有专项规则，其余库为空），非空时 SKILL 脚本带 `--db <值>`，空 = 通用、不传
+- **SQL 检查方言**：按 `{{AIDP_HOME}}/reference/SKILL编排层接入.md` §六供给；`aidp_config.py sql-db-flag` 仅供标识符门，`--consumer portability` 供普通 SQL 门，不能把 PostgreSQL 参数交给只接受 dameng 的旧检查器
 - 详细多维度核验见 `dev-logic-architect` SKILL `references/quality-review-checklist.md`（按约定 21 不在本文件复述具体维度编号与主题清单）。AIDP 项目级父路径与命名细节见 `docs/init/06_版本与用户目录约定.md` §2.5.4；**SKILL 已启用路径占位符自动发现**，项目级 `{SQL脚本目录}` / `{文档目录}` 等占位符 → AIDP 路径映射见同文件 §2.5.7
 
 ### 流程 D：架构评审

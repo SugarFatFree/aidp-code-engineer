@@ -38,8 +38,8 @@ formal 激活后，**必须按以下顺序读取**，未读完不得开始工作
 
 ```
 必读（每次）：
-  1. docs/requirements/{version}/研发需求/01_研发需求.md（历史裸 `00_研发需求.md` 兼容）→ 功能和验收标准
-  2. docs/design/detail/{version}/03_接口设计.md（历史裸 `接口设计.md` 兼容）→ 接口设计（了解边界）
+  1. docs/requirements/{version}/研发需求/00_索引.md → 定位本轮功能与验收标准；无索引时兼容历史正文
+  2. docs/design/detail/{version}/00_索引.md → 定位本轮接口与边界；S 档从合册读取，不要求独立 03_接口设计.md
 
 按需读取：
   3. docs/bugfix/{version}/              → 待验证的 bugfix 记录

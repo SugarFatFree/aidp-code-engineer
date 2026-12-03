@@ -197,6 +197,8 @@ public class AlipayServiceImpl implements AlipayService {
    - Mock 分支：`if (mockEnabled)` 未删除
    - 后端凭证：`app.id` / `private.key`（**脚本不实现，误报风险高，须人工 grep**）
 
+- **维度 5 子检查·对象存储自动建桶**：`MinioClient` / `AmazonS3`·`S3Client` / `OSSClient` 的写入（`putObject` / `PutObjectArgs`）须配套 `bucketExists`·`doesBucketExist` + `makeBucket`·`createBucket`（可封装为 `ensureBucket`，常放 `@PostConstruct` 或首次写入前并以字段缓存已确认状态）；判据与脚本见 `flow-dims-quality.md` 维度 5「对象存储桶自动创建」。
+
 ---
 
 ## 五、本栈不适用的检查项

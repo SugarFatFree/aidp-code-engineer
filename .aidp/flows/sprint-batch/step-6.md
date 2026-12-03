@@ -32,46 +32,20 @@
 > 本版本详细设计若含数据库，SQL 落 `docs/deployment/{version}/sql/增量/`，由 `/sprint-dev` 后端 Phase 1.2 Step 1 **开发期自动应用到开发库**（检测驱动、幂等，约定 6）。本步是**部署/测试前的兜底核验**——堵住边界（本版本有 SQL 但某些 Sprint 全前端未触发后端 Step 1、或开发期 DB 曾不可达导致未应用），避免未应用的 SQL 静默流到部署后才炸。
 
 ```bash
-# ★ 本块自取版本号：flow 分片间 shell 变量不持久，$VERSION 在别处赋值到这里恒空 ——
-#   空值会让 SQL_DIR 退化成 "docs/deployment//sql/增量"、用例扫描目录变 "docs/testing/"，
-#   进而被误判成"本版无 SQL / 无用例"而整段跳过。
-# ⛔ 首选 TARGET_VERSION，`current-version` 只作兜底（根因见 rationale.md「版本号取错」）。
-eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command autopilot --shell 2>/dev/null || true)"
-VERSION="${TARGET_VERSION:-$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py current-version)}"
+# 每个 Bash 调用从父任务取回版本；不借其它 tick 的 TARGET_VERSION 或全局当前版。
+EXECUTION_CONTEXT="${EXECUTION_CONTEXT:?本次Bash显式传入父任务路径}"
+CTX=$(python3 {{AIDP_HOME}}/scripts/entry_context.py route --execution-context "$EXECUTION_CONTEXT" --json) || exit $?
+VERSION=$(printf '%s' "$CTX" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get identity.version) || exit $?
 [ -n "$VERSION" ] || { echo "⛔ 取不到版本号（TARGET_VERSION 与 current-version 均空）→ 中止本步，不静默跳过"; exit 1; }
-V="$VERSION"; SQL_DIR="docs/deployment/$V/sql/增量"                  # SQL 最终落位（约定 6/§2.5.4）
-# ★ 兜底必须**两种形态都扫**：`dev-logic-architect` 的原生暂存位是 `code/sql/v{版本}/`（小写 v，如
-#   `code/sql/v0.2.0/`），无 v 的 `code/sql/V0.2.0/` 只是历史 grandfather 形态。只写后者会让
-#   「SKILL 已生成、尚未搬迁」的存量项目**既不报通过也不报失败，整段静默跳过** —— 本步存在的
-#   全部理由就是堵「部署后表缺失」，静默跳过等于这个安全网不存在。
-if [ ! -d "$SQL_DIR" ]; then
-  for _c in "code/sql/v${V#V}" "code/sql/v$V" "code/sql/$V"; do
-    [ -d "$_c" ] && { SQL_DIR="$_c"; break; }
-  done
-fi
-# ★ 已应用清单的目录必须与**写入方**同源：`/sprint-dev` 写 `memory/{version}/{user}/`，
-#   而 `{user}` 的唯一解析实现是 `vcs.py user`。这里若另行自拼 Git 身份，无 Git /
-#   设了 AIDP_USER 的项目会读到另一个目录 → 恒判「SQL 未确认应用」，安全网失真。
-_WHO=$(python3 {{AIDP_HOME}}/scripts/vcs.py user 2>/dev/null) || _WHO=""
-[ -n "$_WHO" ] || { echo "⛔ 取不到 {user}（vcs.py user 输出为空）→ 中止本步，不拿空路径当已应用"; exit 1; }
-APPLIED="memory/$V/$_WHO/.applied-sql.json"   # /sprint-dev Step 1 维护的已应用清单
-if ls "$SQL_DIR"/[0-9][0-9]_*.sql >/dev/null 2>&1; then
-  UNAPPLIED=""
-  for f in "$SQL_DIR"/[0-9][0-9]_*.sql; do
-    case "$(basename "$f")" in 99_*) continue ;; esac          # 跳过回滚脚本
-    # 已应用清单里有该文件名且 sha 未变 → 已应用；否则计入未应用
-    if [ ! -f "$APPLIED" ] || ! grep -q "$(basename "$f")" "$APPLIED" 2>/dev/null; then
-      UNAPPLIED="$UNAPPLIED $(basename "$f")"
-    fi
-  done
-  if [ -n "$UNAPPLIED" ]; then
-    echo "⚠️ 部署阻断风险：本版本以下 SQL 未确认应用到开发库 →$UNAPPLIED"
-    echo "   核对目标环境现有迁移记录；启动自动迁移无需重复手工执行。仅在本次已授权范围处理真实缺口，不回调开发/测试链。"
-    # 非阻塞：显式呈现风险即可（记入最终汇总报告「SQL 应用」段）；交互式可 AskUserQuestion 让用户选「先补应用 / 继续」
-  else
-    echo "✅ 本版本 SQL 均已应用到开发库（.applied-sql.json 覆盖 $SQL_DIR/ 全部 NN_*.sql）"
-  fi
-fi
+_WHO=$(python3 {{AIDP_HOME}}/scripts/vcs.py user) || exit $?
+SQL_CHECK=$(python3 {{AIDP_HOME}}/scripts/deployment_ops.py --root . sql-applied \
+  --version "$VERSION" --user "$_WHO"); SQL_RC=$?
+printf '%s\n' "$SQL_CHECK"
+case "$SQL_RC" in
+  0) ;; # 消费 status：verified 仅表示台账与当前 SQL 哈希一致；not-applicable 表示无须检查，均非真实库实查。
+  1) echo 'WARN：SQL 缺已应用记录或内容已变；核对现有迁移方式，不自动补执行数据库操作。';;
+  *) echo 'UNVERIFIED：SQL 台账输入/读取失败，不能报告已应用。'; exit "$SQL_RC";;
+esac
 ```
 
 #### Step 6.0.6 部署操作前提核对
@@ -85,7 +59,9 @@ fi
 `/sprint-aiauto-test` Phase 2.0 用例来源优先级铁律：测试人员为主（`docs/testing/{version}/正式用例/`）+ 研发自测查漏补充（`docs/testing/{version}/研发自测/` 或单文件 `docs/testing/{version}/研发自测.md`）。本步骤只确保至少有一处有用例可读：
 
 ```bash
-eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command autopilot --shell 2>/dev/null||true)"; VERSION="${TARGET_VERSION:-$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py current-version)}"   # 口径同 6.0.5 首处
+EXECUTION_CONTEXT="${EXECUTION_CONTEXT:?本次Bash显式传入父任务路径}"
+CTX=$(python3 {{AIDP_HOME}}/scripts/entry_context.py route --execution-context "$EXECUTION_CONTEXT" --json) || exit $?
+VERSION=$(printf '%s' "$CTX" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get identity.version) || exit $?
 V="docs/testing/$VERSION"
 
 # 测试人员用例：正式用例/ 下排除环境配置 + 待澄清
@@ -116,42 +92,30 @@ fi
 
 #### Step 6.2 deployment 配置读取与确认
 
-1. **定位 PRD 文件**：扫 `docs/requirements/$VERSION/产品提供/*.md` 取第一份；找不到 → 跳过 + 报告标"PRD 缺失"
-2. **抽 YAML frontmatter 中 `autopilot_decisions.deployment` 段**：
+1. **沿用已确认配置来源**：PRD 与项目 fallback 的优先级、冲突检测统一由 `autopilot_decisions_merge.py` 处理，不取任意第一份 PRD、不用 awk 匹配其它章节的 mode。
+2. **读取当前任务版本的 deployment**：
    ```bash
-   eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command autopilot --shell 2>/dev/null||true)"; VERSION="${TARGET_VERSION:-$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py current-version)}"   # 口径同 6.0.5
-   PRD_FILE=$(ls docs/requirements/"$VERSION"/产品提供/*.md 2>/dev/null | head -1)   # 步骤 1 的"取第一份"落成可执行
-   [ -n "$PRD_FILE" ] || { echo "⛔ 未找到 PRD（docs/requirements/$VERSION/产品提供/*.md）→ 跳过本步并在报告标「PRD 缺失」"; }
-   DEPLOY_MODE=$(awk '/^---$/{f=!f;next} f && /^[[:space:]]*mode:/{print $2;exit}' "$PRD_FILE")
+   EXECUTION_CONTEXT="${EXECUTION_CONTEXT:?本次Bash显式传入父任务路径}"
+CTX=$(python3 {{AIDP_HOME}}/scripts/entry_context.py route --execution-context "$EXECUTION_CONTEXT" --json) || exit $?
+   VERSION=$(printf '%s' "$CTX" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get identity.version) || exit $?
+   PRD_ROOT=$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py get prd_root --default docs/requirements) || exit $?
+   DEPLOYMENT=$(python3 {{AIDP_HOME}}/scripts/autopilot_decisions_merge.py --version "$VERSION" --prd-root "$PRD_ROOT" --get deployment) || exit $?
+   [ -n "$DEPLOYMENT" ] || DEPLOYMENT='{}'
+   DEPLOY_MODE=$(printf '%s' "$DEPLOYMENT" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get mode --default '') || exit $?
    ```
 3. **分支处理**：
-   - **deployment 段完整**（含 mode + 对应 mode 的 URL/等待时长 + 登录段（如需要））→ 用 `AskUserQuestion` 让用户在「**沿用当前配置 / 修改 / 跳过本次 AI 自动化测试**」三选一（命令带 `--auto-aiauto-test` → 直接走"沿用"）
-   - **deployment 缺失或字段不全** → 主动用 `AskUserQuestion` **分批收集**（deployment 字段清单以 `/sprint-aiauto-test` Phase 0.3 为单一信源，不在此复述具体字段名），收完写回 PRD 头部 `autopilot_decisions.deployment` 段；仅在已获 commit 授权（约定 24 / 动作授权）时 `git add + commit`，否则只写回不提交；commit 消息 `feat({version}): 补充 deployment 配置（sprint-batch Step 6.2）`
+   - **deployment 段完整**（含 mode + 对应 mode 的 URL/等待时长 + 登录段（如需要））→ 直接沿用；已有授权不再重复询问，`--auto-aiauto-test` 不扩大父授权。
+   - **deployment 缺失或字段不全** → 主动用 `AskUserQuestion` **分批收集**（deployment 字段清单以 `/sprint-aiauto-test` Phase 0.3 为单一信源，不在此复述具体字段名），先查已有环境记录；仍缺才收集。document 已授权才写回 PRD 头部 `autopilot_decisions.deployment`，否则仅传当前执行上下文；仅在已获 commit 授权（约定 24 / 动作授权）时 `git add + commit`，否则只写回不提交；commit 消息 `feat({version}): 补充 deployment 配置（sprint-batch Step 6.2）`
    - **deployment.mode == none** → 由 6.0 判定门兜住，本步骤不会到这
    - **★ `--unattended` / `/loop` 无人值守（不弹窗铁律，勿只靠顶部 catch-all）**：deployment 段完整 → 直接"沿用"、不弹窗；字段不全 → 不弹窗收集，按已有字段跑、缺字段标 `{待用户填写}` 占位交测试链路（同 aiauto-test Phase 0.6 无人值守守卫口径），绝不因本步 `AskUserQuestion` 挂起。
 
 > ★ **不调 sprint-aiauto-test 的 Phase 0.3 / sprint-autopilot 的 Phase 0.6**（按约定 21）：sprint-batch 自己用 `AskUserQuestion` 收集后写回 PRD，aiauto-test 跑时直接读取已写入的 deployment 段。
 
-#### Step 6.3 部署完成确认（人在回路）
+#### Step 6.3 部署就绪证据
 
-> ★ **`--unattended` / `/loop` 无人值守（本步整段不弹窗）**：`mode=local` → 假定 dev server 已由部署阶段起（直接进 6.4，未就绪由 aiauto-test 部署探针超时让位、不问人）；`mode=cloud` → 直接进 6.4 让 aiauto-test Phase 1 自探部署就绪；均不弹 `AskUserQuestion`。下方三选一仅**交互式**用。
+读取同一目标/版本的实际部署回执，交 6.4 的 `/sprint-aiauto-test` 有界就绪探针核对本地或云端目标；不再询问“是否已经部署”。配置中的 URL、mode 仅用于定位，不是部署成功证据。目标未就绪或回执与目标不符，按测试入口记录具体阻塞和恢复方式，不测试旧服务。
 
-按 deployment.mode 分流询问（**交互式**）：
-
-- **mode=local**：
-  ```
-  AskUserQuestion: "是否已在本地启动 dev server？"
-  选项 ① 已启动（前端 + 后端都跑起来了）→ 进 6.4
-  选项 ② 未启动 → 打印启动建议（基于 deployment.local_frontend_url + local_backend_url 推断 npm run dev / mvn spring-boot:run 等命令），等用户跑完再确认 → 进 6.4
-  选项 ③ 现在不跑 AI 自动化测试 → 跳过，标"用户延后"
-  ```
-- **mode=cloud**：
-  ```
-  AskUserQuestion: "云端部署状态？"
-  选项 ① 已触发 CI/CD 部署且 deploy_check_url 应该已就绪 → 进 6.4（让 aiauto-test Phase 1 自己探测）
-  选项 ② 已触发但还在跑 → 进 6.4（aiauto-test 内部最长等 cloud_deploy_check_timeout_seconds）
-  选项 ③ 还没触发部署 → 提示用户先触发部署（如 push tag / 调 CI webhook），跳过本轮，记报告"待用户手动 /sprint-aiauto-test --once 跑"
-  ```
+缺少必要部署动作时仅在已有 deploy 授权内执行项目现有命令；本步骤不取得启动服务、构建、推送或数据库写权限。无人值守不等待人工回复；无唤醒源时不得以“下 tick 再看”结束未完成工作，有界重试后明确返回未完成。
 
 #### Step 6.4 ~ 6.6
 

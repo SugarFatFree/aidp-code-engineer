@@ -99,7 +99,7 @@ Step 1: 已授权开发库SQL应用（目标/写授权按约定38核验；不是
            `mysql -h <host> -P <port> -u <user> -p<pwd> <库名> < docs/deployment/{version}/sql/增量/NN_xxx.sql`），
            遇错即停并报出错文件 + 报错信息（不吞错继续）；DB 不可达 / 无客户端 → 同上 WARN + 部署阻断风险标记。
         —— ★ 幂等（只应用本版本尚未应用过的 SQL）：已应用清单 `memory/{version}/{user}/.applied-sql.json`
-           （记 {文件名, 应用时间, SQL 内容 sha256}）；已在清单且 sha 未变 → 跳过；SQL 文件内容变更（sha 变）→ 重跑该文件。
+           （按约定 6 的文件名键 JSON 登记 applied_at、sha256，仅真实成功后写）；已在清单且 sha 未变 → 跳过；SQL 文件内容变更（sha 变）→ 重跑该文件。
            配合设计期 `CREATE TABLE IF NOT EXISTS` / `INSERT ... ON DUPLICATE KEY UPDATE`（约定 23）双重防重复。
         —— 收尾：应用成功后把新增/变更的表结构同步回写 `memory/databaseBaseline.md`（约定 6）+ 刷新 `.applied-sql.json`。
         —— 无人值守（--unattended）：DB 不可达/连接缺失 → 记 baseline + 终端 WARN + #4 提示「SQL 未应用、部署将报错」，

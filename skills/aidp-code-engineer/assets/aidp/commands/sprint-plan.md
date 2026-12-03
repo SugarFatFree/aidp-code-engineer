@@ -71,9 +71,9 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . \
 - **设计文档路径**：`docs/design/detail/{version}/`（含本目录下全部分册）
 - **★ 既有项目代码根**：`code/`（存在即传）——SKILL 把它列为「推荐；详细设计含『✅ 沿用已有』接口或第三方对接时**升为必需**」，其「接口可用性深度核验」是 **Critical** 步骤、判据脚本要吃**代码根目录**。不传 ⇒ 该 Critical 核验无输入、静默降级
 
-**★ 项目级约束补充（必须写进 SKILL prompt —— 不写则产出的 Task 会与本项目硬约定冲突）**：
+**项目级选择与上游规则边界**：
 
-SKILL 的 `references/task-templates.md` Task 1.2「第三方中间件配置」模板会被原样写进 `01_研发执行计划.md` 的验收标准。其中一条与本项目硬约定冲突、须在 prompt 里显式覆盖；另一条只需声明本项目的选择。命令端**不改 SKILL**（约定 16）：
+SKILL 的 `references/task-templates.md` 已与开发期验证规则对齐；命令端只声明项目配置形态，不覆盖或重复维护 SKILL 验收判据：
 
 - **验收动作不得含「启动服务 / 完整构建」**（约定 35）：**SKILL 侧已自禁且判据更细**——`task-templates.md` 的验收标准把后端编译命令**转授权**给 `references/stack-java-spring.md`「二、开发期轻量验证」（该节是其 Java 编译命令唯一信源：默认 `mvn -q compiler:compile` 直调 goal 不走 lifecycle，⛔ 明令不得直接写 `mvn compile`），另有「严禁启动被测服务」铁律与「⛔ 不含『启动应用连接成功』」。与约定 35 **一致，无需命令端覆盖**；prompt 里不必重述（约定 21）。⚠️ 仅在上游回退该铁律时才需恢复覆盖——真实连通性验证一律挪到部署后的 `/sprint-aiauto-test`。
 - **不产出 `.env.example`**（约定 25，**声明选择、非覆盖冲突**）：SKILL 已把该文件明确为**可选形态、由调用方规范决定**，本项目按约定 25 选「运行时配置文件即权威、不维护示例副本」。**替换落点** = `docs/deployment/{version}/配置文件/增量/`（同名增量配置文件，`配置项清单.md` 为索引）。prompt 里声明本项目的选择即可，不必再写覆盖理由。

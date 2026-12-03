@@ -51,7 +51,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-bat
 > - **Step 3 循环体内的唯一合法停顿**：① 硬失败或 `closed:false` 且无可继续的已授权修复（见 Step 4）② `/sprint-full` 内部必要内容决策门（UI 来源 C/D、约定 22 破坏性变更确认门、Critical 裁决）③ 显式 `--stop-on-blocker`（残项即返回阻塞）。除此之外，**Sprint 之间任何"要不要继续 / 跑哪个"的询问都是违规**。
 > - ⛔ **严禁自发弹「工作量大 / 如何推进 / 全自主全做 vs 分阶段逐个确认」范围·进度门**（catch-all，**两种模式都禁**）：研发执行计划的全部 Sprint（含单 Sprint 内多个 REQ / 多端工作）是**一个不可分割、必须一次跑完的整体**。模型**不得**以"两个 REQ / 工作量较大 / 每个 Sprint 可控 / 稳妥起见"为由，自发弹「我全自主完成 N 个 Sprint vs 先做某 Sprint 给你 review 再继续」这类询问——它既违反上面"不问是否继续下一个 Sprint"，也**不属于** ② 的「必要决策门」（② 仅指 UI 来源/上游级联/Critical 这类**内容决策**，**不含**"要不要一次做完 / 分几段做"这种**范围·节奏决策**，后者永远默认"一次全做完"、无需问）。`--unattended` 下更是绝对禁止。
 >   - **★ `--unattended` 例外（autopilot `/loop` 无人值守）= catch-all 绝不停等**：本命令带 `--unattended` 时，上面 ②③ 的内部决策门**以及任何未枚举的交互门一律不再停下等人**——透传 `--unattended` 给 `/sprint-full → /sprint-dev`，由其消费 PRD `autopilot_decisions` 预声明（UI C/D 走 `visual_baseline`、约定22 级联默认自动，见 `/sprint-dev` Step 0 / Step X.0.0）、或走文档化保守默认、或转失败熔断（Critical 无法自动裁决时），**绝不 `AskUserQuestion`**。这堵住 autopilot 7×24 在 Sprint 内部弹窗挂死的缺口；PRD 未预声明则走各门文档化的保守默认。
-> - **★ 本铁律只管 Step 3 Sprint 循环体**：**循环体外**的命令自有交互门不受本铁律约束——现只剩 **Step 6**（循环全部跑完后的部署确认 + AI 自动化测试三选一，`--skip-aiauto-test` / `--auto-aiauto-test` 可跳）。⛔ **Step 0.0 不在此列**：上下文长度**只出 INFO 提示、不设询问门**——「上下文长 → 问 y/n」属于「用『要省上下文』当借口停下来问人」（本命令明禁）（用户回 n 就一个 Sprint 都不跑地终止），**披一层「发生在循环体外」的壳不改变性质**。故纯 INFO 提示后直接继续（`--skip-context-check` 连提示也不打）。被 `/sprint-autopilot` 调起时它已传 `--skip-context-check --skip-aiauto-test`。
+> - **★ 本铁律只管 Step 3 Sprint 循环体**：**循环体外**仅 **Step 6** 的确切配置缺口可交互收集；已有部署/实测授权与配置直接沿用，不再三选一重复确认。⛔ **Step 0.0 不在此列**：上下文长度**只出 INFO 提示、不设询问门**——「上下文长 → 问 y/n」属于「用『要省上下文』当借口停下来问人」（本命令明禁）（用户回 n 就一个 Sprint 都不跑地终止），**披一层「发生在循环体外」的壳不改变性质**。故纯 INFO 提示后直接继续（`--skip-context-check` 连提示也不打）。被 `/sprint-autopilot` 调起时它已传 `--skip-context-check --skip-aiauto-test`。
 > - **完成判定**：唯有"执行列表里每个 Sprint 都已 close"才算 Step 3 跑完；只要还有未跑的 Sprint 就是没跑完、必须继续（Step 5 末尾自检：已关闭 Sprint 数 == 执行列表长度）。
 > - **★ "一次跑完" = 不中途向人征询，≠ 挤在同一上下文**（本铁律的作用域澄清，**单一信源在此**）：把 Sprint 分 tick / 分后台子 Agent 自动推进、中途 `/compact`、把长产物外置成文件后再续跑，**都不违反连跑**——只要全程不停下问人、执行列表最终全部 close 即可。反向同样成立：**"上下文太长 / 要省 token" 不构成停下来问人或终止的理由**——省上下文的正解是换执行形态（compact / 子 Agent / 分 tick），不是把控制权交回给人。
 
@@ -65,7 +65,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-bat
 - `--stop-on-blocker`：遇未闭环项即返回阻塞；默认可在原授权与剩余预算内接续同 Sprint 修复，关闭成功才推进下一号
 - `--skip-aiauto-test`：跳过 Step 6 浏览器仿真测试整合（纯开发模式）
 - `--aiauto-test-required`：父 autopilot 已安排独立测试链路；即使本批次 `--skip-aiauto-test`，仍须生成用例，并逐层透传。
-- `--auto-aiauto-test`：Step 6 跳过"是否要跑 AI 自动化测试"询问门，直接走部署确认 + 执行（仍会问 deployment 字段缺失项）
+- `--auto-aiauto-test`：兼容沿用既有部署/测试配置的意图；不新增 deploy/live-tests/full-regression 授权。已授权直接执行，只收集真正缺失的配置。
 - `--unattended`：autopilot 无人值守标记（等价环境变量 `LOOP_UNATTENDED=1`）。跳过 Step 0.0 的 INFO 提示，并透传给每个 `/sprint-full → /sprint-dev`；内容决策按 PRD `autopilot_decisions` 或保守默认处理，不弹窗。
 
 **逐 Sprint 用例意图**：若live-tests已授权且Step 6将执行，或父链已授权实测并传 `--aiauto-test-required`，每次 `/sprint-full` 都带 `--aiauto-test-required`；仅父链和本批次均未安排实测时透传 `--skip-aiauto-test`。子批次 skip 只管不在此处启动浏览器，不取消父链已安排的实测。
@@ -328,12 +328,12 @@ Git 下核验未提交级联改动只落既有主文档/索引，台账的条目
 
 | 子步骤 | 职责（一句话）|
 |--------|--------------|
-| 6.0.5 SQL 已应用校验 ★**先跑** | 部署前安全网：本版 `sql/增量/` 全 `NN_*.sql` 是否都在 `.applied-sql.json`，未应用 → WARN 部署阻断风险（约定 6）|
+| 6.0.5 SQL 已应用校验 ★**先跑** | `deployment_ops.py sql-applied` 只读核对本版文件名与 SHA-256；缺记录/内容变化 → WARN，读取失败 → 未核验，台账匹配不等于真实库实查 |
 | 6.0.6 部署操作前提核对 ★**先跑** | 只读现成操作说明；只报真实前提缺口，不补部署 Markdown |
 | 6.0 跳过条件判定 | ⛔ **本行在 6.0.5/6.0.6 【之后】执行**（编号小 ≠ 先跑）：它们是部署前安全网、与"跑不跑浏览器测试"无关，放在判定之后会被 `--skip-aiauto-test` 连坐，而 7×24 主路径恒带该 flag。判据 = `--skip-aiauto-test` / Step 3 硬失败 / `deployment.mode==none` → 跳过并在报告标原因 |
 | 6.1 用例存在性校验 | 测试人员用例（`正式用例/`）或研发自测任一存在即可，均无 → 跳过 AI 测试 |
-| 6.2 deployment 配置 | 读 PRD `autopilot_decisions.deployment`；完整→三选一沿用/改/跳，缺→`AskUserQuestion` 分批收集写回 PRD |
-| 6.3 部署完成确认 | 交互式按 `mode=local/cloud` 分流询问部署状态（无人值守整段不弹窗）|
+| 6.2 deployment 配置 | 读取已确认配置，完整即沿用；只收集无法从已有资产查明的字段，文档写回另核 document 授权 |
+| 6.3 部署就绪证据 | 复用同目标部署回执，交测试入口的有界探针确认；不可达如实阻塞，不据配置存在宣称已部署 |
 | 6.4 baseline 预写 + 调用 | 按 Step 6.4 传真实上下文和明确测试范围；baseline 预写不构成版本全量委派 |
 | 6.5 问题回写 | 失败用例回写 `C-NNN` 到「问题汇总清单」；运行时错误 `R-NNN` 由 aiauto-test 自写；`failed>0‖runtime_errors>0` 均非绿灯 |
 | 6.6 兜底 | AI 测试整体失败（chrome 未装 / 探测超时 / 登录失败）由 aiauto-test 自发里程碑通知后退出；sprint-batch 主流程不回滚、汇总报告标出 |

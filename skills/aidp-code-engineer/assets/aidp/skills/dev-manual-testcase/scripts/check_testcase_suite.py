@@ -344,7 +344,9 @@ def main():
         all_issues.extend(issues)
         results.append({"file": str(f), "suites": suites_count, "issues": issues})
 
-    passed = not any(i["level"] == "Critical" for i in all_issues)
+    # 套件组织缺失(total_suites==0)同样不通过——与文末 exit 1 同一判据,⛔ passed 不得只看 Critical,
+    # 否则 --json 说 passed:true、退出码却是 1(自相矛盾)。
+    passed = total_suites > 0 and not any(i["level"] == "Critical" for i in all_issues)
 
     if args.json:
         print(json.dumps({
@@ -362,7 +364,9 @@ def main():
         #    报告」,一份仅前缀是历史形态、结构完全合规的 grandfather 文档若只剩「发现 N 个问题」
         #    可贴,会被判维度 7 不通过(假红灯),与 grandfather 放行的初衷相反。
         blocking = [i for i in all_issues if i["level"] != "Info"]
-        if not blocking:
+        if total_suites == 0:
+            print("❌ 不通过: 未识别到任何测试套件(维度 7 要求套件组织)")
+        elif not blocking:
             print("✅ 通过: 共 {} 个测试套件,结构检查无问题".format(total_suites))
         else:
             print("发现 {} 个问题(共 {} 个测试套件):\n".format(len(blocking), total_suites))
@@ -377,8 +381,6 @@ def main():
                 print("  {}. ℹ️ [Info] {} ({})".format(i, issue["msg"], issue["file"]))
 
     # 套件组织缺失也视为不通过(维度 7 要求套件组织)
-    if total_suites == 0:
-        sys.exit(1)
     sys.exit(0 if passed else 1)
 
 

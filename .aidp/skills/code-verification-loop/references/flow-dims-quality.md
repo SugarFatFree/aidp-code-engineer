@@ -90,5 +90,6 @@
 | 过时依赖 | 已知漏洞的依赖版本 | 列表 + 建议升级版本 |
 | 架构耦合 | 组件间不合理的直接依赖 | 描述 + 解耦建议 |
 | 性能瓶颈 | 可预见的性能问题 | 描述 + 优化方案 |
+| 对象存储桶自动创建 | 凡使用 MinIO / S3 / OSS 等对象存储客户端的类，若只有写入调用（`putObject` / `put_object` / `PutObject` / `upload` 等）而没有「桶是否存在 + 不存在则创建」的调用（`bucketExists` / `makeBucket` / `head_bucket` / `create_bucket` / `ensureBucket` 等，含项目自封装的 ensureBucket 命名）→ **WARN（O1）**，提示补上自动建桶：**首次写入前确保桶存在**，同进程内缓存「已确认」状态；**只建桶，不改桶策略，默认私有**（建桶后又 `setBucketPolicy` / `put_bucket_policy` / `public-read` ACL → O2）；**并发建桶失败后复查桶已存在则放行，复查仍不存在才抛出**，并在日志提示「请检查账号是否有建桶权限」，**日志不得输出密钥**（建桶失败的 catch / except 里把 secret / accessKey / password 变量写进日志 → O4）；**读取路径不建桶**（同一方法体内有读取 + 建桶且无写入 → O3，弱判据）。**配置降级**：项目配置 `object_storage.auto_create_bucket=false`（`auto-create-bucket` / `autoCreateBucket` 写法与 `object_storage:` / `object-storage:` 嵌套或扁平键均认）时 O1 降为 INFO。**判据局限**：只看类内是否出现建桶调用，建桶封装在别的类 / 启动配置类 / 基础设施脚本里属跨类封装，跨类封装需人工核后再定性，不得凭脚本 WARN 直接判缺陷；判不准是否对象存储客户端时脚本不报，仅有读取调用不报，测试目录默认跳过。回检：`python3 <SKILL_DIR>/scripts/scan_object_storage_bucket.py <代码目录> --json`（**⛔ 本 SKILL 自有判据，不依赖被测项目侧脚本**；WARN 级发现 exit 0、`--strict` 下有 WARN 才 exit 1、路径错 exit 2；`skipped: true` = 无对象存储使用，不等于通过） | 脚本 WARN 经上述局限复核属实 → 🟡 Important + `loop 推进=非阻断`（判据明确声明非阻断，仍完整登记、计入 Important 总数）；INFO（配置已关闭自动建桶）→ Suggestion；跨类封装已确认 → 不登记 |
 
 ---

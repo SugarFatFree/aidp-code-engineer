@@ -335,7 +335,9 @@ python3 {{AIDP_HOME}}/scripts/check_sibling_family.py --json
 
 | 问题编号 | 类型 | 位置 | 描述 | 建议处理时间 |
 |------|------|------|------|------------|
-| {问题编号} | {TODO/硬编码/过时依赖/架构耦合} | {文件:行号} | {描述} | {建议处理时间} |
+| {问题编号} | {TODO/硬编码/过时依赖/架构耦合/对象存储缺自动建桶} | {文件:行号} | {描述} | {建议处理时间} |
+
+> 对象存储桶自动创建（维度 5 子检查，`scan_object_storage_bucket.py`）：{✅ 无 / ⏭️ 无对象存储使用（skipped，不等于通过） / 🟡 问题编号（O1~O4，Important + 非阻断；配置 `object_storage.auto_create_bucket=false` 时 O1 记 INFO→Suggestion；跨类封装已人工确认则不登记）}
 
 ---
 

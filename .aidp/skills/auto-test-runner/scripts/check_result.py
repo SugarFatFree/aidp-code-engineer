@@ -1009,7 +1009,7 @@ def check_one(data, name, result_path=None, artifact_index=None, artifact_owners
             _issue(issues, 'Critical', 'missing_block_reason',
                    f'{name}: status=block 但 block_reason 为空'
                    f'(缺陷分级按枚举判定,缺了会被当成非环境类阻塞误计产品缺陷)')
-        elif br not in BLOCK_REASON_ENUM:
+        elif not isinstance(br, str) or br not in BLOCK_REASON_ENUM:
             _issue(issues, 'Critical', 'bad_block_reason',
                    f'{name}: block_reason={br!r} 不在枚举内 {sorted(BLOCK_REASON_ENUM)}')
 
@@ -1279,7 +1279,7 @@ def check_one(data, name, result_path=None, artifact_index=None, artifact_owners
                 _issue(issues, 'Critical', 'precondition_probe_incomplete',
                        f'{name}: precondition_probe 缺 {"/".join(missing)}')
             pp_status = pp.get('status')
-            if pp_status not in PRECONDITION_STATUS_ENUM:
+            if not isinstance(pp_status, str) or pp_status not in PRECONDITION_STATUS_ENUM:
                 _issue(issues, 'Critical', 'bad_precondition_status',
                        f'{name}: precondition_probe.status={pp_status!r} 不在枚举内 '
                        f'{sorted(PRECONDITION_STATUS_ENUM)}')

@@ -17,6 +17,9 @@
 用法:
   python check_testcase_format.py <用例文档路径或目录>
   python check_testcase_format.py <路径> --json
+
+退出码(全仓约定):0 = 无 Critical;1 = 有 Critical;2 = 入参/环境错
+  (路径不存在 / 目录下无 .md / 文件读不出来)。严重度分档走 --json,不占退出码。
 """
 
 import argparse
@@ -665,6 +668,11 @@ def main():
     else:
         for md in sorted(target.glob("*.md")):
             results.append(check_file(md))
+        if not results:
+            # 目录里一个 .md 都没有(路径手滑 / 只有 .txt):属入参错,与同族脚本一致 exit 2,
+            # ⛔ 不得 exit 0 + files:[] —— 那与「真通过」长得一模一样(静默假绿)。
+            print(f"错误: 目录下未发现 .md 用例文件 - {target}", file=sys.stderr)
+            sys.exit(2)
         multi_issues = check_multi_file_split(target)
 
     unreadable = [r for r in results if r.get("read_error")]

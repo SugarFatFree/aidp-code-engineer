@@ -56,6 +56,8 @@ TS/JS 普通模块 ≤ 400 行（不含 import + 注释），超阈值告警、2
 python3 <SKILL_DIR>/scripts/check_file_complexity.py <代码目录>
 ```
 
+- **维度 5 子检查·对象存储自动建桶**：`minio` 的 `putObject` / `@aws-sdk/client-s3` 的 `PutObjectCommand` / `ali-oss` 的 `put` 须配套 `bucketExists` + `makeBucket` / `HeadBucketCommand` + `CreateBucketCommand`，已确认状态用模块级 Promise 缓存以避免并发重复建桶；判据与脚本见 `flow-dims-quality.md` 维度 5「对象存储桶自动创建」。
+
 ---
 
 ## 五、本栈不适用的检查项

@@ -50,7 +50,7 @@
 >   python3 {{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py check --version <版本> --no-pipeline-reason "<具体依据，如：无执行意图停在配置向导 / Phase 1 未检测到变化 / <版本> 已全部交付>"
 >   ```
 >   它会 `exit 0` 并结构级打印：`⚠️ 本轮未进入开发流水线…判定依据=<原因>` + `应产 vs 实产：build号/AI执行报告/AI测试报告/里程碑通知 均=无（属预期无产、非缺失）` + 恢复指引（`/sprint-autopilot --target <版本> --once` 或 7×24 并行挂两条 /loop）。**禁止**手写"打印一段文字"糊弄——必须走脚本，让"未进流水线"成为结构级可核验事实。
-> - **★ 两条 loop 与报告归属（结尾必说清）**：**autopilot 本命令只产 AI 执行报告**（且必须 Phase 3 真正跑起来才有）；**AI 测试报告 / 测试通知由第二条 `/loop 5m /sprint-aiauto-test --unattended --no-loop` 产**——**`/loop` 无人值守下只挂 autopilot 一条则测试报告 / 测试通知永不产生**。完整 7×24 = `/loop 10m /sprint-autopilot --unattended --no-loop` + `/loop 5m /sprint-aiauto-test --unattended --no-loop` 两条并行。**★ 例外（P0-4）：交互式【单次】调用（非 /loop）→ autopilot 在部署后自己跑一次 `/sprint-aiauto-test --once --unattended`**（父live-tests已授权且无第二条loop承担时；未授权为NOT_REQUESTED，不计缺链失败），故交互单次也能拿到测试报告 + 测试通知。
+> - **★ 两条 loop 与报告归属（结尾必说清）**：**autopilot 本命令只产 AI 执行报告**（且必须 Phase 3 真正跑起来才有）；**AI 测试报告 / 测试通知由第二条 `/loop 5m /sprint-aiauto-test --unattended --no-loop` 产**——**`/loop` 无人值守下只挂 autopilot 一条则测试报告 / 测试通知永不产生**。完整 7×24 使用 `aidp_scheduler.py` 安装的开发、测试与 watchdog 任务；同会话 `/loop` 实际串行且有存续期，仅作短期调度，不能声称已建立持续并行链路。**★ 例外（P0-4）：交互式【单次】调用（非 /loop）→ autopilot 在部署后自己跑一次 `/sprint-aiauto-test --once --unattended`**（父live-tests已授权且无第二条loop承担时；未授权为NOT_REQUESTED，不计缺链失败），故交互单次也能拿到测试报告 + 测试通知。
 > - **增量交付的 build/报告归属（概念澄清）**：build 号 + AI 执行报告 + 里程碑通知由 **autopilot 的 Phase 3 仪式框架产出**（新功能与 bugfix/优化增量经 autopilot 入口时都产，见上）。但用户**绕过 autopilot、直接**用 `/sprint-dev` 累进 或 `/sprint-bugfix` 做口述/增量交付时**本就不产 build/报告/通知**（预期行为、非 bug，这类直连增量在报告体系"查无此 build"属正常）——**要让增量也铸 build + 出报告 + 发通知，就经 `/sprint-autopilot` 入口跑，而非直接调子命令。**
 
 ## IRON-10：缺陷复验闭环 —— 「没有下一 tick」不是把缺陷交还用户的理由
@@ -105,27 +105,14 @@
 >   - **★★ 通用 stuck 检测（"既不失败也不推进"的兜底熔断 —— 现有熔断全是"特定失败计数"式，都堵不住这一类）**：`dev_fail_streak` / `probe_fail_streak` / `test_loop_missing_streak` 等**都要求先有一次明确失败**才计数；但真实卡死往往**没有失败**——子 Agent 每 tick 回传 partial、某个 Sprint 永远 close 不掉、`pending_actions` 里某项每 tick 都补不完。表现是 `/loop` 岁月静好地空转，**零告警、零熔断、build 永不收口**。故每轮开始读 `run_state` 时先跑本检测：
 >     ```bash
 >     eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"   # ★ 围栏首行，取回 $TARGET_VERSION
->     BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"
->     # ⛔ **只读不写**：`phase_enter_count` / `phase_first_entered_at` 的唯一维护者是各 Phase 出口的
->     #    `baseline_edit.py run-state`（它按「换 Phase 或 next_sprint 游标前移」判推进并重置）。
->     #    此处若再 `bump` 一次 = 每 tick 加两次、阈值提前一半到达 → 长版本正常推进中被误判 stuck。
->     CUR_PHASE=$($BE --version "$TARGET_VERSION" get run_state.next_phase --default "?")   # 仅用于告警文案
->     CNT=$($BE --version "$TARGET_VERSION" get run_state.phase_enter_count --default 1)
->     FIRST=$($BE --version "$TARGET_VERSION" get run_state.phase_first_entered_at)
->     to_ts() { $BE epoch "$1" 2>/dev/null || echo 0; }   # epoch 比较，别用字符串（+08:00 与 Z 混排会误判）；⛔ 别用 GNU 专有的 date -d
->     AGE=$(( $(date +%s) - $(to_ts "${FIRST:-}") ))
->     if [ "$CNT" -ge "${STUCK_PHASE_ENTER_THRESHOLD:-8}" ] && [ "$AGE" -gt "${STUCK_PHASE_AGE_SECONDS:-7200}" ]; then
->       # 熔断条件（次数 + 滞留时长双判据）已在上面成立 → `--freeze-now`：冻结四件套 + #4 一次做完。
->       # ⛔ 判据不是 streak，别塞计数；⛔ 「发 #4」必须由这一行真发出去，写成注释 = 停得住但停不响。
->       python3 {{AIDP_HOME}}/scripts/autopilot_fail_handle.py --version "$TARGET_VERSION" --freeze-now \
->         --phase "$CUR_PHASE" --reason stuck-phase \
->         --why "Phase $CUR_PHASE 连续进入 $CNT 次、滞留超 $((AGE/60)) 分钟且无推进（既不失败也不前进）"
->       echo "⛔ 通用 stuck 熔断：Phase $CUR_PHASE 连续 $CNT tick 原地打转（首次进入 $FIRST）→ 已冻结并发 #4"
->     fi
+>     python3 {{AIDP_HOME}}/scripts/autopilot_stuck_check.py \
+>       --version "${TARGET_VERSION:-${PRE_RELEASE_VERSION:-}}"
+>     # 按 phase-1.md 1.3ter 的退出码分流；同 tick 已执行该门就复用，不再跑第二次。
+>     # 计数、合法测试等待、冻结写入及通知均由脚本判定，不在文档另写一套阈值判断。
 >     ```
 >     - **判据两条同时满足才熔断**（缺一都会误伤）：① `phase_enter_count ≥ 8`（默认，可用 `STUCK_PHASE_ENTER_THRESHOLD` 覆盖）② `phase_first_entered_at` 距今 **> 2 小时**（`STUCK_PHASE_AGE_SECONDS`，默认 7200）。只看次数会误伤"逐 tick 单 Sprint"这类**正常**的同 Phase 多次进入（`3.2-dev` 本就每 tick 重入，但 `next_sprint` 在推进、耗时也远短于 2 小时）；只看时长会误伤长 Sprint。
 >     - **凡"真的推进了"都要重置**：换 `current_phase`、或 `next_sprint` 游标前移、或 `pending_actions` 有项被清掉 → 视为推进，`set run_state.phase_enter_count 1 run_state.phase_first_entered_at @now`。
->     - **解冻**：`freeze_reason=stuck-phase` 属**交接类**（解冻 = 人工）——新部署不会让"原地打转"消失。人工 `--target <V>` / `--reset-baseline` / 清 `needs_human` 后恢复。
+>     - **解冻**：`freeze_reason=stuck-phase` 属**交接类**。人工排除原因后执行 `python3 {{AIDP_HOME}}/scripts/autopilot_unfreeze.py --manual <V>`，同时清冻结字段和滞留计数；仅传 `--target` 或单独删 `needs_human` 不等于完整恢复，不以删除整份 baseline 代替解冻。
 >     - 字段写入遵守「冻结字段写入契约」（`needs_human` + `aiauto_frozen_at` + `freeze_reason` + 顶层 `aiauto_blocked_reason` 一次写齐，见 `/sprint-aiauto-test` `phase-0-6.md`）。
 >   - **未清空仍有效的已授权 `pending_actions` 不得宣告本Phase已完成或进下一Phase**——这是问题 3「通知只发开头一条」与问题 2「push 后不监听部署」的结构级堵漏：发通知 / 部署监听 / 测试触发都作为 `pending_actions` 被追踪，漏做即卡在本 Phase。
 >   - **★ 权威边界（防 run_state 与真实状态漂移）**：`run_state` 是**最佳努力的断点续跑提示**，用于 compact/tick 边界后快速恢复"做到哪、下一步是什么"；但**恢复的最终权威仍是「文件系统产物 + baseline S0–S4 状态机 + baseline 幂等标志」**（`current_build` / `last_deployed_at` / `aiauto_tested_at` / `ai_report_finalized` / `needs_human` 等）——`run_state` 与真实状态不一致时**以真实状态为准重推**（S0–S4 可从 `docs/requirements/` 版本目录 + baseline 确定性重算，报告 finalize 幂等防重复）。故 `run_state` 缺失/过期不阻塞、不误导，只是少一层快速提示。

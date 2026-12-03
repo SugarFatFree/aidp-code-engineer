@@ -55,6 +55,8 @@ python3 <SKILL_DIR>/scripts/check_file_complexity.py <代码目录>
 grep -rn "_ = .*Err\|_, _ =" --include="*.go" <代码目录>
 ```
 
+- **维度 5 子检查·对象存储自动建桶**：minio-go / aws-sdk-go s3 的 `PutObject` 须配套 `BucketExists` + `MakeBucket`（`HeadBucket` / `CreateBucket`），已确认状态可用 `sync.Once` 缓存；判据与脚本见 `flow-dims-quality.md` 维度 5「对象存储桶自动创建」。
+
 ---
 
 ## 三、本栈不适用的检查项

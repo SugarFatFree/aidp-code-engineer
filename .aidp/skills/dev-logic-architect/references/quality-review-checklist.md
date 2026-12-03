@@ -39,7 +39,7 @@
 | 15 | 上游引用完整性·三层追溯 | 兼有 | `check_upstream_reference.py` | ✅ | **基线缩放** | Critical | 部分 |
 | 16 | 待澄清问题清单完整性 | 语义 | — | — | **全量** | Critical | 否 |
 | 17 | 货币金额字段整数化 | 兼有 | `check_money_field.py` | ✅ | Δ | Critical | 部分 |
-| 18 | 历史 SQL 风格沿用 + 标识符不加引号 | 兼有 | `check_sql_style_consistency.py`（需额外入参）+ `check_sql_identifiers.py` | 后者 ✅ | Δ（拼写漂移判据**全量**） | Critical | 部分 |
+| 18 | 历史 SQL 风格沿用 + 标识符不加引号 + DDL/DML 脚本只用普通 SQL | 兼有 | `check_sql_style_consistency.py`（需额外入参）+ `check_sql_identifiers.py` + `check_sql_script_portability.py` | 后两者 ✅ | Δ（拼写漂移判据**全量**） | Critical | 部分 |
 | 19 | 不臆造兜底 | 兼有 | `check_no_fabricated_fallback.py` | ✅ | Δ | Critical | 部分 |
 | 20 | ER 关系图与外键约束 | 兼有 | `check_er_and_fk.py` | ✅ | **全量** | Critical | 部分 |
 | 21 | 索引列 NOT NULL 强制 | 兼有 | `check_index_not_null.py` | ✅ | Δ | Critical | 部分 |
@@ -59,7 +59,7 @@
 | 35 | 上游调用日志与脱敏声明完整性 | 兼有 | `check_upstream_call_log_spec.py` | ✅ | **全量** | Critical | 部分 |
 | 36 | 业务计数声明表完整性 | 兼有 | `check_count_claim_table.py` | ✅ | **全量** | Critical | 部分 |
 | 37 | 渲染层归并声明表完整性 | 兼有 | `check_render_merge_table.py` | ✅ | **全量** | Critical | 部分 |
-| 38 | 结论型断言证据来源 + 禁令反向边界 | 语义 | —（⛔ 刻意不配脚本：那些词在规范正文里必然大量出现，按关键词扫必满屏假红） | — | **全量** | Critical | 否 |
+| 38 | 结论型断言证据来源 + 禁令反向边界 + 外部资源依赖表 | 兼有 | `check_external_resource_table.py`（⚠️ 只守 D 段「外部资源依赖表」自身结构；**刻意不判缺表**，`skipped: true` 不等于通过；A/B/C/E 段语义判据⛔ 刻意不配关键词脚本：那些词在规范正文里必然大量出现，按关键词扫必满屏假红） | ✅ | **全量** | Critical | 部分 |
 | 39 | 新增列的消费者举证 + 重复性对账 + DDL 注释配对 | 兼有 | `check_column_consumer_evidence.py` / `check_ddl_column_comment.py` | ✅ | **全量** | Critical | 部分 |
 | 40 | 权限与可见范围约束落地 | 兼有 | `check_permission_constraint.py`（⚠️ 只覆盖设计侧；`--requirements` 未传时「PRD 有约束、设计无落点」这一半没查） | ✅ | **全量** | Critical | 部分 |
 | 41 | 同族增量项的公共单元与排序规则声明（Important 档） | 兼有 | `check_sibling_family_spec.py`（⚠️ **刻意不判缺表**；`skipped: true` 不等于通过，「该不该有这张表」由核验步骤 1 人工枚举） | ✅ | **全量** | Important | 部分 |
@@ -1351,6 +1351,14 @@ CREATE TABLE orderItem (              -- ❌ 驼峰 vs 历史 snake_case
 python3 <SKILL_DIR>/scripts/check_sql_identifiers.py <设计文档目录> --json            # 通用
 python3 <SKILL_DIR>/scripts/check_sql_identifiers.py <设计文档目录> --db dameng --json  # 目标库为达梦
 ```
+
+**DDL/DML 脚本只用普通 SQL + 幂等写法（本检查项子项·Critical，判据全文与各方言「幂等语法能力表」见 [`sql-idempotency-matrix.md`](./sql-idempotency-matrix.md)）:** 设计文档 `sql` 围栏内的建表/迁移/修复脚本，① 每条语句以分号结尾；**禁止** PL/SQL 匿名块（`BEGIN…END` / `DECLARE`）与独占一行的 `/`（SQL*Plus/disql 约定，非标准 SQL，通用客户端会报错）；② 幂等**优先用数据库自带语法**（`IF [NOT] EXISTS`），⛔ 不用「查数据字典 + `EXECUTE IMMEDIATE`」；哪个方言支持哪条语法**只看能力表**，且区分「实测过」与「文档所述」——**未实测的不得当作已验证**（DM8 实测可用 `CREATE INDEX IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS` / `DROP INDEX IF EXISTS`，**不可用** `DROP CONSTRAINT IF EXISTS`）；③ 不支持 `IF EXISTS` 的语句（如 `DROP CONSTRAINT`）放在脚本**末尾**并注释「重复执行报不存在可忽略」；④ 需要中止/校验的逻辑**不用** `RAISE_APPLICATION_ERROR`，改为「应返回 0 行的核对查询 + 带 `NOT EXISTS(冲突条件)` 保护的 `UPDATE`」，脚本头写明「冲突时不会报错，必须先看核对结果」。
+
+```bash
+python3 <SKILL_DIR>/scripts/check_sql_script_portability.py <设计文档目录> --json   # P1/P2/P4/P5/P6 = Critical；P3/P7/P8 = Important（读 --json）
+```
+
+> ⚠️ 只判 `sql` 围栏内的真实 SQL（先剥注释、屏蔽字符串字面量），**围栏外的禁令散文不判**；首行为 `-- ❌` 的反例块与「反模式/不适用」类章节整块豁免且计入 `exempt_blocks`。`skipped: true`（无 sql 围栏）⛔ 不等于通过。目标库为 PostgreSQL 时 P6 放行（`--db postgresql`，该方言文档所述支持 `DROP CONSTRAINT IF EXISTS`）。
 
 **自动化辅助:** `scripts/check_sql_style_consistency.py` 扫描项目中历史 SQL 与本次设计文档,自动归纳历史 8 维度风格并核验本次设计的一致性。支持 `--json` 输出供 Agent 解析。
 
@@ -2710,14 +2718,39 @@ python3 <SKILL_DIR>/scripts/check_render_merge_table.py <设计文档目录> --j
 - [ ] **聚合层成立的裁剪结论不得照搬明细层,反之亦然**(真实失效:「聚合卡片只展示总量」是对的,照搬到**逐明细的弹窗**就是错的)
 - [ ] 判断「某字段属于哪一层」看**数据实际挂在哪一层**,不靠直觉
 
+**D. 外部资源依赖表(Critical，对应核心原则 30 子条；规则 6)**
+
+- [ ] **逐条枚举**代码里对**外部资源**的使用点（对象存储桶、消息队列与主题、目录、数据库表与初始行、定时任务注册），产出 5 列「**外部资源依赖表**」：`资源 | 由谁创建 | 不存在时的后果 | 所需账号权限 | 来源`
+- [ ] 「由谁创建」**只能取** `部署前置` / `应用自动创建` / `待确认`
+- [ ] 「来源」必须是**可指认的代码路径**（`文件:行号` 或 `类名.方法名`）或**测试名**；`待核实` / `暂无` / `见代码` / 裸文件路径一律不算（写不出就是「未验证假设」，改填 `待确认`）
+- [ ] 「由谁创建」= `部署前置` 或 `待确认` 的行**必须同时在文档「待澄清/风险」段登记**——「资源必须预先存在、应用不会创建」是**待确认风险**，⛔ 不得直接写成架构约束 / ADR
+
+| 资源 | 由谁创建 | 不存在时的后果 | 所需账号权限 | 来源 |
+| :- | :- | :- | :- | :- |
+| `report-bucket` 对象存储桶 | 部署前置 | 上传报 NoSuchBucket，导出功能整体不可用 | 桶读写 | `ObjectStoreClient.ensureBucket`（`ObjectStoreClient.java:57`，仅 head 检查、无建桶调用） |
+| `order.created` 消息主题 | 应用自动创建 | 首次发布时由客户端建主题，无后果 | 主题创建与发布 | `OrderPublisher#publish`（`OrderPublisher.java:30`，调用 createTopicIfAbsent） |
+
+##### 待澄清/风险段登记示例
+
+- Q-007 `report-bucket` 对象存储桶：代码只做存在性检查、不会创建，须确认部署前置脚本是否已预建（未确认前不得写成架构约束）。
+
+**E. 逆向/现状类文档只写「现状」；「应用会/不会自动做某事」须有依据(Critical，对应核心原则 30 子条；规则 5、7)**
+
+- [ ] 逆向生成架构/设计文档时**只写现状**（如「当前未实现自动建桶」）；任何「**禁止 / 不得 / 必须不**」类措辞必须带**来源标记**——用户确认条款、规范条目，或 ADR 编号 + 确认来源。**无来源一律降级为「当前未实现」**，⛔ 不得写入架构约束与 ADR
+- [ ] 文档声称「应用**会/不会**自动做某事」（自动建表/建桶/建主题/注册任务/初始化数据…）必须有**代码或测试依据**，依据写进 D 表的「来源」列；**生成前逐条检索代码核实**，检索不到的不得写成「不会」，改记「当前未发现」+ 待确认
+- [ ] ⛔ 这两条是**语义判据，刻意不配关键词扫描**（「禁止/不得/应用会」在规范正文里必然大量出现，扫描必假红）；由 QR 子 Agent 逐条对照代码核实
+
 **不通过标志:**
 
 - (Critical)存在结论型断言而无证据、也未标「未验证假设」
 - (Critical)已标「未验证假设」的断言在后续章节被当作既定事实引用(标记被悄悄摘掉)
 - (Important)ADR / 架构禁令只写「禁止 X」而无反向边界
 - (Important)把聚合层的裁剪结论照搬到明细层(或反向)
+- (Critical)外部资源依赖表缺列 / 空或占位 / 「由谁创建」不在枚举 / 「来源」不可指认（`check_external_resource_table.py` E2~E6）
+- (Critical)逆向/现状文档里出现无来源标记的「禁止/不得/必须不」措辞并被写入架构约束或 ADR；或「应用会/不会自动做某事」无代码/测试依据
+- (Important)「部署前置/待确认」的外部资源未在待澄清/风险段登记（E7）
 
-⚠️ **本检查项刻意不配硬门脚本。** 「上游不支持 / 禁止 / 不可得」这些词在规范类正文里必然大量出现(本清单自己就有几十处),按关键词扫必满屏假红,与「新判据宁可窄到只覆盖一种明确形态、也不要宽到需要一堆护栏去救」直接冲突。判据全部落在 QR 子 Agent 的**语义核对**上——这也是本项在索引表里标「语义」的原因。
+⚠️ **A/B/C/E 段刻意不配关键词硬门脚本。** 「上游不支持 / 禁止 / 不可得 / 应用会自动…」这些词在规范类正文里必然大量出现(本清单自己就有几十处),按关键词扫必满屏假红,与「新判据宁可窄到只覆盖一种明确形态、也不要宽到需要一堆护栏去救」直接冲突。这几段的判据落在 QR 子 Agent 的**语义核对**上。**唯一有脚本的是 D 段「外部资源依赖表」**——它是一张结构固定的表，只在**表存在时**判表自身是否合格（`check_external_resource_table.py`：E2 缺列 / E3 空或占位 / E4 由谁创建不在枚举 / E5 来源不可指认 / E6 格数不符 = Critical；E1 有章节无表 / E7 部署前置·待确认未登记 = Important），⛔ **不扫正文散文判缺表**；故本项在索引表里标「兼有」，`skipped: true` ⛔ 不等于通过，「该不该有这张表」仍由 D 段核验步骤人工枚举。
 
 #### 检查项 39: 新增列的消费者举证 + 重复性对账 + DDL 注释配对(Critical,对应核心原则 32)
 

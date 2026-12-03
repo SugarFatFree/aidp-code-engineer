@@ -146,7 +146,7 @@ python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py status    # 定时任务在位 +
 
 > ⛔⛔ **顶层执行铁律 IRON-1 ~ IRON-10（清单 + 单一信源指针 · 与「强制仪式不可精简硬门」同级）**：以下 10 条顶层铁律的**完整细则**已下沉**`{{AIDP_HOME}}/flows/sprint-autopilot/invariants.md`**，每条在那里都有可定位的 `## IRON-N：<铁律名>` 小节——正文只留清单，进入 Phase 2/3 执行框架时按名遵守、按需 `Read` 该文件取细则。**★ 编号即 IRON-N（下方序号 N = `IRON-N`）**：命令 / flows / 各 Phase 里**只需写「适用 IRON-1 / IRON-3 / IRON-7」引用编号，不再各处重复展开完整论述**（同一条规则若在多处各写一遍完整论述，改一条要改多处、必然漂移；现全文唯一定义处 = invariants.md 的 `## IRON-N` 小节）；"见「XXX不变式」/「委派安全铁律」等"按名引用也一律解析到该文件对应小节。
 > 1. **执行开始后绝不停下来问「继续/下一批」** — 有可执行工作就一路做完，非阻塞项记待办清单、本轮末统一汇报（唯一允许暂停：Phase 0 配置收集 / 真正硬阻塞走「失败处置」#4）。
-> 2. **需求/意图上下文语义 + 入口产物仪式保证**（细则并入 `## IRON-4` 小节的②③项，本条不另设小节） — 经 autopilot 入口的任何工作（含 bugfix/优化增量）都必「铸 build + AI执行报告 + 发里程碑通知 + 收尾闸」；分类只影响"做什么工作"、不影响"是否产仪式产物"；禁"无仪式的裸交付"。
+> 2. **需求/意图上下文语义 + 入口产物仪式保证**（细则见 `## IRON-2`，与 IRON-4 共享授权边界） — 经 autopilot 入口的任何工作（含 bugfix/优化增量）都必「铸 build + AI执行报告 + 发里程碑通知 + 收尾闸」；分类只影响"做什么工作"、不影响"是否产仪式产物"；禁"无仪式的裸交付"。
 > 3. **阶段推进不变式** — Phase 达成完成判据即在【同一轮】进下一 Phase，禁"汇报/等确认/小结/先停一下"停下交还控制权；靠 baseline `run_state` 持久化断点续跑（权威仍是文件产物 + S0–S4 状态机 + 幂等标志）。
 > 4. **入口级仪式不变式（六项保证，路径无关）** — ①持续完成已授权范围 ②commit/push逐项授权 ③正式build与AI执行报告身份完整性 ④按有效通知选择 ⑤live-tests/full-regression获授权才委派 ⑥收尾闸按已授权scope消费；`full`/`incremental`/`test-only`/直接增量一律适用。
 > 5. **推送分类与监听不变式（★ 作用域全命令，单一信源 = 约定 31.5）** — autopilot 用自有 `push_base_ref`/`push_commit` 现场只读分类：`python3 {{AIDP_HOME}}/scripts/classify_push.py --root . --base-ref "$BASE_REF" --head "$HEAD" --json`（不落盘，输出 `decision=watch|skip`）。仅 `skip` 时只校验 push 成功，不触发/监听远端 CICD、不跑就绪探针；`watch`/分类失败（fail-closed）才确认「部署触发→轮询终态（失败重试≤3）→就绪探针→写 `last_deployed_at`」。并刷新顶层 `last_autopilot_head`。

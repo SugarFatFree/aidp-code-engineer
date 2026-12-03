@@ -15,7 +15,10 @@ check_money_field.py — 货币金额字段整数化合规扫描
 用法:
     python check_money_field.py <详细设计文档或目录> [--json]
 
-仅依赖 Python 3.6+ 标准库。
+退出码:0 = 通过 / N/A 跳过(`--json` 的 `skipped: true`,⛔ 不等于通过);1 = 有问题(含只有 Important);
+        2 = 入参或环境错(路径不存在 / 目录内没有 .md / 文件读不出来)。
+
+仅依赖 Python 3.8+ 标准库。
 """
 
 import argparse
@@ -665,7 +668,12 @@ def main():
         all_issues.extend(issues)
         text, tables = collect_tables(path)
         per_file.append((path, text, tables))
+    if files_scanned == 0:  # 空目录/无 .md = 路径多半传错,⛔ 不可当「全部合规」exit 0(整档硬门静默消失)
+        print(f"错误: 未找到任何 .md 文件: {args.target}", file=sys.stderr)
+        sys.exit(2)
     all_issues.extend(check_ledger(per_file, single_file=Path(args.target).is_file()))
+    # N/A 跳过必须可区分(退出码约定第 3 条):一个金额字段、一张字段表都没识别到 ≠ 「全部合规」
+    skipped = not all_fields and not any(tables for _, _, tables in per_file)
 
     summary = {
         "files_scanned": files_scanned,
@@ -678,6 +686,9 @@ def main():
 
     if args.json:
         print(json.dumps({
+            "skipped": skipped,
+            "skip_reason": "未识别到任何金额字段或字段表——⛔ 不得读成通过(金额字段未写成 sql 围栏/Markdown 字段表则本脚本看不到)"
+                           if skipped else None,
             "summary": summary,
             "money_fields": all_fields,
             "issues": all_issues,
@@ -688,6 +699,9 @@ def main():
     print(f"识别金额字段: {len(all_fields)}")
     print(f"问题总数: {len(all_issues)} (Critical: {summary['critical']}, Important: {summary['important']})")
     print()
+    if skipped:
+        print("⏭️  未识别到任何金额字段或字段表——⛔ 不等于通过")
+        sys.exit(0)
     if not all_issues:
         print("✅ 全部金额字段合规")
         sys.exit(0)

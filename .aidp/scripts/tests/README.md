@@ -25,7 +25,7 @@
 | `test_test_baseline.py` | 已知失败基线 record/diff：新失败差集、日志/JUnit 解析、基线缺失与未执行拒绝比较 | `python3 .aidp/scripts/tests/test_test_baseline.py` | Python 标准库 |
 | `test_scope_performance.py` | 同树分析缓存、资源映射、子模块指纹、计划去重与安全合批 | `python3 .aidp/scripts/tests/test_scope_performance.py` | Python 标准库、临时 Git |
 | `test_verification_tools.py` | 项目配置与 CI 验证命令选择、语法/lint/类型/编译/单测分类、只读 shell/容器边界 | `python3 .aidp/scripts/tests/test_verification_tools.py` | Python 标准库、离线工具替身 |
-| `test_deployment_ops.py` | sql-ledger 精简渲染、已删子命令（backup/note/pending）拒绝与零落盘 | `python3 .aidp/scripts/tests/test_deployment_ops.py` | Python 标准库、临时 Git、离线命令替身 |
+| `test_deployment_ops.py` | sql-ledger 渲染、sql-applied 当前哈希绑定与 batch 真围栏取父版本、已删子命令拒绝与零落盘 | `python3 .aidp/scripts/tests/test_deployment_ops.py` | Python 标准库、临时 Git、离线命令替身 |
 | `test_development_scope.py` | 风险与文件成本分离、真实SQL差异与基线不确定性 | `python3 .aidp/scripts/tests/test_development_scope.py` | Python 标准库、临时 Git |
 | `test_sprint_baseline.py` | `baseline_ref` 解析：契约卡/透传/工作区未提交/merge-base≠HEAD/none，非祖先与选项形态拒绝，无 Git 标注 | `python3 .aidp/scripts/tests/test_sprint_baseline.py` | Python 标准库、临时 Git |
 | `test_audit_carryover.py` | version-auditor 结转：轮次 +1、Important 连续 3 轮升级 Critical、Warning 不升级、回检轮次与升级标记、零重合 WARN | `python3 .aidp/scripts/tests/test_audit_carryover.py` | Python 标准库 |
@@ -70,6 +70,7 @@
 | `test_report_immutability.py` | 报告不可变门（已 finalize build 的篡改检出 + skeleton 期前移）+ driver 如实性窗口 + `renderMode` 取证来源 | `python3 .aidp/scripts/tests/test_report_immutability.py` | Python 标准库 |
 | `test_unattended_recovery.py` | 无人值守失败处置与自动恢复：`autopilot_fail_handle.py --command` 按链路取唤醒源、同 reason 冻结幂等、未达阈不发通知、冻结写本地告警台账 `memory/.aidp/alerts.jsonl`；`autopilot_unfreeze.py` 环境类复探（退避 + 上限）/ `--clear` / `--manual`；推送围栏「合并到部署源」失败即中止并切回开发分支、`DEV_BRANCH` 登记；`autopilot_tech_boundary.py` 技术边界预确认判定 | `python3 .aidp/scripts/tests/test_unattended_recovery.py` | Python 标准库 |
 | `test_stop_guard.py` | 缺build与handback失败的Stop阻止上限、告警去重及成功清计数 | `python3 .aidp/scripts/tests/test_stop_guard.py` | Python标准库、真实hook进程 |
+| `test_diagnostic_authorization.py` | 排障规则入口可达、只读请求不另设门、代码写集与 live/full 授权不放宽 | `python3 .aidp/scripts/tests/test_diagnostic_authorization.py` | Python 标准库 |
 | `test_pretool_guard.py` | PreToolUse hook 真实进程：跳过入口协议改 `code/**` 被阻断并提示补哪一步、已 resolve + 已读 branch-policy 放行、非 `code/**` 不受影响、无参 pytest / run_tests 目录 / `git stash` 阻断、Codex apply_patch 补丁头路径、独立逃生舱与配置开关、校验异常拒绝及留痕 | `python3 .aidp/scripts/tests/test_pretool_guard.py` | Python 标准库、真实 hook 进程 |
 | `test_shell_write_targets.py` | Bash 写目标、条件元数据、未知动态拒绝与可信 tick 引导解析 | `python3 .aidp/scripts/tests/test_shell_write_targets.py` | Python 标准库 |
 | `test_docker_host_user.py` | `docker_host_user.py` 补 `--user`、容器内 `-u` 不算、脚本 `--check` 续行/豁免/退出码 | `python3 .aidp/scripts/tests/test_docker_host_user.py` | Python 标准库 |

@@ -31,7 +31,8 @@ AIDP 文档命名范式(新范式):
 退出码:
   0 = 全部通过 / 单文件模式(无须拆分检查)
   1 = 存在不通过项
-  2 = 用法错误或目录不存在
+  2 = 用法错误 / 目录不存在 / 目录内一个可检查的 .md 都没有(空目录、只有 `_` 前缀过程文件、
+      只有断链符号链接)——后者多半是路径传错,不得当「单文件模式」放行成假绿
 """
 
 from __future__ import annotations
@@ -230,6 +231,11 @@ def main() -> int:
     # `_` 前缀文件是过程性中间产物，不计入交付文档总数或模式判定。
     md_files = [f for f in doc_dir.iterdir()
                 if f.is_file() and f.suffix == '.md' and not f.name.startswith('_')]
+    if not md_files:
+        # 0 个可检查 .md ≠ 单文件模式:路径传错/产物未落盘时若 exit 0 pass,整档硬门静默消失。
+        print(f'目录内未发现任何可检查的 .md(空目录/仅 `_` 前缀过程文件/仅断链链接): {doc_dir}',
+              file=sys.stderr)
+        return 2
     issues: list[dict] = []
     summary = {'total_md': len(md_files), 'main_doc': None, 'sub_docs': 0, 'mode': 'single'}
 

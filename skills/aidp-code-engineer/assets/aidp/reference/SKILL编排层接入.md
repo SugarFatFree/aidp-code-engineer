@@ -130,6 +130,6 @@ python3 {{AIDP_HOME}}/scripts/check_webmcp.py --version "{version}" --detect --j
 | 前置门 | `/sprint-autopilot` Phase 0.6 第 2bis 步：本 tick **会调 `/sprint-design`**（无 `--skip-dev` / `--no-planning`，设计目录无 `.md` 或带 `--force-replan`）而两源皆无 → 冻结 `prd-missing`，不进 `/sprint-design`；脚本 rc≥2（自身故障）只告警、不冻结 |
 | 传入方式 | `autopilot_tech_boundary.py --version {version} --prd-root {prd_root} --summary` 的输出原样并入调用 prompt，对应 SKILL 入参 `tech_boundary_preconfirmed`（清单内维度直接采用；清单外维度由 SKILL 登记 `99_待澄清问题清单.md` 的 D-NNN 占位 `{待用户填写: <维度>}`，不推断） |
 | 占位处置 | 规划之后 `/sprint-autopilot` Phase 3.1ter 以 `autopilot_design_placeholders.py` 扫设计里的 `{待用户填写}`：无人值守命中 → 冻结 `prd-missing`（补 PRD `tech_boundary` 后 `--force-replan`，或就地替换占位后自动解冻）；交互式只告警。`/sprint-plan` 只告知、不阻断 |
-| 数据库方言 | 同一输出带 `db_dialect`（SKILL 入参；达梦 → `dameng`，未识别不传）。交互式 `/sprint-design` 同样传：取 `aidp_config.py sql-db-flag`（`dm`/`dameng`/`达梦*` → `dameng`，其余为空 = 不传；SKILL 脚本 `--db` / `--sql-db` 只有 `dameng` 有专项规则）。SKILL 返回后 `autopilot_tech_boundary.py --write-dialect` 把用户已确认的达梦回写 `project.sql_dialect`（仅其为空时、幂等），使后续 CVL / SQL 扫描能带 `--sql-db dameng` |
+| 数据库方言 | 同一输出带 `db_dialect`（原样保留已确认的库；未识别不推断）。交互式取 `aidp_config.py sql-db-flag --consumer portability` 作为 `db_dialect`。`check_sql_script_portability.py` 随已确认方言传 `--db`，特别是 `postgresql`；`check_sql_identifiers.py` / CVL 的 `--sql-db` 仍取默认 `sql-db-flag`（仅 dameng）。试验性 `run_qr_checks.py` 尚不向普通 SQL 门转发方言，不能以该项结果代替正式 QR 的实际叶子调用。返回后 `autopilot_tech_boundary.py --write-dialect` 只在配置为空时回写已确认达梦，不覆盖已有选择 |
 
 边界：这是编排层对 SKILL「用户主权」的**供给**，不是绕过——清单全部来自用户已落盘的声明；SKILL 仍要求提问（未识别入参）按失败信号交上游熔断，不得由本层替它补栈。

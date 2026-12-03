@@ -209,6 +209,29 @@ class CodeScanTests(Fixture):
             self.assertEqual(self.scan()["findings"][0]["level"], "INFO")
             reader.assert_called_once()
 
+    def test_upstream_policy_read_path_and_secret_checks_are_consumed(self):
+        self.put("src/Store.java", '''class Store { MinioClient client;
+ void save() { client.makeBucket(args); client.setBucketPolicy(policy); client.putObject(args); }
+ void read() { client.makeBucket(args); client.getObject(args); }
+ void init() { try { client.makeBucket(args); } catch (Exception e) { log.error(secretKey); } }
+}''')
+        self.configure("false")
+        result = self.scan()
+        self.assertEqual({f["rule"] for f in result["findings"]},
+                         {"SKILL:O2", "SKILL:O3", "SKILL:O4"})
+        self.assertEqual({f["level"] for f in result["findings"]}, {"WARN"})
+        self.assertTrue(all(f["source"] == "scan_object_storage_bucket.py" for f in result["findings"]))
+        out = self.cli("check_object_storage.py", "--json", "--strict")
+        self.assertEqual(out.returncode, 1, out.stderr)
+
+    def test_missing_upstream_checker_is_incomplete_not_pass(self):
+        import check_object_storage as checker
+        self.put("src/store.py", "from minio import Minio\nclient.put_object(b,k,d)\n")
+        with patch.object(checker, "_skill_checker", side_effect=OSError("missing checker")):
+            result = self.scan()
+        self.assertTrue(result["read_errors"])
+        self.assertTrue(any(f["rule"] == "O1" for f in result["findings"]))
+
     def test_tests_vendor_and_symlinks_excluded(self):
         source = "from minio import Minio\nclient.put_object(b, k, d)\n"
         for rel in ("src/test_store.py", "src/tests/store.py", "src/vendor/store.py", ".aidp/skills/x/store.py"):

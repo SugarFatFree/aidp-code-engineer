@@ -60,3 +60,5 @@ MySQL `utf8mb4` 下 `VARCHAR(N)` 的 `N` 按**字符**计（一个中文 = 1 字
 ## 五、其它数据库方言
 
 选型为**达梦 / Oracle / PostgreSQL / SQL Server** 等时，本文件不适用：`NULL` 语义、`VARCHAR` 计量单位（Oracle `VARCHAR2(N CHAR)` vs `N BYTE`）、行长上限、排序规则机制各不相同，须按所选库的官方约束重新核定，并同样遵守 `../SKILL.md` 的跨库通用原则（索引列 NOT NULL、外键约束、审计字段、历史风格沿用）。本目录**暂无这些方言的专有文件**——遇到时按通用原则设计并在文档中显式标注所用方言的差异点。
+
+> 📎 **幂等脚本写法**:本方言能否用 `IF NOT EXISTS` 等内置幂等语法、哪些只是「文档所述」未实测,见 [`sql-idempotency-matrix.md`](./sql-idempotency-matrix.md)(DDL/DML 脚本只用普通 SQL 的单一信源,本文件不复述)。

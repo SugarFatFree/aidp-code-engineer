@@ -4,7 +4,7 @@
 
 ## 业务目标与动作模型
 
-目标写可核验的业务结果，不以脚本名、文件数或流程层数替代。普通开发/修复默认 `implement + static + related-test`，自动进入 `/sprint-test` → 必要修复/复验 → 终端结果，无需另问是否跑单测。仅本轮真实明确的只分析、只修改或 skip 请求可收窄；不能以 static-only 宣称开发完整完成。下表公开组合须本轮显式调用；自然路由/嵌套/formal不借组合。
+目标写可核验的业务结果。普通开发/修复默认 `implement + static + related-test`，含必要修复复验，不另问是否跑单测；仅真实只分析/只修改/skip 请求收窄，static-only 不算开发完整完成。排障必要低影响复现不重复确认，细则见 `{{AIDP_HOME}}/reference/diagnostic-reproduction.md`。下表组合须显式调用，路由/嵌套不借组合。
 
 | 用户意图 / 公开入口 | 动作范围 | 不自动追加 |
 |---|---|---|

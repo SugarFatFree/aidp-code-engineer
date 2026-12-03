@@ -98,6 +98,8 @@
 - `scripts/check_enum_contract.py` — A.4 字典/枚举代码契约 8 项必填字段合规扫描 + A.3 枚举字段 COMMENT 反向引用核验(对应自检 12 = 维度 11，两套编号不可换算)
 - `scripts/check_money_field.py` — 货币金额字段整数化合规扫描(DDL + Markdown 表格双模式,对应自检 16 / 维度 17)
 - `scripts/check_sql_style_consistency.py` — 历史 SQL 风格扫描与本次设计沿用一致性核验(对应自检 17 / 维度 18)
+- `scripts/check_sql_script_portability.py` — DDL/DML 脚本只用普通 SQL(分号结尾/禁匿名块与独占 `/`/禁 EXECUTE IMMEDIATE·RAISE_APPLICATION_ERROR/DROP CONSTRAINT IF EXISTS;对应自检 17 / 维度 18 子项,P3/P7/P8 Important 读 `--json`;支持 `--self-check`;能力表见 `sql-idempotency-matrix.md`)
+- `scripts/check_external_resource_table.py` — 「外部资源依赖表」5 列结构核验(对应核心原则 30 / 检查项 38 子项;刻意不判缺表,`skipped` ≠ 通过;E7 跨文件须传目录)
 - `scripts/check_sql_identifiers.py` — SQL 标识符通用性:表名/字段名不加引号、同名单一拼写、不用保留字(对应自检 17 / 维度 18 的子项,QR 步骤 0 调用)
 - `scripts/check_no_fabricated_fallback.py` — 不臆造兜底扫描:识别设计文档中的兜底关键词并输出疑似清单供人工溯源(对应自检 18 / 维度 19)
 - `scripts/check_er_and_fk.py` — ER 图存在性 + DDL 中无 FOREIGN KEY/REFERENCES + 关联字段 COMMENT 完整性扫描(对应自检 19 / 维度 20)
@@ -129,7 +131,7 @@
 - `scripts/check_count_claim_table.py` — 业务计数声明表 5 列结构核验 + 同名声明 C6/C7 跨表一致(对应核心原则 28 / 检查项 36;**须传目录**)
 - `scripts/check_render_merge_table.py` — 渲染层归并声明表 5 列结构核验(对应核心原则 29 / 检查项 37;刻意不判缺表,`skipped` ≠ 通过)
 - `scripts/qr_orchestration.py` — 编排层 `qr_level` 分级派发 / 移交清单 / 紧凑回传校验工具(不承载判据,协议见 [`flow-orchestration.md`](./flow-orchestration.md))
-- `scripts/run_qr_checks.py` — **试验性 QR 机器结果采集器**,只调用现有 29 条脚本并保留原始输出,不增加 Author 自检项或 QR 维度,未接入正式 QR 步骤 0;`skipped`/`collector`/`unavailable` 不等于通过。
+- `scripts/run_qr_checks.py` — **试验性 QR 机器结果采集器**,只调用现有 31 条脚本并保留原始输出,不增加 Author 自检项或 QR 维度,未接入正式 QR 步骤 0;`skipped`/`collector`/`unavailable` 不等于通过。
 
 > 上述检查项 40/41 两个脚本均由 [`flow-qr-dispatch.md`](./flow-qr-dispatch.md) 的 **QR 步骤 0** 调用。命令端只负责把该步骤派给独立 QR Agent,**命令端无需重复实现判据**;否则同一判据两份实现必然漂移。
 

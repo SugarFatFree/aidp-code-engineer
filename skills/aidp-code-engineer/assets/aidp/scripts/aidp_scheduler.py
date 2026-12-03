@@ -1263,30 +1263,39 @@ def _pending_test_nodes(root):
     return out
 
 
-def _test_target_state(root):
-    """返回 target（有待测版本且根允许测试）/ skipped（有待测版本但根已显式跳过测试）/ none。
+def _test_target_selection(root):
+    """逐版本只读选择原根；一个版本的跳过选择不得吞掉另一版本的待测交接。
 
-    与命令入口同一判据：已部署（phase_beta_done_at）且尚未内部发布、当前 build 仍需测试的版本才算待测版本。
-    根已失去 live-tests/full-regression 时是用户明确不要测试，应报 NOT_REQUESTED，
-    不能说成“无目标”，也不能当作“应有委派却缺失”而报警。
+    复用根选择器：同版当前 incoming 优先，跨版回到版本索引；缺失/损坏不借宽根，
+    保留为待诊断目标。只在所有待测版本均明确跳过时返回 skipped，不创建授权或预算。
     """
     from aidp_paths import baseline
-    if not _pending_test_nodes(root):
-        return "none"
+    from entry_context import resolve_autopilot_root
+    nodes = _pending_test_nodes(root)
+    if not nodes:
+        return "none", []
     try:
         state = json.loads(_AidpPath(baseline(root)).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return "none"
-    root_path = (state.get("autopilot") or {}).get("execution_context")
-    if isinstance(root_path, str) and root_path:
+        current = (state.get("autopilot") or {}).get("execution_context")
+    except (OSError, ValueError, AttributeError):
+        return "target", nodes
+    pending = []
+    for version, build in nodes:
         try:
-            from entry_context import load_context
-            allowed = set(load_context(root, root_path).get("allowed_actions", ()))
+            selected = resolve_autopilot_root(root, version, execution_context=current or None,
+                                              existing_only=True)
+            allowed = set(selected["context"]["allowed_actions"])
             if not {"live-tests", "full-regression"} & allowed:
-                return "skipped"
+                continue
         except (OSError, ValueError, KeyError, TypeError):
-            pass  # 根不可读时保守按有目标处理，由委派校验拒绝
-    return "target"
+            pass  # 无可信根不等于用户跳过；只告警，不执行测试。
+        pending.append((version, build))
+    return ("target", pending) if pending else ("skipped", [])
+
+
+def _test_target_state(root):
+    """与命令入口共用 target / skipped / none；版本根选择见 _test_target_selection。"""
+    return _test_target_selection(root)[0]
 
 
 def _has_pending_test_target(root):
@@ -1335,7 +1344,7 @@ def _set_blocked_marker(root, value, only_if=None):
 
 def _note_delegation_gap(root, exc):
     """待测版本无可信委派：刷新测试链路心跳；连续达阈按 version+build 去重写一次告警并标记阻塞原因。"""
-    nodes = _pending_test_nodes(root)
+    _state, nodes = _test_target_selection(root)
     version, build = nodes[0] if nodes else ("", "")
     key = f"{version}|{build}"
     reason = "待测版本无可信委派/清单缺失"

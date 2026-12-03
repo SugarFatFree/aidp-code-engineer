@@ -54,6 +54,8 @@ python3 <SKILL_DIR>/scripts/check_file_complexity.py <代码目录>
 
 类/函数声明下方须有 **docstring**（非声明上方，与 Java/TS 相反），含用途 + 参数 + 返回值 + 异常语义；字段注释写业务含义而非字段名直译。判据同 `../SKILL.md` 维度 4「注释完备性」行（全文在 `flow-dims-quality.md`）。
 
+- **维度 5 子检查·对象存储自动建桶**：`minio.Minio.put_object` / boto3 `client('s3').upload_file`·`put_object` 须配套 `bucket_exists` / `head_bucket` + `make_bucket` / `create_bucket`，已确认状态可用模块级变量或 `functools.lru_cache` 缓存；判据与脚本见 `flow-dims-quality.md` 维度 5「对象存储桶自动创建」。
+
 ---
 
 ## 三、本栈不适用的检查项

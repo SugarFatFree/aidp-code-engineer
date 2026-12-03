@@ -51,7 +51,8 @@ check_doc_split.py — 通用多文件拆分一致性检查（AIDP 索引态新�
 退出码:
   0 = 全部通过 / 单文件模式(无须拆分检查)/ 历史 grandfather 存量放行
   1 = 存在不通过项(仅新范式违规:如新生成拆分态裸名、活跃语义前缀、序号跳号等)
-  2 = 用法错误或目录不存在
+  2 = 用法错误 / 路径不存在 / 目录内一个可检查的 .md 都没有(空目录、仅 `_` 前缀过程文件、仅断链符号链接——
+      多半是路径传错或产物未落盘,不得当「单文件模式」放行成假绿;恰 1 个 .md 的历史单文件态仍 exit 0)
 """
 
 from __future__ import annotations
@@ -294,6 +295,10 @@ def main():
     # `_` 前缀文件是过程性中间产物，不计入交付文档总数或模式判定。
     md_files = [f for f in doc_dir.iterdir()
                 if f.is_file() and f.suffix == '.md' and not f.name.startswith('_')]
+    if not md_files:
+        # 0 个可检查 .md ≠ 单文件模式:路径传错/产物未落盘时若 exit 0 pass,整档硬门静默消失(与 ux-logic-extractor 同口径)
+        print(f'目录内未发现任何可检查的 .md(空目录/仅 `_` 前缀过程文件/仅断链链接): {doc_dir}', file=sys.stderr)
+        return 2
     issues = []
     summary = {'total_md': len(md_files), 'main_doc': None, 'sub_docs': 0, 'mode': 'single'}
 

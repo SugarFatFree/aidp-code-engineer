@@ -236,8 +236,8 @@ def main() -> int:
         print(f"⛔ 通用 stuck 熔断：Phase {r['current_phase']} 连续 {r['phase_enter_count']} tick 原地打转"
               f"（首次进入 {r['phase_first_entered_at']}，已滞留 {r['age_seconds'] // 60} 分钟）"
               f"{tail}")
-        print(f"   未完成动作：{', '.join(r['pending_actions']) or '无'}；解冻 = 人工"
-              f"（--target <V> / --reset-baseline / 清 needs_human）")
+        print(f"   未完成动作：{', '.join(r['pending_actions']) or '无'}；排除原因后人工解冻："
+              f"autopilot_unfreeze.py --manual {a.version}（同时重置滞留计数，保留 baseline）")
         if "card_sent" in r:
             print("   #4 里程碑通知：" + ("已发出" if r["card_sent"]
                                   else (runtime_text('未配置通知渠道（已写本地告警台账 memory/.aidp/alerts.jsonl）', __file__)

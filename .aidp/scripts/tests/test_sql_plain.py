@@ -107,6 +107,36 @@ class IrrepeatableAndGuardedTest(PlainSqlBase):
         self.assertTrue(self.errs(self.make("05_校验.sql", sql)))
 
 
+class SkillDialectRoutingTest(unittest.TestCase):
+    def test_portability_dialect_reaches_real_skill_without_widening_identifier_cli(self):
+        scripts = HERE.parent
+        checker = scripts.parent / "skills/dev-logic-architect/scripts/check_sql_script_portability.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "memory").mkdir()
+            design = root / "design.md"
+            design.write_text("```sql\nALTER TABLE T_DEMO DROP CONSTRAINT IF EXISTS UQ_OLD;\n```\n", encoding="utf-8")
+            for raw, expected, rc in (("PostgreSQL 16", "postgresql", 0), ("pg", "postgresql", 0),
+                                      ("DM8", "dameng", 1), ("mysql", "mysql", 1),
+                                      ("Oracle 19c", "oracle", 1), ("sqlite", "", 1)):
+                with self.subTest(raw=raw):
+                    (root / "memory/aidp-config.yaml").write_text(
+                        f"project:\n  sql_dialect: {raw}\n", encoding="utf-8")
+                    command = [sys.executable, "-B", str(scripts / "aidp_config.py"),
+                               "--root", tmp, "sql-db-flag"]
+                    routed = subprocess.run(command + ["--consumer", "portability"],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(routed.returncode, 0, routed.stderr)
+                    self.assertEqual(routed.stdout.strip(), expected)
+                    legacy = subprocess.run(command, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(legacy.stdout.strip(), "dameng" if raw == "DM8" else "")
+                    args = ["--db", expected] if expected else []
+                    result = subprocess.run([sys.executable, "-B", str(checker), str(design),
+                                             "--json", *args], capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, rc, result.stdout + result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["db"], expected or None)
+
+
 class ReplacementCountTest(PlainSqlBase):
     BODY = ("UPDATE T_DEMO SET P = 'agtos-lingo' WHERE Q = 'agtos-lingo';\nINSERT INTO T_DEMO VALUES ('agtos-lingo');\n")
 

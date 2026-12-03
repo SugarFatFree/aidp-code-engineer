@@ -73,9 +73,9 @@
 
 `select/all --changed-files FILE…` 接收已知改动源码，核对实际任务变化，遗漏、越界或目录输入拒绝；无上下文的脏工作区必须明确写集或改动文件，不能自动认领其他任务的变化。`run/all --max-parallel N` 只并行 scope 中已声明 `parallel.enabled:true` 的运行项，受共享根 `processes` 约束；默认串行，同 `parallel.group` 串行，未声明并行的项作为串行屏障。runner 用 `batch_size` 或 `group_by:"directory"` 冻结分组，`parallel.workers` 当前限 1，已知运行器须显式限制内部并发，详见 `flows/sprint-dev/light-context.md`。不自动安装插件、启动容器或变更权限。
 
-## deployment_ops.py — 发布/规划期 SQL 执行台账渲染
+## deployment_ops.py — SQL 台账渲染与已应用记录核对
 
-仅保留 `sql-ledger --version V --phase planning|release --input JSON`：按已有机器记录的操作输入渲染两列 SQL 清单，校验脚本存在与全量/增量双轨归属。不读写 baseline、不备份、不部署、不做 Git；普通部署不调用。配方见 `{{AIDP_HOME}}/reference/部署操作约定.md`。
+`sql-ledger --version V --phase planning|release --input JSON` 按已有输入渲染两列 SQL 清单，校验全量/增量双轨归属；配方见 `{{AIDP_HOME}}/reference/部署操作约定.md`。`sql-applied --version V --user USER` 供 batch 与 autopilot 部署前安全网只读核对 `.applied-sql.json` 的文件名及当前 SHA-256，同时扫描增量最终位与历史暂存位、排除 99_ 回滚；台账标准形态 `{文件名: {sha256, applied_at}}`，旧不明形态保留并报告未核验。JSON `status=verified|unverified|not-applicable`；退出 0=匹配或无 SQL、1=缺记录/内容变化、2=输入/读取失败。`database_checked=false`：本地记录不证明真实库状态。不读写 baseline、不连接数据库、不备份、不部署、不做 Git；普通部署不自动调用。
 
 ## project_inventory.py / development_scope.py / sprint_inventory.py — 共同发现与判据
 
@@ -407,7 +407,7 @@ AIDP 允许**中间过渡版本**（做完需求/设计/开发但不单独打 ta
 
 ## check_object_storage.py — 对象存储自动建桶静态提示（B5）
 
-`python3 {{AIDP_HOME}}/scripts/check_object_storage.py --root . --json` 检查 MinIO/S3/OSS 的业务写调用缺确认/建桶线索（O1），以及无用户来源的不建桶/预建桶文案（O2）。调用 `aidp_config.object_storage()` 唯一读取策略；默认 true 两项 WARN，false 两项 INFO。`read_errors` 表示扫描不完整，不能当干净结果；非法配置提示后按 true 检查。`--self-check` 接 `selfcheck.py` 双侧探针。调用方 = 编码规则与 `release_baseline_check.py` 第 24 项；测试 `tests/test_object_storage.py`，并发/缓存/真实存储权限须由下游业务单测验证。
+`python3 {{AIDP_HOME}}/scripts/check_object_storage.py --root . --json` 检查 MinIO/S3/OSS 的业务写调用缺确认/建桶线索（O1），以及无用户来源的不建桶/预建桶文案（O2）。调用 `aidp_config.object_storage()` 唯一读取策略；默认 true 两项 WARN，false 两项 INFO。复用 `code-verification-loop/scripts/scan_object_storage_bucket.py` 的 `analyze_file` 检查策略/ACL、读取建桶和密钥日志，输出 `SKILL:O2/O3/O4`，这些安全提示不随关闭开关降级；O1 暂保留本仓类作用域保护以避免上游已知漏检，不复制新增判据。`read_errors` 表示扫描不完整（含 SKILL 缺失），不能当干净结果；非法配置提示后按 true 检查。`--self-check` 接 `selfcheck.py` 双侧探针。调用方 = 编码规则与 `release_baseline_check.py` 第 24 项；测试 `tests/test_object_storage.py`，并发/缓存/真实存储权限须由下游业务单测验证。
 
 ## check_constraint_provenance.py — 逆向陈述的来源标记（B1 / B4）
 
@@ -1427,7 +1427,7 @@ git 判"改没改"走 **stat 快速路径**：index 记的 `(size, mtime)` 与�
 ## aidp_config.py — 人维护配置（`memory/aidp-config.yaml`）
 
 **键以模板 `memory/aidp-config.yaml` 为准（该文件逐键带注释），不在此重复枚举**；段落索引：`project`（`name` / `name_cn` / `sql_dialect` / `visibility`）· `development.branch_policy` · `execution_policy` · `commit_gate.enabled` · `notify`（`enabled` / `fallback` / `channel_ready_card` / `channels`）· `cicd`（`provider` / `auto_trigger` + `auto_trigger_source` / `max_retries` / `pipelines` / 各提供方专属段 / `push_auto_deploy` / `push_deploy_min_wait_seconds`）· `stop_guard.enabled` · `entry_guard.enabled` · `test_guard.enabled` · `scheduler`（`dev_interval` / `test_interval` / `agent` / `stale_cycles` / `tick_max_seconds` / `exec`）· `scaffold`（`version` / `pending`）· `autopilot_decisions` 兜底段。
-读取 API：`project_config()` / `sql_dialect()`（`project.sql_dialect` 原样读，可空通用键）/ `sql_db_flag()`（**传给 SKILL 脚本 `--db` / `--sql-db` 的唯一取值**：`dm`/`dameng`/`达梦*` → `dameng`，其余为空 = 不传；SKILL 脚本只有 dameng 有专项规则、传 mysql 等会 argparse 退出 2；命令端 `aidp_config.py sql-db-flag`）/ `commit_gate_enabled()` / `notify_config()` / `cicd_config()` / `cicd_push_auto_deploy()` / `cicd_push_deploy_min_wait()` / `scheduler_config()` / `stop_guard_enabled()` / `entry_guard_enabled()` / `read_branch_policy()` / `branch_policy()` / `project_visibility()`（`project.visibility` 的唯一读取点 → `{policy, effective, needs_choice, status}`；非法值 / 配置损坏时 `effective` 仍取最严的 public）/ `read_execution_policy()` / `scaffold_version()` / `scaffold_pending()` / `is_downstream()`；单行流式写法（`- {type: feishu, webhook_env: …}`、`pipelines: {dev: deploy-dev.yml}`）解析时展开。布尔开关按 YAML 1.1 解析（`true/yes/on/1`、`false/no/off/0`），无法识别的值读取侧按缺省处理、`show` 的 `warnings` 列出。
+读取 API：`project_config()` / `sql_dialect()`（`project.sql_dialect` 原样读，可空通用键）/ `sql_db_flag(root, consumer)`（默认 `identifiers` 只映射达梦，兼容旧标识符门；`portability` 另映射 mysql/postgresql〔含 pg〕/oracle 与版本后缀，供新普通 SQL 门；未识别为空、不推断。命令端 `aidp_config.py sql-db-flag --consumer portability`；后者不可传给旧标识符门或试验聚合器）/ `commit_gate_enabled()` / `notify_config()` / `cicd_config()` / `cicd_push_auto_deploy()` / `cicd_push_deploy_min_wait()` / `scheduler_config()` / `stop_guard_enabled()` / `entry_guard_enabled()` / `read_branch_policy()` / `branch_policy()` / `project_visibility()`（`project.visibility` 的唯一读取点 → `{policy, effective, needs_choice, status}`；非法值 / 配置损坏时 `effective` 仍取最严的 public）/ `read_execution_policy()` / `scaffold_version()` / `scaffold_pending()` / `is_downstream()`；单行流式写法（`- {type: feishu, webhook_env: …}`、`pipelines: {dev: deploy-dev.yml}`）解析时展开。布尔开关按 YAML 1.1 解析（`true/yes/on/1`、`false/no/off/0`），无法识别的值读取侧按缺省处理、`show` 的 `warnings` 列出。
 CLI：`get <段.键>`（空白 / `null` / 占位值输出空，与读取 API 同口径）· `set <段.键> <值>`（有确定值域的键写前校验：布尔 / 整数下限 / `cicd.provider` 枚举 / `scheduler.agent` ∈ auto|claude|codex|dsh / 调度周期；含 `: ` ` #` 的字符串自动加引号，含换行的值拒绝；非法 rc=2 不写盘）· `show`（含 `sql_db_flag`、`warnings`）· `ensure` · `sql-db-flag` · `branch-policy` · `visibility`（只读项目性质：已选退出 0，未选择退出 3，非法退出 2）。
 部署 SQL 逐条验证：`sql_verify()`（`deployment.sql_verify` 的唯一读取点，→ `off` / `unauthorized` / `ready` / `invalid`；缺省关闭，开启还须用户授权记录）；CLI `sql-verify`（只读，退出 0=ready / 3=未开启或未授权 / 2=非法）· `sql-verify-authorize --request-id … --text <用户原话>`（只写授权记录、不替用户开启）；`set deployment.sql_verify.enabled true|false` 支持三层键。
 写入是**逐行外科手术**而非重新序列化 —— 这份文件一半的价值在注释（每个开关旁写着

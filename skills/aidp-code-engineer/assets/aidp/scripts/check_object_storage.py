@@ -20,6 +20,8 @@ if _SCRIPTS not in sys.path:
 
 import argparse
 import ast
+from functools import lru_cache
+import importlib.util
 import json
 import os
 import re
@@ -219,6 +221,31 @@ def candidates(root, errors):
                 yield path, "document"
 
 
+@lru_cache(maxsize=1)
+def _skill_checker():
+    """从本运行包加载上游采集器，不从待检查项目导入代码。"""
+    path = Path(__file__).resolve().parents[1] / "skills/code-verification-loop/scripts/scan_object_storage_bucket.py"
+    spec = importlib.util.spec_from_file_location("_aidp_bucket_skill", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("对象存储 SKILL 采集器不可加载")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def skill_findings(checker, rel, text, disabled):
+    """复用上游 O2~O4；O1 暂留本仓类作用域/真实调用校验，避免已证实的假绿。
+
+    上游 O1 尚把同文件另一类和方法声明当确认调用；不能删掉既有保护。
+    配置只由 aidp_config 读取；业务配置和 SKILL 自行遍历不覆盖项目策略。
+    文案 O2 保持旧输出键，新增发现以 SKILL: 前缀消歧。
+    """
+    lang = checker.LANG_BY_SUFFIX[Path(rel).suffix.lower()]
+    _client, findings = checker.analyze_file(rel, text, lang, disabled)
+    return [dict(item, rule="SKILL:" + item["rule"], source="scan_object_storage_bucket.py")
+            for item in findings if item["rule"] != "O1"]
+
+
 def scan(root="."):
     """返回报告 dict；调用者必须检查 read_errors 与 policy.status，不能只数 findings。"""
     root = Path(root).resolve()
@@ -228,6 +255,12 @@ def scan(root="."):
     if not root.is_dir():
         errors.append({"file": str(root), "error": "扫描根目录不存在或不是目录"})
     else:
+        checker = None
+        try:
+            checker = _skill_checker()
+        except (ImportError, OSError, SyntaxError) as exc:
+            errors.append({"file": "skills/code-verification-loop/scripts/scan_object_storage_bucket.py",
+                           "error": type(exc).__name__})
         for path, kind in candidates(root, errors):
             rel = path.relative_to(root).as_posix()
             try:
@@ -237,6 +270,8 @@ def scan(root="."):
                 continue
             scanned += 1
             findings.extend((code_findings if kind == "code" else document_findings)(rel, text, level))
+            if kind == "code" and checker is not None:
+                findings.extend(skill_findings(checker, rel, text, not policy["auto_create_bucket"]))
     # 不输出源码/原始配置，避免把业务密钥复制进诊断日志。
     return {"policy": policy, "findings": findings, "scanned_files": scanned,
             "warn": sum(f["level"] == "WARN" for f in findings),

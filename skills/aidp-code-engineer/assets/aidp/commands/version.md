@@ -54,6 +54,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry version \
 | `--unattended` | 无人值守上下文标记（`/sprint-autopilot` `/loop` 透传）：① Step 0 根目录产品输入归位**不弹 `AskUserQuestion`**，按默认动作直接移动并留痕；② Step 2.4.7 版本规划产物审计 `block` 时**不弹 `AskUserQuestion`**，自动修复 3 轮仍不过则返回 `audit-block` 失败信号交 autopilot 熔断；③ 发布路径白名单门按其既定无人值守分支处理（与 `--no-tag` 同属非交互 / 后台触发场景） | [Step 0](#step-0根目录产品输入归位检测prd--原型版本规划前置) + [Step 2.4.7](../flows/version/planning-7.md) |
 | `--finalize-docs` | **发布期文档整理补跑模式（短路）**：只跑 Step **3.3.9.5**（收口开发期变更台账，⛔ 必须**先于** 3.3.10）+ 3.3.7（部署产物整理）+ 3.3.10（版本规划文档收敛）+ 3.3.11（全量详细设计重算）+ 3.3.13（代码内版本标识对齐复核），**跳过发布主流程 / 不打 tag**。用于此前发布时这几步因流程脆弱触发失败兜底被跳过后，**一键事后补齐**——读 `docs/audit/{version}/发布欠账.md` 定位欠账逐条补、补齐即勾销 | [`--finalize-docs` 补跑短路](#--finalize-docs-补跑短路发布期文档整理) |
 | `--full-rebuild` | **强制全量重建 Step 3.3.11 全量详细设计**：跳过「变更范围增量」、对全部专题从零重算（等价旧覆盖式重算）。默认发布走**变更范围增量**（只重算本次动过的专题、其余前滚，见 `release-6.md`）；本 flag 用于**手动清增量漂移**或**首次建立全量基线**。可与正常发布 / `--finalize-docs` 叠加 | Step 3.3.11（`release-6.md` 变更范围增量重算） |
+| `--reverse` | **反向整理历史版本文档（短路）**：已有代码、缺规划期文档的项目，据代码与提交历史给已发生的版本补需求 / 设计 / 计划 / 测试文档，产物首段标注「据代码与提交历史反向整理，非规划期产物」，用例结果恒为「未执行」、缺依据写「待确认」；版本边界按 git tag 或提交日期（`--from-tag/--to-tag` 或 `--since/--until`，缺省取该版本自己的 tag），提交前过证据校验。**不规划、不发布、不打 tag、不创建 Sprint**；不带本 flag 时 `/version` 行为不变 | [`--reverse` 反向整理短路](#--reverse-反向整理短路) + `flows/version/reverse.md` |
 | `--rebuild-baseline` | **双轨部署基线补跑模式（短路，约定 37）**：只跑 Step 3.3.7.9（产出 `sql/全量/` + `配置文件/全量/` 全量轨 + 增量轨发布期校准 + `release_baseline_check.py` 机器门），**跳过发布主流程 / 不打 tag**。用于本步因**真实库或配置中心不可达**被跳过后事后补齐——全量基线依赖线上环境可达，发布当时未必满足；读 `docs/audit/{version}/发布欠账.md` 定位欠账，补齐即勾销 | Step 3.3.7.9（`release-4.md` D 部分双轨部署基线） |
 | `--scale=S\|M\|L` | **显式指定需求规模档位**，覆盖 Step 2.4.1.5 自动判定（S 小/M 中/L 全套；控设计册数·用例数·task 是否分册，小需求不走大流程）。不带则据 REQ 数/页面数/是否建表自动判档 | Step 2.4.1.5（`planning-3.md` 需求规模档位判定门） |
 | `--qr-level=scripts\|critical\|full` | **规划链 SKILL 内语义 QR 的分级**，原样透传给四个子命令（缺省 `critical`）：Critical 维度仍由 SKILL 自审，其余维度登记进各目录 `00_索引.md` 的移交清单、由 Step 2.4.7 统一审计并行接手；`full` = 全部维度留在 SKILL 内审（接入前的行为）。⛔ 任何档位机器门都全量跑、Critical 永不移交 | [Step 2.4.1–2.4.3.5](../flows/version/planning-3.md) + [`SKILL编排层接入.md`](../reference/SKILL编排层接入.md) |
@@ -62,7 +63,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry version \
 
 ## 前置流程
 
-**先做参数互斥检查**：`--force-replan` / `--repair-planning` 与 `--release` / `--no-tag` / `--finalize-docs` / `--rebuild-baseline` 同传即报错；先于下方短路及 Step 0 归位，禁止先改文件后才发现冲突。两个规划 flags 同传取 force。
+**先做参数互斥检查**：`--force-replan` / `--repair-planning` 与 `--release` / `--no-tag` / `--finalize-docs` / `--rebuild-baseline` 同传即报错；`--reverse` 与上述任一规划 / 发布 flags 同传同样报错；先于下方短路及 Step 0 归位，禁止先改文件后才发现冲突。两个规划 flags 同传取 force。
 
 **VCS 能力门（先于补跑短路和 Step 1）**：调用 `python3 {{AIDP_HOME}}/scripts/vcs.py mode` 取得 `vcs_mode=git|none`，`python3 {{AIDP_HOME}}/scripts/vcs.py user` 取得 `{user}`。`git` 保持原规划/发布流程；`none` 仍允许本地版本规划；`--finalize-docs` 只有能从可信本地发布台账核实未发布状态才允许本地整理，否则在任何文档改写前 fail-closed 并报告「无法核实已发布状态」，不得拿缺 tag 当未发布。其中 Git-only tag 核验、commit/push 均记 `unsupported:vcs-disabled`（非 passed），不得据此认定已发布。任何正式发布路径（含 `--release`、普通情况 B-3、`--no-tag` 准发布）的 tag/分支/push 在 `vcs_mode=none` 下一律 fail-closed：发布操作开始前退出，明确报告 `unsupported:vcs-disabled`，不写 `internal_released_at` 或发布完成标记、不得宣布已发布。`--rebuild-baseline` 在无 Git 时只可处理不依赖 tag 的未发布本地基线；无法确认是否已发布则停止，不改写可能已发布的产物。此门不改变 Git 模式的发布语义。
 
@@ -100,6 +101,15 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry version \
   > 🔗 **约定 24 提交前门禁（本命令所有 commit 路径通用）**：退出码 3/4 = 本轮结束前有义务未落地（约定22仅真实登记异常修正；台账积压不自动派收口Agent；CICD 已启用时的 commit 提示行 → 现场补监听），不是禁止 commit；单一信源 = 约定 24。
 - **无人值守**：`--finalize-docs --unattended` 下五步失败兜底走无人值守分支（WARN + 台账登记、不弹窗）。
 - **完成播报**：打印本次补齐结果（收敛 N 族 / 全量重算成功与否 / 部署产物完善项）+ 台账剩余未决项（仍需人工处理的「待人工合并清单」）。
+
+## `--reverse` 反向整理短路
+
+> 给**已发生的版本**事后补文档（已有代码、缺规划期产物的项目）。当本次调用带 `--reverse` 时**在 Step 0 / Step 1 之前短路**，不进规划、不进发布。
+
+- **第一动作 = `Read` `{{AIDP_HOME}}/flows/version/reverse.md`**，逐步执行 R0–R6，不凭本段略过。
+- 边界：`--from-tag T --to-tag T` 或 `--since YYYY-MM-DD --until YYYY-MM-DD`，缺省取该版本自己的 tag；取不到边界时交互式询问、无人值守停止，⛔ 不猜。
+- 铁律：产物首段带「据代码与提交历史反向整理，非规划期产物」（与 `commit_gate.py` 的豁免同一标记）；用例结果恒为「未执行」，缺依据写「待确认」；已存在的规划期产物不覆盖；不碰 Sprint / 版本历史 / baseline / tag。
+- 确定性部件：`python3 {{AIDP_HOME}}/scripts/version_reverse.py --root . window|nav|check --version {version}`（边界解析 / 新建版本目录补导航 README / 证据校验：类与文件存在性、测试结果值、凭据泄漏，`internal` 项目的凭据项降为 INFO）；`check` 退出 0 才可提交。
 
 ## 发布期整理欠账台账（`docs/audit/{version}/发布欠账.md`）
 

@@ -483,6 +483,9 @@ _PLANNING_DIRS = ("docs/requirements/", "docs/design/", "docs/plans/", "docs/tes
 _LEDGER_BASENAMES = frozenset(n for _f, _b, _s, n in CASCADE_FAMILIES)
 
 _REVERSE_DOC_MARK = "反向整理"
+# `/version --reverse` 写入版本文档头部的标注（version_reverse.py 复用，保证两侧口径是同一串）
+REVERSE_DOC_BANNER = "> 据代码与提交历史反向整理，非规划期产物"
+assert _REVERSE_DOC_MARK in REVERSE_DOC_BANNER
 
 # 结构性新增信号：只认「新增行」里最无歧义的三类（约定 22 第一/二类触发的确定性子集）。
 # ⛔ 刻意不认「改了某个方法体」这类——那需要语义判断，误报会让这道门当天被关掉。

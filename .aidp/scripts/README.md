@@ -493,6 +493,14 @@ autopilot 现有熔断（`dev_fail_streak` / `probe_fail_streak` / `test_loop_mi
 **项目级声明与残留提示（A7）**：① `memory/aidp-config.yaml` 的 `version_identifier.exempt_paths / exempt_names / extra_names`（缺省均为 `[]`）——豁免路径 glob（与 `.aidp-version-ignore`、`--exclude` 合并）、豁免常量名（如 `RULE_VERSION`）、追加按制品版本对待的名字（如 `ruleVersion`，只产生 code-constant 落点）；配置缺失或形态不对按未配置处理。② **code-constant / runtime-config 默认只告警**：默认档不改，检出行与 `skipped_out_of_scope[].note` 都标注「可能影响外部契约」，`--apply-scope all` 才写回。③ `--apply` 实际改过落点后，输出 `residual_doc_refs[]`（文本模式 `[RESIDUAL]` 段）：根目录与 `docs/` 下文档里仍写着旧版本串的位置，**只列不改**；更新日志 / 变更历史类文件、`V*.*.*` 版本目录与 `audit/` 因本就该写旧版本而跳过。④ **规则版本串（`ruleVersion` / `rule_version` 等）默认不检出**：它与发布版本独立演进，纳入必然误报且写回会破坏规则契约；确需同步由项目经 `extra_names` 显式声明。
 **执行链两个入口**：① **规划期** `/version` Step 2.7.3（`flows/version/planning-8.md`）—— 版本号 bump 的落点是"文档 + 代码"两侧，Step 2.7 改完文档侧，本步带 `--apply` **自动改齐代码侧构建描述符**；② **发布期** `/version` Step 3.3.13（`flows/version/release-7.md`，打 tag 前最后一道）—— 正常应检出 0 处，作**复核兜底**接住规划后被合并改回 / 开发期手改错 / scope 外残留。⚠️ **退出码 1 不阻断发布**：交互式让用户三选一（选"自动改"即调本脚本 `--apply --apply-scope all`，**不要手工逐处改**——手改极易漏掉后缀保留与反应堆同步），无人值守 WARN + 自动登记 `docs/audit/{version}/发布欠账.md`（**发布期不自动改代码常量**）。
 
+## version_reverse.py — `/version <V> --reverse`（反向整理历史版本文档）的确定性部件
+
+已有代码、缺规划期文档的项目给**已发生的版本**补需求 / 设计 / 计划 / 测试文档（流程见 `flows/version/reverse.md`，命令入口 `/version` 的 `--reverse` 短路）。三件事不靠 AI 自觉：
+- `window --version V [--from-tag T --to-tag T | --since D --until D]`：解析版本边界并列出窗口内提交。优先级 显式 tag 对 > 显式日期 > 版本自己的 tag（起点取更低版本的最近 tag，缺则从首个提交起）；日期按**提交日期**，`--until` 含当天；tag 与日期二选一。退出 `0` 有提交 / `1` 窗口内无提交 / `2` 缺边界、tag 不存在、非 Git 仓库或参数冲突（⛔ 无人值守不猜边界）。
+- `nav --version V [--create-dirs]`：为 `docs/{requirements,design/detail,plans,testing}/{V}/` 补带反向整理标注的导航 README；目录已有 `00_索引.md`（约定 15）时不并存并清理本脚本此前生成的 README；已有的用户 / 结构性 README 不改，缺提及时输出 `hints[]`。
+- `check --version V`：证据校验，退出 `0` 无 ERROR / `1` 有 ERROR。`NO_BANNER`（头部缺标注）、`RESULT_VALUE`（测试文档结果列不是「未执行 / 待确认」）、`MISSING_REF`（反引号里的类 / 文件在仓库中不存在，缺依据应写「待确认」）、`CREDENTIAL`（疑似真实凭据；`project.visibility=internal` 时降为 INFO，经 `aidp_config.project_visibility()` 读取）。
+标注串 `REVERSE_DOC_BANNER` 定义在 `commit_gate.py`（含 `_REVERSE_DOC_MARK`「反向整理」），本脚本与 commit_gate 的「疑似绕过约定 22」豁免共用同一常量。用法：`python3 {{AIDP_HOME}}/scripts/version_reverse.py --root <仓库根> window|nav|check --version V0.1.0 [--json]`（`--root` 写在子命令之前）。
+
 ## check_sprint_numbering.py — Sprint 编号跨版本连续性 + 划分粒度（确定性）
 
 两条规则若只隐含在示例里、没有机器回检，下游就会各按各的理解落地（两类典型问题）：

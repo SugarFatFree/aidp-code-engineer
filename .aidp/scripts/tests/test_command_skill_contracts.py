@@ -1232,6 +1232,37 @@ def test_mcp_callsite_version_contract():
           bool(re.search(r'autopilot_tick_flags\.py set --command aiauto-test\s+\\?\s*\n?\s*TARGET_VERSION', selected)))
 
 
+def test_version_reverse_contract():
+    print("\n[/version --reverse：命令入口 / 分片 / 标注口径 / 默认行为不变]")
+    sys.path.insert(0, str(REPO / ".aidp/scripts"))
+    import commit_gate
+    version = (REPO / ".aidp/commands/version.md").read_text(encoding="utf-8")
+    flow = (REPO / ".aidp/flows/version/reverse.md").read_text(encoding="utf-8")
+    banner = commit_gate.REVERSE_DOC_BANNER.lstrip("> ").strip()
+    row = next((ln for ln in version.splitlines() if ln.startswith("| `--reverse` |")), "")
+    check("flag 表登记 --reverse，指向短路段与分片", bool(row) and "flows/version/reverse.md" in row)
+    check("flag 表与分片的标注句就是 commit_gate 豁免用的那一串",
+          banner in row and banner in flow and banner in version)
+    check("参数互斥：--reverse 与规划 / 发布 flags 同传报错", "`--reverse` 与上述任一规划 / 发布 flags 同传同样报错" in version)
+    sec = version.split("## `--reverse` 反向整理短路", 1)[1].split("\n## ", 1)[0]
+    check("短路段第一动作 Read 分片", "reverse.md" in sec and "第一动作" in sec)
+    check("短路段声明用例结果恒为未执行、缺依据待确认", "未执行" in sec and "待确认" in sec)
+    check("短路段位于 Step 1 之前（不进规划 / 发布）",
+          version.index("## `--reverse` 反向整理短路") < version.index("## Step 1：判断执行模式"))
+    for part in ("window", "nav", "check"):
+        check(f"分片调用 version_reverse.py {part}",
+              f"scripts/version_reverse.py --root . {part} --version {{version}}" in flow)
+    check("分片声明边界按 git tag 或提交日期", "--from-tag" in flow and "--since" in flow and "提交日期" in flow)
+    check("分片不创建 Sprint / 不打 tag / 不改 baseline", "不创建 Sprint" in flow and "不打 tag" in flow and "baseline" in flow)
+    check("分片不覆盖规划期产物", "不覆盖规划期产物" in flow)
+    check("分片 ≤20480B", len(flow.encode("utf-8")) <= 20480)
+    check("默认行为不变：Step 1 / 规划 / 发布入口仍在",
+          "## Step 1：判断执行模式" in version and "## 版本规划流程" in version and "## 版本发布流程" in version)
+    check("规划 / 发布分片不引用 reverse 分片",
+          not any("reverse.md" in f.read_text(encoding="utf-8")
+                  for f in (REPO / ".aidp/flows/version").glob("*.md") if f.name != "reverse.md"))
+
+
 def main():
     test_command_navigation_guards()
     test_batch_cascade_and_bugfix_scope_contracts()
@@ -1261,6 +1292,7 @@ def main():
     test_deploy_reuse_registration_contract()
     test_sql_isolation_two_track()
     test_skill_ref_freshness_delegation()
+    test_version_reverse_contract()
     print(f"\n══ 结果：{_passed} passed / {_failed} failed ══")
     return 1 if _failed else 0
 

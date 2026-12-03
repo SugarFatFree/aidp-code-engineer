@@ -1,6 +1,6 @@
 {
   "_doc": "受版本门控的契约文件指纹（相对 .aidp/）；由 mirror_to_bundle.py 生成。",
-  "scaffold_version": "V1.2.6",
+  "scaffold_version": "V1.2.7",
   "files": {
     "agents/README.md": "f57ee27f3023aeb4701410c499c22626112ba20ebde02bac42c9c3c37cc229c8",
     "agents/aidp-compliance.md": "17fcf73b7bfd04bf5783ddc0cb7154c65e38f1def9519f8a3e1458248493948a",

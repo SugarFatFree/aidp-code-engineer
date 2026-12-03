@@ -8,6 +8,8 @@
   · 读取 context-path / spring.application.name / vite base / package 名，作为 `{子项目}` 目录名的首选建议；
   · 发现含 SKILL.md / manifest.json 的非代码单元目录（供外部 AI 客户端调用本项目的技能包），建议落 `code/skills/`；
   · 迁移后把「旧路径 → 新路径」落盘成对照表（`record-moves`，`place-inputs` 自动记）；
+  · 按对照表生成「路径引用同步清单」（`sync-paths`：.gitignore / .dockerignore / Dockerfile / 脚本 / CI / 文档链接里的旧路径），
+    可选 `--apply` 做确定性替换——清单恒先落盘，文档里的行内引用只列不改；
   · 检测项目根的产品输入（PRD 文档 / 原型目录），经确认后归位到本版本目录；
   · 把已有 CLAUDE.md / AGENTS.md 的用户内容合并进项目记忆文件的「项目自定义」段。
 
@@ -15,6 +17,7 @@ CLI：
     python3 migrate.py scan <root> [--json]
     python3 migrate.py place-inputs <root> --version V0.1.0 [--only a,b] [--copy] [--json]
     python3 migrate.py record-moves <root> --version V0.1.0 --move 旧路径=新路径 [--move …] [--json]
+    python3 migrate.py sync-paths <root> --version V0.1.0 [--apply] [--json]
 
 退出码：0 成功 · 2 参数错误
 """
@@ -431,6 +434,168 @@ def record_moves(root: Path, version: str, moves: list) -> dict:
     return {"path": path.relative_to(root).as_posix(), "rows": len(rows)}
 
 
+# ── 路径引用同步：按对照表生成「旧 → 新」替换清单（可选确定性应用）────────────────────
+SYNC_SHEET_REL = "docs/references/{version}/路径引用同步清单.md"
+SYNC_SKIP_DIRS = {".git", "node_modules", "dist", "build", "target", "vendor", "out", "coverage",
+                  "__pycache__", ".venv", "venv", ".aidp", ".claude", ".codex", ".dsh", ".agents"}
+SYNC_MAX_BYTES = 512 * 1024
+SYNC_KIND_LABEL = {"ignore": "ignore 规则", "docker": "Dockerfile / compose", "script": "脚本",
+                   "build": "构建描述", "ci": "CI 配置", "doc": "文档"}
+# 单段路径（`server`、`web`）在脚本 / CI 里只有出现在这些上下文才算路径引用，避免改到普通英文单词
+_BARE_CONTEXT = re.compile(r"(?:\bcd|\bpushd|--prefix|--dir|--cwd|--workdir|--chdir|-C|-f|WORKDIR|COPY|ADD|"
+                           r"working-directory:|context:|path:|dockerfile:)[= ]+\S*$|[=:]\s*[\"']?$")
+
+
+def move_rows(root: Path, version: str) -> list:
+    path = move_table_path(root, version)
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = MOVE_ROW_RE.match(line)
+        if m:
+            rows.append((m.group(1), m.group(2)))
+    return rows
+
+
+def _sync_kind(rel: str):
+    name = rel.rsplit("/", 1)[-1]
+    low = name.lower()
+    if name in (".gitignore", ".dockerignore"):
+        return "ignore"
+    if low.startswith(("dockerfile", "containerfile")) or low.endswith(".dockerfile") \
+            or re.match(r"^(docker-)?compose[^/]*\.ya?ml$", low) or re.match(r"^docker-compose[^/]*\.ya?ml$", low):
+        return "docker"
+    if low.endswith((".sh", ".bash", ".bat", ".cmd", ".ps1", ".mk")) or name == "Makefile":
+        return "script"
+    if name in ("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+                "package.json", "pnpm-workspace.yaml", "lerna.json"):
+        return "build"
+    if (rel.startswith(".github/workflows/") and low.endswith((".yml", ".yaml"))) \
+            or name == ".gitlab-ci.yml" or low.startswith("jenkinsfile"):
+        return "ci"
+    if low.endswith(".md"):
+        return "doc"
+    return None
+
+
+def _sync_files(root: Path, skip_rels: set):
+    for dirpath, dirnames, filenames in __import__("os").walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SYNC_SKIP_DIRS and not d.startswith(".aidp-backup-"))
+        for fn in sorted(filenames):
+            full = Path(dirpath) / fn
+            rel = full.relative_to(root).as_posix()
+            kind = _sync_kind(rel)
+            if not kind or rel in skip_rels or rel.startswith("docs/init/"):
+                continue
+            if re.match(r"^docs/references/[^/]+/路径(迁移对照表|引用同步清单)\.md$", rel):
+                continue
+            try:
+                if full.stat().st_size > SYNC_MAX_BYTES:
+                    continue
+                text = full.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            yield rel, kind, text
+
+
+def _line_matches(line: str, kind: str, pattern, news: dict) -> list:
+    """一行内的路径引用 → [(start, end, old, lead, applicable)]；单段路径与文档正文按保守规则过滤。"""
+    out = []
+    stripped = line.lstrip()
+    if kind == "ignore" and stripped.startswith("#"):
+        return out
+    for m in pattern.finditer(line):
+        old, lead = m.group("p"), m.group("lead") or ""
+        start, end = m.start(), m.end()
+        nxt = line[end:end + 1]
+        if kind == "doc":
+            before = line[:start]
+            if before.endswith("](") or before.endswith("](<"):
+                out.append((start, end, old, lead, True))
+            elif before.endswith("`"):
+                out.append((start, end, old, lead, False))
+            continue
+        if kind != "ignore" and "/" not in old and nxt != "/" and not _BARE_CONTEXT.search(line[:start]):
+            continue
+        out.append((start, end, old, lead, True))
+    return out
+
+
+def sync_paths(root: Path, version: str, apply: bool = False) -> dict:
+    """按 `路径迁移对照表` 扫描引用旧路径的文件，生成替换清单；`apply` 时只做确定性替换。
+
+    · 清单 `docs/references/{version}/路径引用同步清单.md` **先于任何改写落盘**，应用后再刷新状态；
+    · 应用范围：ignore / docker / script / build / ci 里的路径引用，及 markdown 链接目标 `](旧路径…)`；
+      文档里的行内反引号引用与正文只列「待人工」，不改；
+    · 对照表与清单文件自身不参与扫描；同一旧路径在多处命中逐处记录，重复应用幂等。
+    """
+    rows = [(o, n) for o, n in move_rows(root, version) if o and n and o != n]
+    if not rows:
+        return {"rows": 0, "entries": [], "applied": False, "sheet": None}
+    news = {o: n for o, n in rows}
+    alt = "|".join(re.escape(o) for o in sorted(news, key=len, reverse=True))
+    pattern = re.compile(r"(?<![\w.\-/])(?P<lead>\.?/)?(?P<p>" + alt + r")(?![\w\-]|\.\w)")
+    entries, edits = [], {}
+    for rel, kind, text in _sync_files(root, set()):
+        lines = text.split("\n")
+        for i, line in enumerate(lines, 1):
+            for start, end, old, lead, ok in _line_matches(line, kind, pattern, news):
+                entries.append({"file": rel, "line": i, "old": old, "new": news[old], "kind": kind,
+                                "status": "pending" if ok else "manual", "text": line.strip()[:100]})
+                if ok:
+                    edits.setdefault(rel, []).append((i, start, end, lead, news[old]))
+    sheet_path = root / SYNC_SHEET_REL.replace("{version}", version)
+    previous = _read_sheet_applied(sheet_path)
+    if entries or previous:
+        _write_sheet(sheet_path, version, entries, previous)
+    if apply and edits:
+        for rel, items in edits.items():
+            full = root / rel
+            raw = full.read_bytes().decode("utf-8")
+            lines = raw.split("\n")
+            for i, start, end, lead, new in sorted(items, key=lambda t: (t[0], -t[1])):
+                lines[i - 1] = lines[i - 1][:start] + lead + new + lines[i - 1][end:]
+            full.write_bytes("\n".join(lines).encode("utf-8"))
+        for e in entries:
+            if e["status"] == "pending":
+                e["status"] = "applied"
+        _write_sheet(sheet_path, version, entries, previous)
+    return {"rows": len(rows), "entries": entries, "applied": bool(apply and edits),
+            "sheet": sheet_path.relative_to(root).as_posix() if sheet_path.is_file() else None}
+
+
+SHEET_ROW_RE = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*$")
+_STATUS_LABEL = {"pending": "待应用", "manual": "待人工", "applied": "已应用"}
+
+
+def _read_sheet_applied(path: Path) -> list:
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = SHEET_ROW_RE.match(line)
+        if m and m.group(6) == "已应用":
+            out.append({"file": m.group(1), "line": int(m.group(2)), "old": m.group(3), "new": m.group(4),
+                        "kind": m.group(5), "status": "applied"})
+    return out
+
+
+def _write_sheet(path: Path, version: str, entries: list, previous: list):
+    keys = {(e["file"], e["old"], e["new"]) for e in entries if e["status"] == "applied"}
+    kept = [p for p in previous if (p["file"], p["old"], p["new"]) not in keys
+            and not any(e["file"] == p["file"] and e["old"] == p["old"] for e in entries)]
+    body = ("# 路径引用同步清单\n\n"
+            f"> 依据 `docs/references/{version}/路径迁移对照表.md` 生成：哪些文件还引用着旧路径。由 `migrate.py sync-paths` 维护；"
+            "「已应用」= 已按对照表确定性替换；「待应用」= 可用 `--apply` 替换；「待人工」= 文档里的行内引用，需人判断是否同步。\n\n"
+            "| 文件 | 行 | 旧路径 | 新路径 | 类型 | 状态 |\n|---|---|---|---|---|---|\n")
+    for e in list(entries) + kept:
+        body += (f"| `{e['file']}` | {e['line']} | `{e['old']}` | `{e['new']}` | "
+                 f"{e['kind']} | {_STATUS_LABEL[e['status']]} |\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    L.write_text_lf(path, body)
+
+
 def path_map_preview(root: Path, version: str, project: str = "") -> list:
     """扫描结果里全部「旧路径 → 建议新路径」（迁移前的预览，供确认门与迁移后落盘共用）。"""
     rows = []
@@ -490,6 +655,12 @@ def main(argv=None) -> int:
     s3.add_argument("--move", action="append", default=[], metavar="旧路径=新路径",
                     help="一条已执行的移动，可重复；写入 docs/references/{version}/路径迁移对照表.md")
     s3.add_argument("--json", action="store_true")
+    s4 = sub.add_parser("sync-paths")
+    s4.add_argument("root")
+    s4.add_argument("--version", required=True)
+    s4.add_argument("--apply", action="store_true",
+                    help="对清单里「待应用」项做确定性替换（文档行内引用不改）；缺省只生成清单")
+    s4.add_argument("--json", action="store_true")
     s2 = sub.add_parser("place-inputs")
     s2.add_argument("root")
     s2.add_argument("--version", required=True)
@@ -523,6 +694,21 @@ def main(argv=None) -> int:
             pairs.append((old, new))
         res = record_moves(root, a.version, pairs)
         print(json.dumps(res, ensure_ascii=False) if a.json else f"已记录 {res['rows']} 条 → {res['path']}")
+        return 0
+    if a.cmd == "sync-paths":
+        if not move_table_path(root, a.version).is_file():
+            print(f"缺对照表 {MOVE_TABLE_REL.replace('{version}', a.version)}；先跑 record-moves 记录已执行的移动", file=sys.stderr)
+            return 2
+        res = sync_paths(root, a.version, a.apply)
+        if a.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            todo = [e for e in res["entries"] if e["status"] != "applied"]
+            print(f"对照表 {res['rows']} 条；引用旧路径 {len(res['entries'])} 处"
+                  f"（{'已应用' if res['applied'] else '未改文件'}，待处理 {len(todo)}）" +
+                  (f" → {res['sheet']}" if res["sheet"] else ""))
+            for e in res["entries"]:
+                print(f"  [{_STATUS_LABEL[e['status']]}] {e['file']}:{e['line']} {e['old']} → {e['new']}")
         return 0
     only = {x.strip() for x in a.only.split(",") if x.strip()} or None
     acts = place_inputs(root, a.version, only, a.copy)

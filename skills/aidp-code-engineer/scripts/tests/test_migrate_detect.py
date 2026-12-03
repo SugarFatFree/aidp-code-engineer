@@ -172,5 +172,122 @@ class MoveTableTest(unittest.TestCase):
             self.assertIn("| `产品需求PRD.md` | `docs/requirements/V1.0.0/产品提供/产品需求PRD.md` |", table)
 
 
+class SyncPathsTest(unittest.TestCase):
+    """C1-2：按对照表生成「旧路径 → 新路径」替换清单；可选确定性应用，清单恒先落盘。"""
+
+    def _seed(self, root):
+        migrate.record_moves(root, "V1.0.0", [("server", "code/backend/app"), ("web", "code/frontend/ui")])
+        write(root, ".gitignore", "node_modules/\n/server/target/\nweb/dist\n")
+        write(root, ".dockerignore", "server/logs\n")
+        write(root, "Dockerfile", "FROM x\nCOPY server/target/app.jar /app.jar\nWORKDIR /srv\n")
+        write(root, "scripts/build.sh", "#!/bin/sh\ncd server && mvn package\nnpm --prefix web run build\necho the web server is up\n")
+        write(root, ".github/workflows/ci.yml", "jobs:\n  b:\n    steps:\n      - run: cd web && npm ci\n")
+        write(root, "README.md", "见 [后端](server/README.md) 与 `web/src`；这是一台 server 的 web 页面。\n")
+        write(root, "docs/notes.md", "历史上目录叫 server，现已迁移。\n")
+
+    def test_plan_lists_entries_without_touching_files(self):
+        with H.TempRepo("proj") as root:
+            self._seed(root)
+            before = (root / "Dockerfile").read_text(encoding="utf-8")
+            out = H.run_json("migrate.py", "sync-paths", root, "--version", "V1.0.0", "--json")
+            self.assertFalse(out["applied"])
+            keyed = {(e["file"], e["old"]) for e in out["entries"]}
+            for want in ((".gitignore", "server"), (".gitignore", "web"), (".dockerignore", "server"),
+                         ("Dockerfile", "server"), ("scripts/build.sh", "server"), ("scripts/build.sh", "web"),
+                         (".github/workflows/ci.yml", "web"), ("README.md", "server"), ("README.md", "web")):
+                self.assertIn(want, keyed)
+            self.assertNotIn(("docs/notes.md", "server"), keyed, "正文里孤立的单词不当路径")
+            self.assertEqual((root / "Dockerfile").read_text(encoding="utf-8"), before)
+            sheet = root / "docs/references/V1.0.0/路径引用同步清单.md"
+            self.assertTrue(sheet.is_file())
+            self.assertIn("| `Dockerfile` | 2 | `server` | `code/backend/app` |", sheet.read_text(encoding="utf-8"))
+            kinds = {e["file"]: e["kind"] for e in out["entries"]}
+            self.assertEqual(kinds[".gitignore"], "ignore")
+            self.assertEqual(kinds["Dockerfile"], "docker")
+            self.assertEqual(kinds["scripts/build.sh"], "script")
+            self.assertEqual(kinds[".github/workflows/ci.yml"], "ci")
+            self.assertEqual(kinds["README.md"], "doc")
+
+    def test_bare_word_in_script_is_not_a_path(self):
+        with H.TempRepo("proj") as root:
+            self._seed(root)
+            out = H.run_json("migrate.py", "sync-paths", root, "--version", "V1.0.0", "--json")
+            lines = [e["line"] for e in out["entries"] if e["file"] == "scripts/build.sh" and e["old"] == "web"]
+            self.assertEqual(lines, [3], "只有 `--prefix web` 是路径引用，`the web server` 不是")
+
+    def test_apply_rewrites_deterministically_and_is_idempotent(self):
+        with H.TempRepo("proj") as root:
+            self._seed(root)
+            out = H.run_json("migrate.py", "sync-paths", root, "--version", "V1.0.0", "--apply", "--json")
+            self.assertTrue(out["applied"])
+            self.assertEqual((root / ".gitignore").read_text(encoding="utf-8"),
+                             "node_modules/\n/code/backend/app/target/\ncode/frontend/ui/dist\n")
+            self.assertIn("COPY code/backend/app/target/app.jar", (root / "Dockerfile").read_text(encoding="utf-8"))
+            sh = (root / "scripts/build.sh").read_text(encoding="utf-8")
+            self.assertIn("cd code/backend/app && mvn", sh)
+            self.assertIn("the web server is up", sh)
+            readme = (root / "README.md").read_text(encoding="utf-8")
+            self.assertIn("](code/backend/app/README.md)", readme, "文档只改 markdown 链接目标")
+            self.assertIn("`web/src`", readme, "文档里的行内引用只列清单、不自动改")
+            sheet = (root / "docs/references/V1.0.0/路径引用同步清单.md").read_text(encoding="utf-8")
+            self.assertIn("已应用", sheet)
+            self.assertIn("待人工", sheet)
+            again = H.run_json("migrate.py", "sync-paths", root, "--version", "V1.0.0", "--apply", "--json")
+            self.assertEqual([e for e in again["entries"] if e["status"] == "applied"], [])
+
+    def test_table_and_sheet_themselves_are_never_rewritten(self):
+        with H.TempRepo("proj") as root:
+            self._seed(root)
+            H.run_json("migrate.py", "sync-paths", root, "--version", "V1.0.0", "--apply", "--json")
+            table = (root / "docs/references/V1.0.0/路径迁移对照表.md").read_text(encoding="utf-8")
+            self.assertIn("| `server` | `code/backend/app` |", table)
+
+    def test_missing_table_is_a_usage_error(self):
+        with H.TempRepo("proj") as root:
+            cp = H.run_script("migrate.py", "sync-paths", root, "--version", "V1.0.0", check=False)
+            self.assertEqual(cp.returncode, 2)
+
+    def test_no_references_writes_no_sheet(self):
+        with H.TempRepo("proj") as root:
+            migrate.record_moves(root, "V1.0.0", [("server", "code/backend/app")])
+            out = H.run_json("migrate.py", "sync-paths", root, "--version", "V1.0.0", "--json")
+            self.assertEqual(out["entries"], [])
+            self.assertFalse((root / "docs/references/V1.0.0/路径引用同步清单.md").exists())
+
+
+class InitOnNonEmptyRepoTest(unittest.TestCase):
+    """C1-1：显式 init 遇到已有代码的仓库 → 转 migrate（并保全），而不是当空项目覆盖。"""
+
+    def _run(self, root, *extra):
+        cp = H.run_script("scaffold.py", root, "--json", "--version", "V0.1.0", "--agent", "claude",
+                          "--no-agent-sync", *extra, check=False)
+        return cp, (json.loads(cp.stdout) if cp.stdout.strip().startswith("{") else None)
+
+    def test_explicit_init_with_code_is_converted_to_migrate(self):
+        with H.TempRepo("proj") as root:
+            write(root, "server/pom.xml", "<project/>\n")
+            write(root, "server/src/Main.java", "class Main {}\n")
+            cp, res = self._run(root, "--mode", "init")
+            self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+            self.assertEqual(res["mode"], "migrate")
+            self.assertEqual(res["mode_converted"]["from"], "init")
+            self.assertTrue(any("已有代码" in n for n in res["notes"]), res["notes"])
+            self.assertTrue((root / "server/src/Main.java").is_file(), "已有代码一字不动")
+
+    def test_explicit_init_on_empty_repo_stays_init(self):
+        with H.TempRepo("proj") as root:
+            cp, res = self._run(root, "--mode", "init")
+            self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+            self.assertEqual(res["mode"], "init")
+            self.assertNotIn("mode_converted", res)
+
+    def test_detect_flags_nonempty_repo(self):
+        with H.TempRepo("proj") as root:
+            write(root, "web/package.json", '{"name":"w","dependencies":{"vue":"3"}}\n')
+            det = H.run_json("scaffold.py", root, "--detect")
+            self.assertEqual(det["mode"], "migrate")
+            self.assertTrue(det["non_empty"])
+
+
 if __name__ == "__main__":
     unittest.main()

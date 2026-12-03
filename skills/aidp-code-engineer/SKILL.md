@@ -88,7 +88,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
    python3 {SKILL_DIR}/scripts/scaffold.py <项目根> --detect
    ```
 
-   输出 JSON：`mode`（已安装 `.claude/` 或 `.agents/` 运行包 → upgrade；未安装但有代码 → migrate；否则 init）、`user`、`version_guess`、`agents.markers`、`scaffold`（脚手架版本 / 项目版本 / pending / 队列条数）、`memory_files`、`code_units`（含 `name_hints` / `name_source`：访问前缀 > 应用名 > 包名作 `{子项目}` 名首选建议）、`docs`（非标准目录附逐文件 `files` 落点建议）、`skill_packages`（含 SKILL.md / manifest.json 的目录，建议可选落 `code/skills/`）、`path_map`（旧路径 → 建议新路径预览）、`inputs`（根目录 PRD / 原型）、`vcs_mode`、`branch_policy`、`needs_choice`（工作分支的一次性选择状态）、`visibility`、`visibility_needs_choice`（项目性质的一次性选择状态）。
+   输出 JSON：`mode`（已安装 `.claude/` 或 `.agents/` 运行包 → upgrade；未安装但有代码 → migrate；否则 init）、`non_empty`（项目已有代码；显式 `--mode init` 遇到它时脚手架自动转 migrate，输出 `mode_converted` 与说明）、`user`、`version_guess`、`agents.markers`、`scaffold`（脚手架版本 / 项目版本 / pending / 队列条数）、`memory_files`、`code_units`（含 `name_hints` / `name_source`：访问前缀 > 应用名 > 包名作 `{子项目}` 名首选建议）、`docs`（非标准目录附逐文件 `files` 落点建议）、`skill_packages`（含 SKILL.md / manifest.json 的目录，建议可选落 `code/skills/`）、`path_map`（旧路径 → 建议新路径预览）、`inputs`（根目录 PRD / 原型）、`vcs_mode`、`branch_policy`、`needs_choice`（工作分支的一次性选择状态）、`visibility`、`visibility_needs_choice`（项目性质的一次性选择状态）。
 
 2. 确定模式：`$ARGUMENTS` 显式给出则用之；否则用探测结果，并用 `AskUserQuestion` 向用户确认（可切换）。
 3. 确定 `{version}`：`--version` → `version_guess` → 询问（默认 `V0.1.0`，格式 `V主.次[.修订]`）。
@@ -101,6 +101,8 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 7. **项目性质（init / migrate / upgrade 共用，与工作分支、Agent 选择同一阶段，在装配前完成）**：显式 `--visibility` 表示本次用户选择；否则 `visibility_needs_choice=false`（已有 `internal/public`）直接沿用、不再询问；缺失（null）时用 `AskUserQuestion` 只问一次固定两项：①团队内闭源项目（`internal`：所有凭据含数据库口令、令牌允许带入提交，全量基线写真实值，检查器「密码明文」降为 INFO）；②公共开源项目（`public`：敏感项一律写 `${ENV_NAME:示例值}`，字面真实口令判 ERROR）。答案经脚手架命令的 `--visibility internal|public` 保存到 `memory/aidp-config.yaml` 的 `project.visibility`；未答复不代选。无人值守无法询问时按「未选择」处理，沿用 public 行为，安装输出 `warnings` 与基线检查报告提示待选择（做法同工作分支）。它只影响凭据写法，不影响自有系统标识（园区 ID / 地址 / 端口等一律写基线环境真实值，约定 37.4-7）。
 
 ### Mode 1：init（空项目）
+
+> 非空仓库：`--mode init` 遇到已有代码的项目（探测 `non_empty=true`）时，脚手架自动按 migrate 处理（先备份、保全已有内容、代码不动），输出 `mode_converted`；请按 Mode 2 的确认门继续，不要当空项目处理。
 
 1. **产品输入归位**（`inputs.prd` / `inputs.prototype` 非空时）：用 `AskUserQuestion` 列出命中项与目标——PRD → `docs/requirements/{version}/产品提供/`，原型目录 → `docs/prototype/{version}/code/`（以图片 / PDF / 设计源为主则 `mockup/`）；用户可逐项剔除、选移动或复制。确认后在执行脚手架**之后**运行：
 
@@ -137,6 +139,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
    - 非标准 docs 目录：迁入建议落点或保留；有 Git 时按用户选择执行 `git mv`，非 Git 时按授权使用普通文件操作。
    - PRD / 原型：同 Mode 1 第 1 步。
    - **迁移后落盘对照表**：执行完上述移动后运行 `python3 {SKILL_DIR}/scripts/migrate.py record-moves <项目根> --version {version} --move 旧路径=新路径 [--move …]`（`place-inputs` 自动记），生成 `docs/references/{version}/路径迁移对照表.md`，据此同步 `.gitignore` / Dockerfile / CI / 文档里的路径引用。
+   - **路径引用同步**：有对照表后运行 `python3 {SKILL_DIR}/scripts/migrate.py sync-paths <项目根> --version {version}`，生成 `docs/references/{version}/路径引用同步清单.md`（`.gitignore` / `.dockerignore` / Dockerfile·compose / 脚本 / 构建描述 / CI / 文档里仍引用旧路径的位置，逐行「旧 → 新」）。默认只生成清单、不改文件；向用户展示后经确认再加 `--apply` 做确定性替换（仅对「待应用」项，文档里的行内引用只列为「待人工」不改；清单先于改写落盘，重复应用幂等）。⛔ 不得绕过清单手工批量改用户文件。
 3. **执行脚手架**：
 
    ```bash

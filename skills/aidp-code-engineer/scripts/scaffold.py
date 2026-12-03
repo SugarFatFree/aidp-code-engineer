@@ -282,6 +282,7 @@ def detect(root: Path) -> dict:
         "path_map": migrate.path_map_preview(root, guess_version(root) or "{version}", cfg.get("name") or root.name),
         "inputs": migrate.scan_inputs(root),
         "is_template_project": L.is_template_project(root),
+        "non_empty": migrate.has_code(root),
     }
 
 
@@ -2696,6 +2697,12 @@ def run(root: Path, a) -> dict:
         raise ValueError(f"旧运行目录是 symlink，拒绝跟随：{root / '.aidp'}")
     rep = Report()
     mode = a.mode if a.mode != "auto" else detect_mode(root)[0]
+    converted = None
+    if mode == "init" and not (root / ".aidp").exists() and migrate.has_code(root):
+        # 显式 init 遇到已有代码的仓库：按空项目铺骨架会跳过备份与已有内容保全。
+        # migrate 是其超集（先备份、保留已有 README / 记忆文件、不动代码），故转 migrate 并说明。
+        mode = "migrate"
+        converted = {"from": "init", "to": "migrate", "reason": "检测到已有代码"}
     agents, agent_source = resolve_agents(root, a.agent, interactive=not a.json)
     if mode in ("migrate", "upgrade") and a.agent and parse_agents(a.agent):
         agents, agent_source = parse_agents(a.agent), "argument"
@@ -2705,6 +2712,11 @@ def run(root: Path, a) -> dict:
         result = _run_native(root, a, mode, agents, agent_source, migrate_legacy=True)
     else:
         result = _run_native(root, a, mode, agents, agent_source)
+    if converted:
+        result["mode_converted"] = converted
+        result["notes"] = list(result.get("notes") or []) + [
+            "显式 init 遇到已有代码的仓库（检测到已有代码），已按 migrate 处理：先备份、保全已有内容、代码一字不动；"
+            "迁入 code/ 目录与路径引用同步见 SKILL.md Mode 2"]
     policy = aidp_config.branch_policy(root)
     result.update(branch_policy=policy["policy"], needs_choice=policy["needs_choice"])
     visibility = aidp_config.project_visibility(root)

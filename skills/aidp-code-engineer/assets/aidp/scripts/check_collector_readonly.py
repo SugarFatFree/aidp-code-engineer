@@ -153,8 +153,14 @@ def main(argv=None):
     ap.add_argument("--root", default=".")
     ap.add_argument("--dir", default=DEFAULT_DIR, help="采集器目录（相对 --root，默认 scripts/baseline）")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--self-check", action="store_true",
+                    help="阳性对照自检（骨架与探针登记表见 selfcheck.py）")
     ap.add_argument("paths", nargs="*", help="只扫指定文件（相对 --root 或绝对路径）；给了则忽略 --dir")
     args = ap.parse_args(argv)
+    if args.self_check:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from selfcheck import run_self_check
+        return run_self_check(os.path.basename(__file__), json_out=args.json)
     if not os.path.isdir(args.root):
         print(f"⛔ 目录不存在：{args.root}", file=sys.stderr)
         return 2

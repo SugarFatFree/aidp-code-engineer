@@ -674,6 +674,10 @@ unsupported("check_cascade_obligation.py",
 unsupported("check_cascade_residue.py",
             "需 `--old/--new` 两个版本目录的真实内容差，属跨版本夹具，"
             "由 tests/test_guard_scripts.py 覆盖。")
+unsupported("check_collector_readonly.py",
+            "扫描对象是下游项目自己生成的 scripts/baseline/ 采集器，模板克隆树里没有该目录，"
+            "探针必然 0 命中，与「检查失效」同形。阳性（写语句 / 写请求报 FAIL）与阴性（纯读通过）"
+            "两侧对照在 tests/test_collector_readonly.py。")
 unsupported("check_design_anchor.py",
             "需 `--version` + 该版本详细设计 + 对应源码树三者齐备的夹具；"
             "已由 tests/test_guard_scripts.py 的专用夹具覆盖。")

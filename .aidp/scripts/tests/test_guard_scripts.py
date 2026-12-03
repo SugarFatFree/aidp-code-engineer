@@ -4871,9 +4871,13 @@ def test_ddl_comment_and_release_order():
         check("无新增列不强加查库", rc == 0 and result["status"] == "no-add-column")
         sql.write_text("ALTER TABLE T_E ADD COLUMN STATUS INT;\nCOMMENT ON COLUMN T_E.STATUS IS '状态';\n")
         rc, result = run()
-        check("SQL 带 COMMENT 不冒充实际查库", rc == 1 and result["status"] == "evidence-missing")
+        check("基线文件缺失 → baseline-missing（依赖缺失，不抛原始异常）",
+              rc == 1 and result["status"] == "baseline-missing")
         state = root / "memory/.sprint-autopilot-baseline.json"
-        state.parent.mkdir()
+        state.parent.mkdir(parents=True)
+        state.write_text("{}\n", encoding="utf-8")   # 基线文件在、但无本版实查记录
+        rc, result = run()
+        check("SQL 带 COMMENT 不冒充实际查库", rc == 1 and result["status"] == "evidence-missing")
         entry = {"script": sql.relative_to(root).as_posix(), "sha256": hashlib.sha256(sql.read_bytes()).hexdigest(),
                  "database": "dev/app", "checked_at": datetime.now(timezone.utc).isoformat(),
                  "columns": [{"name": "T_E.STATUS", "comment": "状态"}]}

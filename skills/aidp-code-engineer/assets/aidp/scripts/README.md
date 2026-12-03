@@ -197,6 +197,28 @@ python3 {{AIDP_HOME}}/scripts/autopilot-preflight.py gate --require notify --int
 
 > 详细规则单一信源见 `{{AIDP_HOME}}/commands/sprint-autopilot.md` Phase 0 / `{{AIDP_HOME}}/commands/sprint-aiauto-test.md` Phase 0.2。
 
+## file_lock.py — 跨平台文件锁适配（所有互斥的唯一入口）
+
+`lock(target, shared=False, blocking=True)` / `unlock(target)` / `locked(...)`。POSIX 用 `flock(2)`；Windows 用 `LockFileEx` / `UnlockFileEx`（ctypes，HANDLE 与 OVERLAPPED 显式声明，锁区域在远离数据的偏移上）。非阻塞竞争失败抛 `BlockingIOError`；加锁机制出错抛 `OSError`；无效描述符显式报错。**不得**降级为无锁写：调用方加锁失败必须向上抛出。Windows 模块从不导入 `fcntl`。
+
+⛔ 新的互斥需求统一走本模块，不要在业务脚本里直接 `import fcntl`（Windows 上 import 即 ModuleNotFoundError）。
+
+## aidp_proc.py — 进程树停止与独占执行（超时 / 取消 / holder 持锁）
+
+- `run` / `run_tee`：超时或取消整树停止。POSIX：新会话进程组，TERM 后 KILL（超时返回 124 / 137，取消 130）。Windows：Job Object（KILL_ON_JOB_CLOSE）整树终止；正常完成时 release 清除该标志，后台残留与 POSIX 一样保留。
+- `exclusive --lock PATH -- CMD`：持 `file_lock` 独占锁运行 CMD，holder 在整条命令期间存活并持锁。忙碌跳过（退出 `--busy-exit`，不执行）；锁打开或加锁机制出错退出 3（不执行）。
+- `.cmd` / `.bat`（Windows）经 `cmd.exe /d /s /c` 包装，启动器路径与参数均拒绝 cmd 元字符；保留空格与中文参数。
+- Windows 子进程以挂起状态创建，加入 Job 后才恢复主线程；仅做契约模拟（`tests/test_aidp_proc.py`），未在真机验证。
+- 输出搬运或证据保存异常会传播为失败；不能将子进程退出 0 等同于证据完整。未闭合的输出管道会触发清理并明确报错。
+
+## PYTHON_MIN_VERSION — Python 最低版本单一信源
+
+纯文本，当前 `3.9`。`agent_sync.py`（hook 探测）、`agent_loop.sh`（解释器选择）、`check_python_floor.py`（声明一致性）同读。修改版本只改这一处，README 声明须同步。
+
+## durable_io.py — 原子替换与持久化原语
+
+`fsync_stream(stream)`（flush + fsync）、`replace_durable(src, dst)`、`fsync_directory(dir)`。POSIX：`os.replace` 后 fsync 父目录（目录项也落盘）。Windows 不能以 `O_RDONLY` 打开目录（会 `PermissionError`），因此改用 `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`：保证替换原子可见，且替换写穿到设备；**不承诺**与 POSIX 目录 fsync 同等的目录元数据语义，返回值 `posix-dir-fsync` / `windows-write-through` 如实标明所用策略。
+
 ## emit-report.py — AI执行/测试报告确定性产出器（防手搓退化 markdown）
 
 `/sprint-autopilot` / `/sprint-aiauto-test` 产报告的**唯一机械通道**：输入执行体产出的「结果 JSON」，
@@ -466,7 +488,7 @@ hook 命令的解释器由 shell 运行时选择（`"$(command -v python3 || com
 
 ## agent_loop.sh — 非交互唤起 AIDP 命令
 
-支持当前平铺运行根及旧嵌套布局，从脚本位置定位项目根，不依赖调用者的工作目录。`--once <命令> [参数…]` 单次执行（供操作系统调度调用）；`<间隔> <命令> [参数…]` 前台循环（临时使用）。设备只有 `python`、没有 `python3` 时，开跑前在 PATH 前补一个 `memory/.aidp/bin/python3` 转发壳（本脚本与被唤起 Agent 会话里的 `python3 …` 都可用）。每轮自动补齐 `--unattended --no-loop`、export `AIDP_TICK_COMMAND`（Stop 护栏据此识别 autopilot tick）与 `ARGUMENTS`（原样作为命令参数）、加载可选的 `~/.config/aidp/env` 凭据、flock 互斥（上一轮未结束则跳过；锁文件以追加方式打开，取得锁后才写入本轮起点 `started_at`；无 `flock` 时退回 python3 `fcntl`，两者都不可用则写告警并以 3 退出）、日志追加到 `memory/.aidp/logs/<命令>.log`。执行行一律 `9>&-`，tick 拉起的后台常驻进程不继承锁。
+支持当前平铺运行根及旧嵌套布局，从脚本位置定位项目根，不依赖调用者的工作目录。`--once <命令> [参数…]` 单次执行（供操作系统调度调用）；`<间隔> <命令> [参数…]` 前台循环（临时使用）。设备只有 `python`、没有 `python3` 时，开跑前在 PATH 前补一个 `memory/.aidp/bin/python3` 转发壳（本脚本与被唤起 Agent 会话里的 `python3 …` 都可用）。每轮自动补齐 `--unattended --no-loop`、export `AIDP_TICK_COMMAND`（Stop 护栏据此识别 autopilot tick）与 `ARGUMENTS`（原样作为命令参数）、加载可选的 `~/.config/aidp/env` 凭据、flock 互斥（上一轮未结束则跳过；锁文件以追加方式打开，取得锁后才写入本轮起点 `started_at`；无 `flock` 或原生 Windows（Git Bash）时改由 holder 进程 `aidp_proc.py exclusive` 在整轮命令期间持锁（与其他 `file_lock` 调用同文件同区域竞争；无法加锁则写告警并以 3 退出，绝不无锁执行）；`AIDP_LOCK_MODE=python` 可强制该模式）、日志追加到 `memory/.aidp/logs/<命令>.log`。执行行一律 `9>&-`，tick 拉起的后台常驻进程不继承锁。
 **退出与退避**：`AIDP_TICK_MAX_SECONDS` 默认7200（0关闭），由 timeout/gtimeout/Python 提供硬超时。每轮 `tick-result` 记全部非零退出，结合本轮 `--log-offset` 后日志尾区分超时、额度、限流、鉴权、CLI缺失和其它错误；成功才清连续失败。默认连续3次（沿用 `AIDP_TICK_TIMEOUT_ALERT_AFTER`）达到告警阈值，同一故障期间按原因/退出码只通知一次，本地记录不依赖远程渠道。随后 `tick-check` 按1/2/4/8/16/32轮封顶退避，rc4仅表示本轮跳过，不能伪记心跳或成功。
 
 Agent：`AIDP_AGENT` > `memory/aidp-config.yaml` 的 `scheduler.agent`（`auto` 取 `agent_env.py detect` 第一个）；执行模板（`{prompt}` 占位）：`AIDP_AGENT_EXEC` > `scheduler.exec.<agent>` > 内置默认（Claude Code `claude -p --permission-mode acceptEdits {prompt}`、Codex `codex exec --sandbox workspace-write {prompt}`；DeepSeek Harness 无内置默认、须配置，写法以所用版本官方文档为准）。

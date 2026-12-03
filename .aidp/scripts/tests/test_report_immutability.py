@@ -884,7 +884,7 @@ def test_fixed_build_context_rejects_unrelated_baseline_drift():
 
 def test_os_handoff_child_keeps_wrapper_lock():
     """OS 链同步调用依靠现有 wrapper 身份，不强释锁或伪造下次唤醒。"""
-    import fcntl
+    import file_lock
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         path = root / "memory/.aidp/locks/loop-sprint-aiauto-test.lock"
@@ -893,7 +893,7 @@ def test_os_handoff_child_keeps_wrapper_lock():
         with path.open("w+") as handle:
             handle.write(record)
             handle.flush()
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            file_lock.lock(handle)
             env = dict(os.environ, AIDP_TICK_COMMAND="sprint-aiauto-test", AIDP_TICK_TOKEN="fixture-wrapper")
             result = subprocess.run([sys.executable, str(REPO / ".aidp/scripts/autopilot_tick_flags.py"),
                                      "begin", "--command", "aiauto-test"], cwd=root, env=env,

@@ -40,6 +40,21 @@ VALUE_FLAGS = CONFIG_FLAGS | frozenset(("--select", "--ignore", "--extend-select
     "--directory", "--jobs", "-j", "-k", "-m", "--rootdir", "--confcutdir", "--import-mode"))
 
 
+WINDOWS_LAUNCHER_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
+
+
+def _tool_name(value):
+    """工具名：兼容 Windows 绝对路径（反斜杠分隔）与 .cmd/.bat/.exe 启动器后缀。
+
+    不能用宿主 Path(...).name：在 Linux 上它不认反斜杠，`C:\\...\\mvn.cmd` 会整串被当成未知工具。
+    """
+    base = re.split(r"[\\/]", str(value))[-1].lower()
+    for suffix in WINDOWS_LAUNCHER_SUFFIXES:
+        if base.endswith(suffix):
+            return base[: -len(suffix)]
+    return base
+
+
 def _inside(root, path):
     path = Path(path).resolve()
     if not path.is_relative_to(root):
@@ -135,8 +150,8 @@ def _sources(root, files, read_text):
                     argv = shlex.split(value)
                 except ValueError:
                     continue
-                if argv and (Path(argv[0]).name in TOOLS | {"npm", "pnpm", "yarn", "bash", "sh", "docker"} or
-                             re.fullmatch(r"python(?:3(?:\.\d+)?)?", Path(argv[0]).name)):
+                if argv and (_tool_name(argv[0]) in TOOLS | {"npm", "pnpm", "yarn", "bash", "sh", "docker"} or
+                             re.fullmatch(r"python(?:3(?:\.\d+)?)?", _tool_name(argv[0]))):
                     rows.append({"path": _rel(root, path), "location": "line:" + str(number),
                                  "command": value, "cwd": "." if ".github" in path.parts else _rel(root, path.parent)})
     return rows
@@ -348,6 +363,13 @@ def _inline(args, cwd):
     return paths
 
 
+# maven-compiler-plugin 允许的配置键（不含注解处理器、compilerId/fork/executable、compilerArgs、输出目录）。
+MAVEN_COMPILER_CONFIG_KEYS = frozenset(("source", "target", "release", "encoding", "debug", "debuglevel", "parameters",
+                                        "showWarnings", "showDeprecation", "failOnWarning", "optimize", "verbose"))
+MAVEN_STRICT_PLUGINS = ("maven-compiler-plugin", "maven-resources-plugin", "maven-surefire-plugin", "maven-jar-plugin",
+                        "maven-clean-plugin", "maven-install-plugin", "maven-deploy-plugin")
+
+
 def _maven(root, cwd, args, read_text):
     if any(os.environ.get(key) for key in ("MAVEN_OPTS", "MAVEN_ARGS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")):
         raise ValueError("Maven/JVM 环境附加参数可能加载 agent/扩展，尚未核验")
@@ -376,10 +398,14 @@ def _maven(root, cwd, args, read_text):
                 raise ValueError("Maven 未核验选项：" + token)
             goals.append(token)
         index += 1
-    if goals != ["compile"]:
-        raise ValueError("Maven 仅对单一明确 compile 目标提供静态分类")
+    if goals not in (["compiler:compile"], ["compile"]):
+        raise ValueError("Maven 仅对单一明确的静态编译目标（推荐 compiler:compile）提供分类")
+    # 直接执行 goal 时生命周期 executions 不会运行，只有编译器自身与隐式扩展/配置仍影响结果；
+    # 裸 `compile` 会走完整生命周期（generate-*/process-* 可连带前端安装或构建），保留严格规则。
+    direct = goals == ["compiler:compile"]
     if not set(args) & {"-o", "--offline"}:
-        raise ValueError("Maven 需 offline；不得自动安装/下载依赖")
+        # 未带 -o 即可能联网解析依赖；本核验没有安装/网络授权，如实 UNVERIFIED，不改用其他命令代替。
+        raise ValueError("Maven 未带 -o：可能联网下载依赖，本核验未获安装/网络授权；缺依赖时如实 UNVERIFIED")
     if pom.is_dir():
         pom /= "pom.xml"
     selected = [_inside(root, pom.parent / module / "pom.xml") for module in modules] if modules else [pom]
@@ -410,9 +436,28 @@ def _maven(root, cwd, args, read_text):
         for plugin in tree.findall(".//plugin"):
             artifact = plugin.findtext("artifactId", "")
             group = plugin.findtext("groupId", "org.apache.maven.plugins")
-            if group != "org.apache.maven.plugins" or artifact not in ("maven-compiler-plugin", "maven-resources-plugin", "maven-surefire-plugin", "maven-jar-plugin", "maven-clean-plugin", "maven-install-plugin", "maven-deploy-plugin"):
+            if plugin.findtext("extensions", "").strip().lower() == "true":
+                raise ValueError("Maven 插件声明 extensions 可改变构建模型：" + artifact)
+            if group == "org.apache.maven.plugins" and artifact == "maven-compiler-plugin":
+                # 编译器本身：配置键白名单（注解处理器/编译器实现/输出位置一律拒绝），不允许自带依赖（可引入处理器）。
+                if plugin.find("dependencies") is not None:
+                    raise ValueError("Maven 编译器插件带额外依赖（可引入注解处理器），尚未核验")
+                configs = [plugin.find("configuration")] + [c for c in plugin.findall("executions/execution/configuration")]
+                for configuration in configs:
+                    if configuration is None:
+                        continue
+                    unknown = sorted(child.tag for child in configuration if child.tag not in MAVEN_COMPILER_CONFIG_KEYS)
+                    if unknown:
+                        raise ValueError("Maven 编译器配置含未核验项（处理器/编译器实现/输出位置等）：" + ", ".join(unknown))
+                if not direct and plugin.find("executions") is not None:
+                    raise ValueError("Maven 编译器插件重绑生命周期尚未核验")
+                continue
+            if direct:
+                # 直接 goal 不执行其他插件的生命周期绑定；其配置只作用于自身 goal，不在本次运行中。
+                continue
+            if group != "org.apache.maven.plugins" or artifact not in MAVEN_STRICT_PLUGINS:
                 raise ValueError("Maven 生命周期含未核验插件（exec/frontend/服务等）：" + artifact)
-            if artifact not in ("maven-compiler-plugin", "maven-resources-plugin") and plugin.find("executions") is not None:
+            if artifact not in ("maven-resources-plugin",) and plugin.find("executions") is not None:
                 raise ValueError("Maven 插件重绑生命周期尚未核验：" + artifact)
             if plugin.find("configuration") is not None:
                 raise ValueError("Maven 插件自定义配置/processor/输出位置尚未核验：" + artifact)
@@ -474,6 +519,9 @@ def _shell_argv(command):
         raise ValueError("shell 动态替换/多行逻辑尚未核验")
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    # Windows 驱动器路径（C:\...）中的反斜杠是路径分隔符，不是转义符：禁用 POSIX 转义，否则 C:\Tools 变成 C:Tools。
+    if re.match(r'\s*"?[A-Za-z]:[\\/]', command):
+        lexer.escape = ""
     tokens = list(lexer)
     if not tokens or any(token in ("&&", "||", ";", "|", ">", ">>", "<", "&", "(", ")") for token in tokens):
         raise ValueError("shell 仅接受单一直接命令，不解释管道/重定向/复合逻辑")
@@ -565,7 +613,7 @@ def _inspect_command(root, argv, *, allowed_actions=(), scope_paths=(), cwd=None
               "expanded_scope_reason": None, "side_effects": [], "available": False, "syntax_only": False,
               "unit_tests_executed": False, "environment_probes": [], "execution_argv": list(argv),
               "selection_roots": [], "checked_suffixes": None}
-    name = Path(argv[0]).name.lower()
+    name = _tool_name(argv[0])
     args = list(argv[1:])
     executable = shutil.which(argv[0])
     if executable is None and (cwd / argv[0]).is_file() and os.access(cwd / argv[0], os.X_OK):
@@ -634,6 +682,10 @@ def _inspect_command(root, argv, *, allowed_actions=(), scope_paths=(), cwd=None
             return checked
         if any(any(c in a for c in ("\n", "\x00")) for a in argv) or any(a in ("&&", "||", ";", "|", ">", "&") for a in args):
             raise ValueError("不解释复合 shell/重定向命令")
+        if argv[0].lower().endswith((".cmd", ".bat")) and any(re.search(r'[&|<>^%!"]', a) for a in args):
+            # .cmd/.bat 经 cmd.exe 二次解释：参数里的元字符会绕过 argv 边界，直接拒绝。
+            raise ValueError("批处理启动器（.cmd/.bat）的参数含 cmd 元字符，拒绝交由 cmd.exe 解释")
+        # -o 对 Maven 是离线模式而非写操作；通用写标志黑名单只约束其他工具。
         if any(a.split("=", 1)[0] in WRITE_FLAGS for a in args) or (name not in ("mvn", "mvnw") and "-o" in args):
             result["status"] = "UNAUTHORIZED"
             raise ValueError("只读检查禁止自动修复、格式写回或 watch")
@@ -654,7 +706,7 @@ def _inspect_command(root, argv, *, allowed_actions=(), scope_paths=(), cwd=None
                 if "/" not in inner[0] and local_binary.is_file() and os.access(local_binary, os.X_OK):
                     _inside(root, local_binary)
                     inner[0] = str(local_binary)
-            if not inner or Path(inner[0]).name in ("npm", "pnpm", "yarn"):
+            if not inner or _tool_name(inner[0]) in ("npm", "pnpm", "yarn"):
                 raise ValueError("嵌套包脚本尚未核验")
             checked = _inspect_command(root, inner, allowed_actions=allowed_actions, scope_paths=scope_paths, read_text=read_text, cwd=result["cwd"], _depth=_depth + 1)
             checked.update(argv=list(argv), command_sources=[{"path": _rel(root, package), "location": "scripts." + script_name,
@@ -915,7 +967,7 @@ def _discover_checks(root, *, allowed_actions=(), scope_paths=(), read_text):
         if any(name.startswith(("eslint.config.", ".eslintrc")) for name in texts):
             selected.append("eslint")
             candidates.append((["eslint", *local], _rel(root, directory)))
-        for config, tool, args in (("pom.xml", "mvn", ["-o", "compile"]), ("build.gradle", "gradle", ["--offline", "--no-daemon", "compileJava"]),
+        for config, tool, args in (("pom.xml", "mvn", ["-o", "compiler:compile"]), ("build.gradle", "gradle", ["--offline", "--no-daemon", "compileJava"]),
                                    ("build.gradle.kts", "gradle", ["--offline", "--no-daemon", "compileJava"])):
             if config in texts:
                 selected.append(tool)

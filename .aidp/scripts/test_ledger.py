@@ -35,7 +35,8 @@ import copy
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import threading
 from contextlib import contextmanager
-import fcntl
+import durable_io
+import file_lock
 import hashlib
 import json
 import math
@@ -43,10 +44,10 @@ import os
 from pathlib import Path
 import re
 import signal
-import select
 import shutil
 import stat
 import subprocess
+import aidp_proc
 import sys
 import tempfile
 import time
@@ -304,20 +305,20 @@ def lock(root, name, cancel_event=None):
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / ("test-ledger." + name + ".lock")).open("a+b") as stream:
         if cancel_event is None:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            file_lock.lock(stream)
         else:
             while True:
                 if cancel_event.is_set():
                     raise LedgerError("CANCELLED：等待测试命令锁时已取消")
                 try:
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    file_lock.lock(stream, blocking=False)
                     break
                 except BlockingIOError:
                     cancel_event.wait(.05)
         try:
             yield stream.fileno()
         finally:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+            file_lock.unlock(stream)
 
 
 def load(root, ledger=None):
@@ -445,15 +446,9 @@ def save(root, rows, ledger=None):
                     row["snapshot_id"] = snapshot_id
                     row.pop("files")
                 emit(row)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
+            durable_io.fsync_stream(stream)
+        durable_io.replace_durable(temporary, path)   # POSIX 另 fsync 父目录；Windows 用 write-through 替换
         temporary = None
-        directory = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
     finally:
         if temporary is not None:
             Path(temporary).unlink(missing_ok=True)
@@ -920,75 +915,42 @@ def _run(root, cwd, scope, env_id, command, inputs=(), force=False, timeout=None
                        process_started=False, error=str(exc), finished_at=time.time())
             persist_run(root, ledger, row)
             raise
-        closed = set()
+        process_started = False
 
-        def relay_output():
-            if process is None:
-                return
-            for name, fd in (("stdout", 1), ("stderr", 2)):
-                pipe = getattr(process, name)
-                if pipe is None or name in closed:
-                    continue
-                # 有界搬运使持续刷屏也能响应 deadline；原输出同时持久化与实时转发。
-                for _ in range(64):
-                    try:
-                        chunk = os.read(pipe.fileno(), 65536)
-                    except BlockingIOError:
-                        break
-                    if not chunk:
-                        closed.add(name)
-                        break
-                    streams[name].write(chunk)
-                    pending = memoryview(chunk)
-                    while pending:
-                        pending = pending[os.write(fd, pending):]
+        def sink(name, chunk):
+            # 原输出同时持久化与实时转发；线程搬运跨平台（select 不支持 Windows 管道）。
+            streams[name].write(chunk)
+            pending = memoryview(chunk)
+            fd = 1 if name == "stdout" else 2
+            while pending:
+                pending = pending[os.write(fd, pending):]
+
+        def mark_started():
+            nonlocal process_started
+            process_started = True
 
         try:
-            # 包装进程被 SIGKILL 后，仍活着的测试子进程继续持同键锁。
-            process = subprocess.Popen(command, cwd=cwd, start_new_session=True,
-                                       pass_fds=(command_lock,), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            for name in streams:
-                os.set_blocking(getattr(process, name).fileno(), False)
-            while True:
-                if cancel_event is not None and cancel_event.is_set():
-                    raise KeyboardInterrupt
-                relay_output()
-                exit_code = process.poll()
-                if exit_code is not None:
-                    break
-                remaining = timeout - (time.monotonic() - started) if timeout is not None else .1
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(command, timeout)
-                select.select([getattr(process, name) for name in streams if name not in closed], [], [], min(.1, remaining))
-        except subprocess.TimeoutExpired:
-            error, exit_code = "测试命令超时", 124
+            # 整树停止（POSIX 进程组 / Windows Job Object）；包装进程退出后残留子进程仍受同键锁约束（pass_fds）。
+            outcome = aidp_proc.run_tee(command, cwd=cwd, timeout=timeout, cancel_event=cancel_event,
+                                        on_chunk=sink, on_start=mark_started, pass_fds=(command_lock,))
+            exit_code = outcome["rc"]
+            if outcome["timed_out"]:
+                error, exit_code = "测试命令超时", 124
+            elif outcome["cancelled"]:
+                error, exit_code = "测试命令被中断", 130
         except KeyboardInterrupt:
             error, exit_code = "测试命令被中断", 130
         except OSError as exc:
             error, exit_code = str(exc), 127
         finally:
-            try:
-                if process is not None and process.poll() is None:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait()
-                relay_output()
-            finally:
-                slots.close()   # 进程已结束/被杀：释放并发槽位
-                if process is not None:
-                    for name in streams:
-                        pipe = getattr(process, name)
-                        if pipe is not None:
-                            pipe.close()
-                for stream in streams.values():
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                streams["stderr"].seek(0)
-                stderr_text = streams["stderr"].read().decode("utf-8", errors="replace")
-                for stream in streams.values():
-                    stream.close()
+            slots.close()   # 进程已结束/被杀：释放并发槽位
+            for stream in streams.values():
+                stream.flush()
+                os.fsync(stream.fileno())
+            streams["stderr"].seek(0)
+            stderr_text = streams["stderr"].read().decode("utf-8", errors="replace")
+            for stream in streams.values():
+                stream.close()
         missing_module = bool(exit_code and missing_python_runner(command, stderr_text))
         if missing_module:
             error = "Python 测试运行器模块不可用"
@@ -1009,7 +971,7 @@ def _run(root, cwd, scope, env_id, command, inputs=(), force=False, timeout=None
             pytest_failure, error = "NO_TESTS_COLLECTED", "unittest 未执行任何测试，未核验"
         # 命令事实先落账；后取证/预算错误永远不能遗留 RUNNING 或吞掉输出/退出码。
         row.update(status="ERROR", evidence_status="UNVERIFIED", command_status="ERROR" if error else "FAIL" if exit_code else "PASS",
-                   exit_code=exit_code, process_started=process is not None,
+                   exit_code=exit_code, process_started=process_started,
                    duration_seconds=duration, finished_at=time.time())
         persist_run(root, ledger, row)
         policy_notice = None

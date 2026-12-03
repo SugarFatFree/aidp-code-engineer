@@ -188,6 +188,117 @@ class VerificationToolsTests(unittest.TestCase):
         self.assertEqual(self.execute_ready(row).returncode, 0)
         self.assertEqual(json.loads((self.root / "actual-argv.json").read_text()), ["-o", "compile"])
 
+    def test_maven_compiler_compile_goal_is_the_static_check_and_offline_is_not_a_write(self):
+        self.write("pom.xml", "<project><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>app</artifactId><version>1</version></project>")
+        self.write("src/main/java/App.java", "class App {}\n")
+        self.tool("mvn")
+        row = self.inspect(["mvn", "-o", "compiler:compile"], scope_paths=["src/main/java/App.java"])
+        self.assertEqual(row["status"], "READY", row)
+        self.assertEqual(row["category"], "compile")
+        self.assertEqual(self.execute_ready(row).returncode, 0)
+        self.assertEqual(json.loads((self.root / "actual-argv.json").read_text()), ["-o", "compiler:compile"])
+        for argv in (["mvn", "-o", "compiler:compile", "watch"], ["mvn", "-o", "compiler:compile", "deploy"],
+                     ["mvn", "-o", "compiler:compile", "--fix"], ["mvn", "compiler:compile"],
+                     ["mvn", "-o", "compiler:compile", "package"]):
+            self.assertNotEqual(self.inspect(argv)["status"], "READY", argv)
+
+    def test_discovered_maven_static_command_uses_compiler_compile(self):
+        self.write("pom.xml", "<project><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>app</artifactId><version>1</version></project>")
+        self.write("src/main/java/App.java", "class App {}\n")
+        self.tool("mvn")
+        rows = tools.discover_checks(self.root, allowed_actions=["static"], scope_paths=["src/main/java/App.java"])
+        argvs = [row["argv"] for row in rows if row.get("argv") and row["argv"][0] == "mvn"]
+        self.assertEqual(argvs, [["mvn", "-o", "compiler:compile"]], rows)
+
+    def test_windows_maven_launcher_paths_and_suffixes_are_recognized_as_mvn(self):
+        self.write("pom.xml", "<project><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>app</artifactId><version>1</version></project>")
+        self.write("src/main/java/App.java", "class App {}\n")
+        launcher = r"C:\Tools\apache-maven\bin\mvn.cmd"
+        with patch.object(tools.shutil, "which", side_effect=lambda value, *a, **k: str(self.bin / "mvn") if value == launcher else None):
+            row = self.inspect([launcher, "-o", "compiler:compile"], scope_paths=["src/main/java/App.java"])
+        self.assertNotEqual(row.get("status"), "UNAUTHORIZED", row)
+        self.assertEqual(row["category"], "compile", row)
+        self.assertEqual(row["status"], "READY", row)
+        self.assertEqual(tools._tool_name(launcher), "mvn")
+        self.assertEqual(tools._tool_name(r"D:\x\MVN.BAT"), "mvn")
+        self.assertEqual(tools._tool_name("/opt/maven/bin/mvn.exe"), "mvn")
+
+    def test_windows_batch_launcher_rejects_cmd_metacharacters_in_arguments(self):
+        self.write("pom.xml", "<project/>")
+        self.write("src/main/java/App.java", "class App {}\n")
+        launcher = r"C:\Tools\apache-maven\bin\mvn.cmd"
+        with patch.object(tools.shutil, "which", side_effect=lambda value, *a, **k: str(self.bin / "mvn") if value == launcher else None):
+            for extra in ("a&calc", "x|y", "%PATH%", "-Dx=^y"):
+                row = tools._inspect_command(self.root, [launcher, "-o", "compiler:compile", extra],
+                                             allowed_actions=["static"], read_text=lambda path: Path(path).read_text(encoding="utf-8"))
+                self.assertEqual(row["status"], "UNVERIFIED", (extra, row))
+                self.assertIn("元字符", row["reason"], extra)
+
+    FRONTEND_POM = ("<project><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>app</artifactId><version>1</version>"
+                    "<build><plugins><plugin><groupId>com.github.eirslett</groupId><artifactId>frontend-maven-plugin</artifactId>"
+                    "<executions><execution><id>npm</id><phase>generate-resources</phase><goals><goal>npm</goal></goals></execution></executions>"
+                    "</plugin></plugins></build></project>")
+
+    def test_maven_compiler_goal_ignores_unexecuted_frontend_lifecycle_but_bare_compile_stays_strict(self):
+        self.write("pom.xml", self.FRONTEND_POM)
+        self.write("src/main/java/App.java", "class App {}\n")
+        self.tool("mvn")
+        row = self.inspect(["mvn", "-o", "compiler:compile"], scope_paths=["src/main/java/App.java"])
+        self.assertEqual(row["status"], "READY", row)
+        self.assertEqual(self.execute_ready(row).returncode, 0)
+        self.assertEqual(self.inspect(["mvn", "-o", "compile"])["status"], "UNVERIFIED")
+
+    def test_maven_compiler_goal_rejects_malicious_or_unverified_compiler_configuration(self):
+        self.write("src/main/java/App.java", "class App {}\n")
+        self.tool("mvn")
+        compiler = ("<plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>"
+                    "<configuration>{config}</configuration></plugin>")
+        cases = {
+            "<annotationProcessorPaths><path/></annotationProcessorPaths>": "processor",
+            "<compilerArgs><arg>-J-javaagent:x.jar</arg></compilerArgs>": "compilerArgs",
+            "<compilerId>custom</compilerId>": "compilerId",
+            "<fork>true</fork><executable>/tmp/evil</executable>": "fork",
+            "<generatedSourcesDirectory>gen</generatedSourcesDirectory>": "output",
+        }
+        for config, label in cases.items():
+            self.write("pom.xml", "<project><build><plugins>" + compiler.format(config=config) + "</plugins></build></project>")
+            row = self.inspect(["mvn", "-o", "compiler:compile"])
+            self.assertEqual(row["status"], "UNVERIFIED", (label, row))
+        self.write("pom.xml", "<project><build><plugins>"
+                   "<plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>"
+                   "<dependencies><dependency><groupId>x</groupId><artifactId>proc</artifactId></dependency></dependencies></plugin>"
+                   "</plugins></build></project>")
+        self.assertEqual(self.inspect(["mvn", "-o", "compiler:compile"])["status"], "UNVERIFIED")
+        self.write("pom.xml", "<project><build><plugins>" + compiler.format(config="<source>17</source><target>17</target><release>17</release>")
+                   + "</plugins></build></project>")
+        self.assertEqual(self.inspect(["mvn", "-o", "compiler:compile"])["status"], "READY")
+
+    def test_maven_extensions_and_profiles_block_even_for_compiler_goal(self):
+        self.write("src/main/java/App.java", "class App {}\n")
+        self.tool("mvn")
+        self.write("pom.xml", "<project><build><plugins><plugin><artifactId>x-plugin</artifactId><extensions>true</extensions></plugin></plugins></build></project>")
+        self.assertEqual(self.inspect(["mvn", "-o", "compiler:compile"])["status"], "UNVERIFIED")
+        self.write("pom.xml", "<project><profiles><profile><id>p</id></profile></profiles></project>")
+        self.assertEqual(self.inspect(["mvn", "-o", "compiler:compile"])["status"], "UNVERIFIED")
+
+    def test_maven_without_offline_is_unverified_and_never_suggests_compile(self):
+        self.write("pom.xml", "<project/>")
+        self.write("src/main/java/App.java", "class App {}\n")
+        self.tool("mvn")
+        row = self.inspect(["mvn", "compiler:compile"])
+        self.assertEqual(row["status"], "UNVERIFIED", row)
+        self.assertIn("-o", row["reason"])
+        self.assertNotIn("compile", [a for a in row["argv"] if a != "compiler:compile"])
+
+    def test_windows_command_strings_keep_drive_paths_and_quoted_spaces(self):
+        self.assertEqual(tools._shell_argv(r"C:\Tools\apache-maven\bin\mvn.cmd -o compiler:compile"),
+                         [r"C:\Tools\apache-maven\bin\mvn.cmd", "-o", "compiler:compile"])
+        self.assertEqual(tools._shell_argv(r'"C:\Program Files\apache maven\bin\mvn.cmd" -o compiler:compile'),
+                         [r"C:\Program Files\apache maven\bin\mvn.cmd", "-o", "compiler:compile"])
+        self.assertEqual(tools._shell_argv(r'"C:\Tools 中文\maven\bin\mvn.cmd" -o compiler:compile')[0],
+                         r"C:\Tools 中文\maven\bin\mvn.cmd")
+        self.assertEqual(tools._shell_argv("mvn -o compiler:compile"), ["mvn", "-o", "compiler:compile"])
+
     def test_maven_bound_frontend_exec_and_unknown_plugins_block_without_side_effects(self):
         self.write("src/main/java/App.java", "class App {}\n")
         self.tool("mvn")

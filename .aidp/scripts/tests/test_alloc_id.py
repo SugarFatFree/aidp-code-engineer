@@ -282,12 +282,12 @@ class AllocIdTests(unittest.TestCase):
             self.alloc("REQ")
 
     def test_existing_lock_blocks_another_process_until_release(self):
-        import fcntl
+        import file_lock
         from baseline_edit import lock_path
         lock = Path(lock_path(id_alloc_ledger(self.root)))
         lock.parent.mkdir(parents=True)
         with lock.open("a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            file_lock.lock(handle)
             code = ("import sys; sys.path.insert(0, sys.argv[1]); import alloc_id; "
                     "print('ready', flush=True); alloc_id.allocate(sys.argv[2], 'C', 1, 'child')")
             p = subprocess.Popen([sys.executable, "-c", code, str(SCRIPTS), str(self.root)],
@@ -298,7 +298,7 @@ class AllocIdTests(unittest.TestCase):
                     p.wait(timeout=0.1)
                 self.assertFalse(Path(id_alloc_ledger(self.root)).exists())
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                file_lock.unlock(handle)
                 _, err = p.communicate(timeout=10)
             self.assertEqual(p.returncode, 0, err)
         self.assertTrue(alloc_id.check_ledger(self.root)["passed"])

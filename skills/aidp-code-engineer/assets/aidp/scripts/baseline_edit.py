@@ -321,12 +321,9 @@ class LockedBaseline:
             _lp = lock_path(self.path)
             os.makedirs(os.path.dirname(_lp), exist_ok=True)
             self._lock_f = open(_lp, "w")
-            try:
-                import fcntl
+            import file_lock
 
-                fcntl.flock(self._lock_f.fileno(), fcntl.LOCK_EX)
-            except (ImportError, OSError):
-                pass  # 非 POSIX / 锁不可用：退化为无锁，仍靠原子替换避免半截写
+            file_lock.lock(self._lock_f)   # 加锁失败直接抛出：不降级为无锁写
         try:
             with open(self.path, encoding="utf-8") as f:
                 self.data = json.load(f) or {}

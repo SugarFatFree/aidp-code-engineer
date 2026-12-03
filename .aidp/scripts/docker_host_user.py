@@ -44,10 +44,14 @@ def has_user_option(args):
 
 
 def build_command(sub, args, uid=None, gid=None):
-    uid = os.getuid() if uid is None else uid
-    gid = os.getgid() if gid is None else gid
     command = ["docker", sub]
     if not has_user_option(args):
+        if uid is None or gid is None:
+            if not hasattr(os, "getuid"):
+                # Windows 宿主没有 POSIX uid/gid：不臆造映射，明确要求调用方显式传 --user。
+                raise ValueError("Windows 宿主无 POSIX uid/gid，无法自动补 --user：请显式传入 --user")
+            uid = os.getuid() if uid is None else uid
+            gid = os.getgid() if gid is None else gid
         command += ["--user", "%d:%d" % (uid, gid)]
     return command + list(args)
 

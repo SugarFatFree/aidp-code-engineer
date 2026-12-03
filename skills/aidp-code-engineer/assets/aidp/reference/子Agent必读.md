@@ -37,7 +37,7 @@
 | 端 | 可用的验证命令 | 已知不可用 / 坑 |
 | :- | :- | :- |
 | 前端 | `<填写：如 npx vue-tsc --noEmit -p tsconfig.app.json>` | `<填写：如 vue-tsc 未装进 node_modules，须 npx 拉取；tsconfig.json 的 include 有坏点、须指定 -p>` |
-| 后端 | `<填写：如 mvn -q compiler:compile>` | `<填写：如 裸 mvn compile 走完整 lifecycle，会连带跑 npm build（约定 35 ②禁止）；⛔ 别加 -o>` |
+| 后端 | `<填写：如 mvn -o -q compiler:compile>` | `<填写：如 裸 mvn compile 走完整 lifecycle，会连带跑 npm build（约定 35 ②禁止）；静态核验默认带 -o（离线）：本地依赖齐全则可核验，缺依赖即如实记 UNVERIFIED，须先具备依赖或获得安装/网络授权，不改用其他命令代替>` |
 | 其他 | `<填写>` | `<填写>` |
 
 ---

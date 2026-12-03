@@ -124,7 +124,7 @@ python3 {{AIDP_HOME}}/scripts/entry_gate.py bind --root . --execution-context "$
 
 **DSH 轮次识别的已知边界（源码核实）**：桥接的 Stop 载荷 `transcript_path` 恒为空串，`autopilot-stop-guard` 无法凭 transcript 判定直接调用的 `/sprint-autopilot` 轮次；桥接的 UserPromptSubmit 挂在模型步骤（`agent/pre-step`）上而非用户轮次边界，也不能可靠取代判定。因此 DSH 下**仅 OS tick（`AIDP_TICK_COMMAND` 由调度器注入）可信识别 autopilot 轮次**，直接调用一律放行（有测试覆盖：`test_stop_guard.py`）。
 
-**解释器自动选择**：hook 命令不写死 `python3`，而是 `"$(command -v python3 || command -v python)"` 开头——由宿主经 shell 展开（与 `$CLAUDE_PROJECT_DIR` / `${PWD}` 同一展开机制），优先 `python3`，设备上只有 `python` 时退回 `python`。`agent_sync.py` 同时识别旧的写死 `python3` 写法并**原地改写**为新写法（不重复挂载）；用户自建的外部同名脚本仍不被认作托管。
+**解释器自动选择**：hook 命令由宿主经 shell 展开的探测片段开头（`"$(for c in python3 python; …)"`）：逐个 PATH 目录试运行，要求 Python 3.9+，跳过 Windows 商店占位（返回 49、无输出）与过旧解释器；探测不消费 hook 的 stdin，输出全部丢弃；两者都不可用时向 stderr 给出明确原因。命令带环境变量 `PYTHONUTF8=1`（子进程同样生效）与 `-X utf8`，保证中文路径与内容按 UTF-8 读写。`agent_sync.py` 同时识别旧的写死 `python3` / `command -v` 写法并**原地改写**为新写法（不重复挂载）；用户自建的外部同名脚本仍不被认作托管。
 
 Claude Code 配置示例（`.claude/settings.json`，已有内容时合并 `hooks` 字段）：
 

@@ -37,6 +37,8 @@
 | `test_sprint_dev_slices.py` | light 入口 ≤6KB、一次身份路由和返回、formal A/B 阶段可达、原子片与关键围栏可提取；显式 Sprint / fork / bind-sprint 绑定、会话隔离、空写集 revise 后续跑 | `python3 .aidp/scripts/tests/test_sprint_dev_slices.py` | Python 标准库、Bash |
 | `flow_test_helpers.py` | 测试显式读取指定 sprint-dev 权威分片，不回退旧单文件或递归聚合；由上述分片及命令契约测试调用 | — | Python 标准库 |
 | `test_light_task.py` | light 单一入口 start/select/run/report/all：任务继承与会话绑定、分支策略拒绝、选测与白名单、通过/失败退出码、unmapped 处置、守卫拒绝与运行目录接线、baseline 可入库 | `python3 .aidp/scripts/tests/test_light_task.py` | Python 标准库、临时 Git |
+| `test_file_lock.py` | 跨平台文件锁（POSIX 真实跨进程 shared/exclusive/非阻塞/阻塞/释放）、Windows LockFileEx 调用契约（注入假 kernel32，**模拟不证明真机**）、无 fcntl 环境导入、目录 fsync 替换策略、台账保存在 Windows 分支下的行为 | `python3 .aidp/scripts/tests/test_file_lock.py` | Python 标准库；Windows 真机未测 |
+| `test_aidp_proc.py` | 进程树：POSIX 真实超时整树停止（含孙进程）、取消、正常完成不误杀；holder 持锁整条命令期间、忙碌跳过、锁打开失败不执行、SIGTERM 先停树再释放；Windows Job Object 调用契约（**模拟**）；agent_loop python 锁模式并发互斥与无解释器明确失败 | `python3 .aidp/scripts/tests/test_aidp_proc.py` | Python 标准库；Windows 真机未测 |
 | `test_build_unit_test.py` | 部署完整提交隔离执行、并发缓存、超时清理 | `python3 .aidp/scripts/tests/test_build_unit_test.py` | Python 标准库、Git、Node（报告渲染） |
 | `test_unit_report.py` | 全量单测/实测独立展示、缺证据不能通过、旧报告兼容 | `python3 .aidp/scripts/tests/test_unit_report.py` | Python 标准库、Git、Node（报告渲染） |
 | `test_aiauto_test_join.py` | 单测失败幂等登记、未核验不冻结、准发布状态 | `python3 .aidp/scripts/tests/test_aiauto_test_join.py` | Python 标准库、Git、Node（报告渲染） |

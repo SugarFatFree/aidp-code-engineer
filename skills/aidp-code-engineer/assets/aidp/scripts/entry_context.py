@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager, nullcontext
-import fcntl
 import hashlib
 import json
 import os
@@ -30,6 +29,8 @@ _script_dir = str(Path(__file__).resolve().parent)
 if _script_dir not in sys.path:
     sys.path.insert(0, _script_dir)
 from aidp_paths import baseline, ensure_runtime_dir, runtime_dir
+import durable_io
+import file_lock
 import execution_policy as policy
 
 SCHEMA = 1
@@ -338,7 +339,7 @@ def _migrate_legacy_context(root, source, ctx):
         raise ContextError("旧上下文不在当前任务唯一位置")
     lock = _safe_inside(root, source.with_name("context.lock"))
     with lock.open("a+b") as stream:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        file_lock.lock(stream)
         try:
             ctx = json.loads(source.read_text(encoding="utf-8"))
             if "scope_revision" in ctx:
@@ -372,7 +373,7 @@ def _migrate_legacy_context(root, source, ctx):
             _save(root, ctx)
             return ctx
         finally:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+            file_lock.unlock(stream)
 
 
 def load_context(root, path, *, migrate=True):
@@ -430,9 +431,8 @@ def _atomic_json(root, path, data):
             temporary = Path(stream.name)
             json.dump(data, stream, ensure_ascii=False, sort_keys=True, indent=2)
             stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
+            durable_io.fsync_stream(stream)
+        durable_io.replace_durable(temporary, path)   # POSIX 另 fsync 父目录；Windows 用 write-through 替换
     finally:
         if temporary and temporary.exists():
             temporary.unlink()
@@ -451,11 +451,11 @@ def _task_lock(root, path):
     lock_path = _context_path(root, ctx["task_id"]).with_name("context.lock")
     _safe_inside(root, lock_path)
     with lock_path.open("a+b") as stream:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        file_lock.lock(stream)
         try:
             yield load_context(root, path)
         finally:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+            file_lock.unlock(stream)
 
 
 def _git(root, *args):
@@ -704,7 +704,7 @@ def _resolve_pipeline_root(root, version, entry, execution_context=None, authori
     lock_path = _safe_inside(root, base / "pipeline-roots.lock")
     with (nullcontext(None) if existing_only else lock_path.open("a+b")) as stream:
         if stream is not None:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            file_lock.lock(stream)
         try:
             candidates = []
             if incoming and incoming["version"] == version:
@@ -774,7 +774,7 @@ def _resolve_pipeline_root(root, version, entry, execution_context=None, authori
             return dict(result, created=True)
         finally:
             if stream is not None:
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                file_lock.unlock(stream)
 
 
 def resolve_autopilot_root(root, version, execution_context=None, authorization_source=None, *, existing_only=False):

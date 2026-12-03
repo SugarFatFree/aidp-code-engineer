@@ -758,12 +758,12 @@ class _GateCache:
         return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     def __enter__(self):
-        import fcntl
+        import file_lock
         from entry_context import _safe_inside
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock = _safe_inside(self.root, self.path.with_suffix('.lock'))
         self.lock = lock.open('a+b')
-        fcntl.flock(self.lock.fileno(), fcntl.LOCK_EX)
+        file_lock.lock(self.lock)
         try:
             saved = json.loads(self.path.read_text(encoding='utf-8'))
             payload = saved['data']
@@ -775,14 +775,14 @@ class _GateCache:
         return self
 
     def __exit__(self, *error):
-        import fcntl
+        import file_lock
         from entry_context import _atomic_json
         try:
             if error[0] is None:
                 _atomic_json(self.root, self.path, {'schema': 1, 'data': self.data,
                                                    'checksum': self.digest(self.data)})
         finally:
-            fcntl.flock(self.lock.fileno(), fcntl.LOCK_UN)
+            file_lock.unlock(self.lock)
             self.lock.close()
 
     def fingerprints(self, paths):

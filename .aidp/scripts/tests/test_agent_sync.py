@@ -30,8 +30,10 @@ import agent_env as AE  # noqa: E402
 import agent_sync as AS  # noqa: E402
 
 _passed = _failed = 0
-# hook 命令的解释器由 shell 运行时选择（python3 优先，退回 python）；这里按字面契约断言，不引用实现常量
-PY_LAUNCHER = '"$(command -v python3 || command -v python)"'
+# hook 命令前缀：环境变量 UTF-8 + 运行时解释器探测 + -X utf8。探测行为由下方 shell 实跑用例按真实命令验证，
+# 这里只断言前缀拼装结构（探测细节变更不必同步改字面量）。
+PY_LAUNCHER = AS.HOOK_PYTHON_ENV + AS.HOOK_PYTHON + AS.HOOK_PYTHON_FLAGS
+LEGACY_PY_LAUNCHER = '"$(command -v python3 || command -v python)"'   # 旧写法：升级时须原地改写
 os.environ.pop("AIDP_AGENT", None)
 
 
@@ -112,7 +114,7 @@ def _move_source_into_runtime(root, runtime_rel):
     source.rmdir()
     scripts = runtime / "scripts"
     scripts.mkdir(exist_ok=True)
-    for name in ("agent_sync.py", "agent_env.py", "aidp_runtime.py"):
+    for name in ("agent_sync.py", "agent_env.py", "aidp_runtime.py", "PYTHON_MIN_VERSION"):
         candidate = Path(SCRIPTS) / name
         if candidate.is_file():
             shutil.copy2(candidate, scripts / name)
@@ -2199,6 +2201,80 @@ def test_legacy_ledgers_upgrade_only_when_unmodified():
         _rm(root)
 
 
+def test_hook_command_shell_probe_behaviour():
+    """在真实 shell 中执行生成的 hook 命令：商店占位 / 过旧解释器 / 缺失 / 正常，stdin 与退出码保持。"""
+    print("【hook 命令：shell 实跑探测（stub rc49 / 旧版 / 缺失 / 正常，stdin 不被消费）】")
+    bash = shutil.which("bash")
+    if not bash or os.name == "nt":
+        print("  ⏭ 跳过：本机无 POSIX bash（Windows 真机需在 Git Bash 下另行验证）")
+        return
+    def check3(name, cond, detail=None):
+        check(name, bool(cond))
+        if not cond:
+            print('    detail:', detail)
+
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        hook = tmp / "proj/.claude/hooks/echo-hook.py"
+        hook.parent.mkdir(parents=True)
+        hook.write_text("import os, sys\ndata = sys.stdin.read()\n"
+                        "sys.stdout.write('utf8=%d env=%s data=%s 中文\\n' % (sys.flags.utf8_mode, os.environ.get('PYTHONUTF8'), data.strip()))\n"
+                        "sys.stderr.write('kept-stderr\\n')\nsys.exit(7)\n", encoding="utf-8")
+        real = tmp / "real"; real.mkdir()
+        (real / "python3").symlink_to(sys.executable)
+        stub = tmp / "stub"; stub.mkdir()
+        (stub / "python3").write_text("#!/bin/sh\nexit 49\n"); (stub / "python3").chmod(0o755)
+        old = tmp / "old"; old.mkdir()
+        (old / "python3").write_text("#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *version_info*) exit 1;; esac; done\n"
+                                     "exec \"" + sys.executable + "\" \"$@\"\n")
+        (old / "python3").chmod(0o755)
+        cmd = AS._hook_cmd("claude").replace("$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py",
+                                             "$CLAUDE_PROJECT_DIR/.claude/hooks/echo-hook.py")
+        base = "/usr/bin:/bin"
+
+        def run(path):
+            env = dict(os.environ, PATH=path, CLAUDE_PROJECT_DIR=str(tmp / "proj"))
+            return subprocess.run([bash, "-c", cmd], input='{"x":"中文"}\n', capture_output=True,
+                                  text=True, encoding="utf-8", env=env, timeout=60)
+
+        ok = run(f"{real}:{base}")
+        check3("正常解释器：stdin 原样到达 hook 且 UTF-8 模式开启（-X utf8 与 PYTHONUTF8 均生效）",
+               "utf8=1 env=1 data={\"x\":\"中文\"}" in ok.stdout, ok.stdout)
+        check3("正常解释器：hook 退出码 7 与 stderr 原样保留", ok.returncode == 7 and "kept-stderr" in ok.stderr, (ok.returncode, ok.stderr))
+        stubbed = run(f"{stub}:{real}:{base}")
+        check3("商店占位 rc49 前置时仍选中后续真解释器", stubbed.returncode == 7 and "utf8=1" in stubbed.stdout, (stubbed.returncode, stubbed.stderr))
+        oldpy = run(f"{old}:{real}:{base}")
+        check3("过旧解释器前置时跳过并选中有效解释器", oldpy.returncode == 7, (oldpy.returncode, oldpy.stderr))
+        # PATH 边界：空项（= 当前目录）不被执行；含通配字符与空格/中文的目录名正确；相对目录按 cwd 解析
+        spaced = tmp / "with space 中文"; spaced.mkdir(); (spaced / "python3").symlink_to(sys.executable)
+        glob_dir = tmp / "glob*[x]"; glob_dir.mkdir(); (glob_dir / "python3").symlink_to(sys.executable)
+        cwd_only = tmp / "cwdpy"; cwd_only.mkdir(); (cwd_only / "python3").write_text("#!/bin/sh\nexit 99\n"); (cwd_only / "python3").chmod(0o755)
+        for label, path in (("空项在前", f":{spaced}:{base}"), ("通配目录在前", f"{glob_dir}:{base}"),
+                            ("含空格与中文的目录", f"{stub}:{spaced}:{base}")):
+            got = run(path)
+            check3(f"PATH 边界：{label} → 选中有效解释器", got.returncode == 7 and "utf8=1" in got.stdout, (label, got.returncode, got.stderr))
+        cwd_run = subprocess.run([bash, "-c", cmd], input='{}\n', capture_output=True, text=True, encoding="utf-8",
+                                 env=dict(os.environ, PATH=f"::{base}", CLAUDE_PROJECT_DIR=str(tmp / "proj")),
+                                 cwd=str(cwd_only), timeout=60)
+        check3("PATH 空项不执行当前目录里的 python3（cwd 下的占位脚本返回 99 不被选中）", cwd_run.returncode == 7, (cwd_run.returncode, cwd_run.stderr))
+        none = run(f"{stub}:/nonexistent-aidp-dir")
+        check3("无可用解释器：stderr 给出明确原因且非零退出", none.returncode != 0 and "找不到可用的 Python 3.9+" in none.stderr,
+              (none.returncode, none.stderr))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_legacy_hook_command_is_rewritten_in_place():
+    print("【hook 命令：旧 command -v 写法原地升级，不重复挂载】")
+    legacy = LEGACY_PY_LAUNCHER + ' "$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py"'
+    data = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": legacy},
+                                          {"type": "command", "command": "echo user-own"}]}]}}
+    merged = AS._merge_stop_hook(data, AS._hook_cmd("claude"), None)
+    cmds = [h["command"] for g in merged["hooks"]["Stop"] for h in g["hooks"]]
+    check("旧写法被识别为托管并原地改写", cmds == [PY_LAUNCHER + ' "$CLAUDE_PROJECT_DIR/.claude/hooks/autopilot-stop-guard.py"', "echo user-own"])
+    check("外部同名脚本不被当作托管", AS._is_managed_stop_hook("python3 /opt/user/hooks/autopilot-stop-guard.py") is False)
+
+
 def test_hook_interpreter_fallback():
     print("【hook 命令：解释器自动选择（python3 优先，退回 python）】")
     for agent in ("claude", "codex", "dsh"):
@@ -2382,6 +2458,8 @@ def main():
     test_user_stop_hook_with_same_basename_is_preserved()
     test_managed_stop_hook_path_boundaries()
     test_hook_interpreter_fallback()
+    test_hook_command_shell_probe_behaviour()
+    test_legacy_hook_command_is_rewritten_in_place()
     test_hook_command_runs_with_only_python_on_path()
     test_prompt_hook_request_id_wiring()
     test_request_id_inject_hook_script()

@@ -317,15 +317,10 @@ def cmd_record_card(args):
     from baseline_edit import lock_path as _lock_path
     _lp = _lock_path(path)
     os.makedirs(os.path.dirname(_lp), exist_ok=True)
-    lock_fd = None
+    import file_lock
+    lock_fd = open(_lp, "a+")   # 加锁失败直接抛出：不降级为无锁写（里程碑台账并发会丢记录）
     try:
-        import fcntl
-        lock_fd = open(_lp, "a+")
-        fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
-    except Exception:
-        lock_fd = None
-        sys.stderr.write("⚠️ 里程碑通知台账降级为**无锁写**（fcntl 不可用）→ 并发发通知可能丢记录\n")
-    try:
+        file_lock.lock(lock_fd)
         # ★ 必须**在锁内重读**：锁外读到的快照可能已被对方 loop 改过。
         led = _load_ledger(path, quarantine_on_corrupt=True)
         led["cards"].append(rec)
@@ -334,12 +329,10 @@ def cmd_record_card(args):
             json.dump(led, f, ensure_ascii=False, indent=2)
         os.replace(tmp, path)          # 原子替换，杜绝截断写被打断留下半份文件
     finally:
-        if lock_fd is not None:
-            try:
-                import fcntl as _f
-                _f.flock(lock_fd.fileno(), _f.LOCK_UN)
-            finally:
-                lock_fd.close()
+        try:
+            file_lock.unlock(lock_fd)
+        finally:
+            lock_fd.close()
     print(f"🗒️  已登记里程碑通知台账：{args.node}（build={args.build}）→ {path}")
     return 0
 

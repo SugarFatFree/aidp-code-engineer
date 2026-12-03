@@ -47,6 +47,9 @@ SCAN_ROOTS = (runtime_relpath("scripts", __file__), "skills/aidp-code-engineer/s
 SKIP_PARTS = {"tests", "__pycache__"}
 
 
+# 最低版本单一信源（agent_loop.sh / agent_sync.py 同读）；README 的声明须与之一致，否则本检查 ERROR。
+DECLARED_MIN_TEXT = (Path(__file__).resolve().parent / "PYTHON_MIN_VERSION").read_text(encoding="utf-8").strip()
+
 def _has_pep604_annotation(tree: ast.AST) -> list[tuple[int, str]]:
     hits = []
     for node in ast.walk(tree):
@@ -91,12 +94,12 @@ def scan_file(path: Path) -> list[dict]:
                 "path": str(path), "line": lineno,
                 "reason": f"注解 `{what}`{more} 用了 PEP 604 联合类型，而本文件没有 "
                           f"`from __future__ import annotations`；"
-                          f"声明的 Python 3.9 上 import 即 TypeError",
+                          f"声明的 Python {DECLARED_MIN_TEXT} 上 import 即 TypeError",
             })
     if any(isinstance(n, ast.Match) for n in ast.walk(tree)):
         findings.append({"path": str(path), "line": 0,
                          "reason": "使用了 `match` 语句（Python 3.10+），"
-                                   "与声明的最低版本 3.9 不符"})
+                                   f"与声明的最低版本 {DECLARED_MIN_TEXT} 不符"})
     return findings
 
 

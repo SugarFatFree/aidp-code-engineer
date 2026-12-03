@@ -17,6 +17,7 @@ import sys
 import tempfile
 
 from aidp_paths import runtime_dir
+import durable_io
 from alloc_id import allocate
 from baseline_edit import LockedBaseline
 from unit_report_merge import (read_payload, report_ready, overall_status, browser_status,
@@ -39,10 +40,9 @@ def _atomic_text(path, text):
     with tempfile.NamedTemporaryFile('w', dir=path.parent, encoding='utf-8', delete=False) as handle:
         temporary = handle.name
         handle.write(text)
-        handle.flush()
-        os.fsync(handle.fileno())
+        durable_io.fsync_stream(handle)
     try:
-        os.replace(temporary, path)
+        durable_io.replace_durable(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

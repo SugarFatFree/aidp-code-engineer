@@ -13,7 +13,7 @@
 #   · export AIDP_TICK_COMMAND=<命令>（Stop 护栏据此识别本进程是否在执行 autopilot tick）、
 #     export ARGUMENTS="<参数>"（供原生命令正文读取）；
 #   · 加载 ~/.config/aidp/env（可选，KEY=VALUE 行；放通知 webhook、CICD 令牌等凭据环境变量）；
-#   · flock 互斥：同一命令上一轮未结束则本轮跳过（无 flock 时退回 python3 fcntl；两者皆无即告警退出非 0）；
+#   · flock 互斥：同一命令上一轮未结束则本轮跳过（无 flock 或原生 Windows 时由 holder 进程 aidp_proc.py exclusive 持锁；无法加锁即告警退出非 0）；
 #   · tick 硬超时（timeout → gtimeout → python3 回退）；所有非零退出写 memory/.aidp/alerts.jsonl，
 #     连续达阈按原因/退出码通知一次并指数退避，成功清状态（`aidp_scheduler.py tick-result/tick-check`）；
 #   · 日志追加到 memory/.aidp/logs/<命令>.log。
@@ -41,14 +41,50 @@ root="${AIDP_PROJECT_ROOT:-$default_root}"
 export AIDP_HOME AIDP_PROJECT_ROOT="$root"
 cd "$root"
 
-# 设备只有 `python`、没有 `python3` 时：本脚本与被唤起的 Agent 会话里的 `python3 ...` 都会失败。
-# 在 PATH 前补一个 python3 → python 的转发壳（只在 python3 缺失时生效，已有 python3 则不动）。
-if ! command -v python3 >/dev/null 2>&1 && _py="$(command -v python 2>/dev/null)"; then
-  _shim="$root/memory/.aidp/bin"
-  if mkdir -p "$_shim" 2>/dev/null; then
-    printf '#!/bin/sh\nexec "%s" "$@"\n' "$_py" >"$_shim/python3" && chmod +x "$_shim/python3"
-    PATH="$_shim:$PATH"; export PATH
+# 解释器选择：python3 / python 逐个 PATH 目录试运行，版本下限取自单一信源 PYTHON_MIN_VERSION。
+# 只 command -v 不够：Windows 商店占位 python3 存在但执行返回 49 且无输出。
+# PATH 扫描：set -f 防通配；跳过空项（POSIX 中空项=当前目录，不执行当前目录里的程序）；相对目录转绝对路径。
+PY_MIN="$(tr -d ' \t\r\n' <"$SCRIPT_DIR/PYTHON_MIN_VERSION")"
+[ -n "$PY_MIN" ] || { echo "[agent_loop] ⛔ 缺少 PYTHON_MIN_VERSION" >&2; exit 3; }
+export PYTHONUTF8=1   # 子进程（含 python 编写的 Agent 辅助脚本）统一 UTF-8，不依赖 Windows 默认代码页
+aidp_pick_python() (
+  set -f
+  for c in python3 python; do
+    IFS=:
+    for d in $PATH; do
+      [ -n "$d" ] || continue
+      case "$d" in /*|[A-Za-z]:*) ;; *) d="$PWD/$d" ;; esac
+      for p in "$d/$c" "$d/$c.exe"; do
+        [ -f "$p" ] && [ -x "$p" ] || continue
+        if "$p" -c 'import sys; m = tuple(int(x) for x in sys.argv[1].split(".")); sys.exit(sys.version_info[:len(m)] < m)' "$PY_MIN" </dev/null >/dev/null 2>&1; then
+          printf '%s' "$p"; exit 0
+        fi
+      done
+    done
+  done
+  exit 1
+)
+if ! python3 -c 'import sys; m = tuple(int(x) for x in sys.argv[1].split(".")); sys.exit(sys.version_info[:len(m)] < m)' "$PY_MIN" </dev/null >/dev/null 2>&1; then
+  # python3 不可用时必须选出替代解释器，否则明确失败（不得继续跑坏的 python3）
+  if ! _py="$(aidp_pick_python)"; then
+    echo "[agent_loop] ⛔ 找不到可用的 Python ${PY_MIN}+（已扫描 PATH 中的 python3、python；Windows 商店占位 python3 不算）" >&2
+    exit 3
   fi
+  _shim="$root/memory/.aidp/bin"
+  _pq="$(printf '%s' "$_py" | sed "s/'/'\\''/g")"
+  if ! mkdir -p "$_shim" 2>/dev/null || ! printf "#!/bin/sh\nexec '%s' \"\$@\"\n" "$_pq" >"$_shim/python3" || ! chmod +x "$_shim/python3"; then
+    echo "[agent_loop] ⛔ 无法写入 python3 转发壳：$_shim" >&2
+    exit 3
+  fi
+  PATH="$_shim:$PATH"; export PATH
+fi
+
+# Git Bash 会转换传给原生程序的路径参数，但不会普遍转换自定义环境变量。
+# 把运行根传作 argv 后由原生 Python 规范为 D:/...，供其后所有 Python 子进程读取。
+if [ "$(python3 -c 'import os; print(os.name)')" = nt ]; then
+  AIDP_HOME=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve().as_posix())' "$AIDP_HOME") || exit 3
+  root=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve().as_posix())' "$root") || exit 3
+  export AIDP_HOME AIDP_PROJECT_ROOT="$root"
 fi
 
 usage() {
@@ -73,6 +109,7 @@ else
 fi
 [ $# -ge 1 ] || usage
 cmd="$1"; shift
+orig_rest=("$@")   # 锁持有者（holder）重新调用本脚本时使用：--once <cmd> <原参数>
 
 # 参数补齐：--unattended / --no-loop
 extra=()
@@ -161,62 +198,49 @@ PY
 
 # ★ 平台预检（macOS 默认既无 flock 也无 timeout）。
 #   ⛔ 旧写法 `if ! flock -n 9` 在缺 flock 时拿到 127，被当成「上一轮仍在运行」→ 每轮静默跳过、exit 0，
-#   整条链路零信号停摆。缺 flock 时退回 python3 fcntl（flock(2) 锁挂在打开的文件描述上，子进程加的锁
+#   整条链路零信号停摆。缺 flock 时退回 python3 file_lock（POSIX flock(2) 锁挂在打开的文件描述上，子进程加的锁
 #   在本 subshell 的 fd 9 关闭前一直有效）；两者都不可用 → 告警并以非 0 退出。
 lock_mode=flock
-if ! command -v flock >/dev/null 2>&1; then
-  if python3 -c 'import fcntl' >/dev/null 2>&1; then
-    lock_mode=python
-  else
-    loop_alert loop-lock-unavailable "无 flock 命令且 python3 fcntl 不可用，${cmd} 无法互斥，本轮拒绝执行"
-    echo "[agent_loop] $(date '+%F %T') ⛔ 无 flock 且 python3 fcntl 不可用，拒绝执行" >>"$log"
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) native_windows=1 ;; *) native_windows=0 ;; esac
+if [ "${AIDP_LOCK_MODE:-}" = python ] || [ "$native_windows" = 1 ] || ! command -v flock >/dev/null 2>&1; then
+  # python 模式：由 aidp_proc.py exclusive 作为持锁 holder 存活于整条命令期间（不是短命进程取 fd 再退出）。
+  lock_mode=python
+  if ! python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import file_lock, aidp_proc' "$SCRIPT_DIR" >/dev/null 2>&1; then
+    loop_alert loop-lock-unavailable "file_lock/aidp_proc 不可用，${cmd} 无法互斥，本轮拒绝执行"
+    echo "[agent_loop] $(date '+%F %T') ⛔ file_lock 不可用，拒绝执行" >>"$log"
     exit 3
   fi
 fi
-# 硬超时执行器：GNU timeout → gtimeout（Homebrew coreutils）→ python3 回退（同 124/137 语义）
+# 硬超时执行器：GNU timeout → gtimeout（Homebrew coreutils）→ aidp_proc 回退。
+# ⛔ Windows 自带的 timeout.exe 是 sleep 命令，不是超时器：必须确认是 GNU 版本。
 timeout_bin=""
-if command -v timeout >/dev/null 2>&1; then timeout_bin=timeout
-elif command -v gtimeout >/dev/null 2>&1; then timeout_bin=gtimeout
+if command -v timeout >/dev/null 2>&1 && timeout --version 2>/dev/null | grep -q GNU; then timeout_bin=timeout
+elif command -v gtimeout >/dev/null 2>&1 && gtimeout --version 2>/dev/null | grep -q GNU; then timeout_bin=gtimeout
 fi
 
-# 非阻塞取锁：0 = 取得；1 = 被占（上一轮仍在运行）；其它 = 加锁机制本身出错
+# holder 标识只在本次脚本入口消费，绑定原生 PID 与准确锁路径；不泄漏给后续嵌套命令。
+lock_owner=""
+if [ "$lock_mode" = python ] && [ -n "${AIDP_LOCK_OWNER_PID:-}" ]; then
+  lock_path_native=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "$lock") || exit 3
+  case "$AIDP_LOCK_OWNER_PID" in
+    *[!0-9]*|0) ;;
+    *) [ "${AIDP_LOCK_HELD:-}" = "$AIDP_LOCK_OWNER_PID:$lock_path_native" ] && lock_owner="$AIDP_LOCK_OWNER_PID" ;;
+  esac
+fi
+unset AIDP_LOCK_HELD AIDP_LOCK_OWNER_PID
+
+# 非阻塞取锁：0 = 取得；1 = 被占；2 = 加锁机制出错。
+# python 模式下锁由 holder 持有（见 run_locked）；无 holder 的 python 模式 = 无锁，必须拒绝。
 try_lock() {
   if [ "$lock_mode" = flock ]; then
     flock -n 9
     return $?
   fi
-  python3 -c '
-import errno, fcntl, sys
-try:
-    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except OSError as e:
-    sys.exit(1 if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES) else 2)
-'
+  if [ -n "$lock_owner" ]; then
+    return 0
+  fi
+  return 2
 }
-
-# python3 版 timeout：新会话跑子进程，超时整组 TERM，60s 后仍在则 KILL；返回码对齐 GNU timeout
-PY_TIMEOUT='
-import os, signal, subprocess, sys
-lim = int(sys.argv[1])
-p = subprocess.Popen(["bash", "-c", sys.argv[2]], start_new_session=True)
-def _kill(sig):
-    try:
-        os.killpg(p.pid, sig)
-    except OSError:
-        pass
-try:
-    rc = p.wait(timeout=lim)
-    sys.exit(128 - rc if rc < 0 else rc)
-except subprocess.TimeoutExpired:
-    _kill(signal.SIGTERM)
-    try:
-        p.wait(timeout=60)
-        sys.exit(124)
-    except subprocess.TimeoutExpired:
-        _kill(signal.SIGKILL)
-        p.wait()
-        sys.exit(137)
-'
 
 run_one() {
   (
@@ -273,7 +297,7 @@ PY
     export AIDP_TICK_TOKEN
     AIDP_TICK_TOKEN=$(python3 -c 'import uuid; print(uuid.uuid4().hex)' 9>&-)
     # 本轮 owner = 持有链路锁、在 agent 存活期间常驻的本 shell：派发槽据此 PID 判活，owner 退出即可回收。
-    export AIDP_TICK_OWNER_PID="${BASHPID:-$$}"
+    export AIDP_TICK_OWNER_PID="${lock_owner:-${BASHPID:-$$}}"
     # 只有取得链路锁且无直接 tick 占位才消费退避轮；跳过不是执行成功或失败。
     # tick-check 是唯一准入判据：退避、测试委派核验（独立测试进程只继承具体父子委派，不靠命令名获得权限）、
     # autopilot 的授权来源与预算耗尽处置都在其中完成，本脚本只消费其 JSON，不再重算而漂移。
@@ -345,7 +369,7 @@ PY
       if [ -n "$timeout_bin" ]; then
         "$timeout_bin" --signal=TERM --kill-after=60 "$tick_max" bash -c "$cmdline" 9>&- >>"$log" 2>&1 || rc=$?
       else
-        python3 -c "$PY_TIMEOUT" "$tick_max" "$cmdline" 9>&- >>"$log" 2>&1 || rc=$?
+        python3 "$SCRIPT_DIR/aidp_proc.py" run --timeout "$tick_max" --kill-after 60 -- bash -c "$cmdline" 9>&- >>"$log" 2>&1 || rc=$?
       fi
       if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
         echo "[agent_loop] $(date '+%F %T') ⏱️ 本轮超过 ${tick_max}s 上限，已终止（rc=$rc）" >>"$log"
@@ -364,15 +388,27 @@ PY
   ) 9>>"$lock"
 }
 
+# python 锁模式：holder 在整轮 run_one 期间持有锁（Windows LockFileEx 与其他 file_lock 调用同文件同区域竞争）。
+# holder 以 --once 重新调用本脚本，env AIDP_LOCK_HELD 标记「锁已由 holder 持有」。无锁绝不继续。
+run_locked() {
+  if [ "$lock_mode" = python ] && [ -z "$lock_owner" ]; then
+    python3 "$SCRIPT_DIR/aidp_proc.py" exclusive --lock "$lock" --busy-exit 0 \
+      --busy-log "$log" --busy-message "${cmd} 上一轮仍在运行，跳过" -- \
+      bash "$SCRIPT_DIR/agent_loop.sh" --once "$cmd" "${orig_rest[@]}"
+    return $?
+  fi
+  run_one
+}
+
 if [ "$once" = 1 ]; then
   python3 "$AIDP_HOME/scripts/aidp_scheduler.py" watchdog --quiet >>"$log" 2>&1 || true
-  run_one || exit $?
+  run_locked || exit $?
   exit 0
 fi
 
 echo "[agent_loop] command=$cmd interval=${secs}s（日志：$log）" >&2
 while true; do
   python3 "$AIDP_HOME/scripts/aidp_scheduler.py" watchdog --quiet >>"$log" 2>&1 || true
-  run_one || true   # 单轮失败已持久记账；前台守护仍须等到下一轮，不能被 set -e 退出。
+  run_locked || true   # 单轮失败已持久记账；前台守护仍须等到下一轮，不能被 set -e 退出。
   sleep "$secs"
 done

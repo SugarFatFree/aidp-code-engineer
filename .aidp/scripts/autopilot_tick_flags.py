@@ -341,11 +341,11 @@ def tick_lock(command: str, token="", release=False):
     chain_cmd = "sprint-" + command
     path = os.path.join("memory", ".aidp", "locks", f"loop-{chain_cmd}.lock")
     try:
-        import fcntl
+        import file_lock
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a+", encoding="utf-8") as fh:
             try:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                file_lock.lock(fh, blocking=False)
             except OSError as exc:
                 if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
                     raise

@@ -336,18 +336,18 @@ def _read_ledger(path):
 @contextmanager
 def _locked(root):
     # 复用仓库统一 lock_path；锁失败必须失败，不能使用 baseline 的无锁降级。
-    import fcntl
+    import file_lock
     path = Path(id_alloc_ledger(root))
     _safe_path(root, path.relative_to(root))
     lock = Path(lock_path(str(path)))
     _safe_path(root, lock.relative_to(root))
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("a") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        file_lock.lock(handle)
         try:
             yield path
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            file_lock.unlock(handle)
 
 
 def allocate(root, kind, count, owner, *, version="", scope="", prefix=None):

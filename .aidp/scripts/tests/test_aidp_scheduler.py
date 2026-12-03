@@ -738,7 +738,7 @@ def test_agent_loop_timeout_and_lock():
 
         # macOS 形态：PATH 里没有 flock / timeout → python3 回退
         fake = tempfile.mkdtemp()
-        for tool in ("bash", "sh", "python3", "dirname", "basename", "sed", "mkdir", "date", "sleep", "true", "cat", "git"):
+        for tool in ("bash", "sh", "python3", "dirname", "basename", "sed", "mkdir", "date", "sleep", "true", "cat", "git", "tr", "uname", "grep"):
             src = shutil.which(tool)
             if src:
                 os.symlink(src, os.path.join(fake, tool))
@@ -921,7 +921,7 @@ def test_fallback_lock_lifetime():
     root, home, fake = _mkproj(), tempfile.mkdtemp(), tempfile.mkdtemp()
     proc = None
     try:
-        for tool in ("bash", "sh", "python3", "dirname", "basename", "sed", "mkdir", "date", "sleep", "git"):
+        for tool in ("bash", "sh", "python3", "dirname", "basename", "sed", "mkdir", "date", "sleep", "git", "tr", "uname", "grep"):
             src = shutil.which(tool)
             if src:
                 os.symlink(src, os.path.join(fake, tool))

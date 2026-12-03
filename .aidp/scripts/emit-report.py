@@ -700,7 +700,7 @@ def record_baseline(baseline_path, kind, build, version, delivery, url, integrit
     """把交付结果回写 baseline，供 autopilot-ceremony-gate.py check 确定性校验。
 
     ★ 并发安全（两条 /loop 共享同一 baseline：autopilot 10m 写部署字段、aiauto-test 5m 写测试字段）：
-      ① 取排他 advisory 锁（fcntl.flock，POSIX 可用；不可用则退化为无锁但仍原子）→
+      ① 取排他 advisory 锁（file_lock：POSIX flock / Windows LockFileEx；失败即抛出，不降级）→
       ② **锁内重新读取**最新 baseline（字段级 merge，绝不用函数入口时的旧快照覆盖对方刚写的字段）→
       ③ 写临时文件 + `os.replace` 原子替换（消除并发读者看到半截 JSON / 写者互相截断丢字段）。
     """
@@ -718,11 +718,8 @@ def record_baseline(baseline_path, kind, build, version, delivery, url, integrit
         os.makedirs(os.path.dirname(_lp), exist_ok=True)
         lock_f = open(_lp, "w")
         try:
-            try:
-                import fcntl
-                fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
-            except (ImportError, OSError):
-                pass  # 非 POSIX / 锁不可用：退化为无锁，仍靠原子替换避免半截写
+            import file_lock
+            file_lock.lock(lock_f)   # 加锁失败直接抛出：不降级为无锁写
             # 锁内重读最新态，只并入本次字段，不覆盖对方字段。
             # ⛔ **解析失败绝不能回落 `{}` 继续往下写**：那会把 `versions` / `run_state` /
             #   冻结四件套 / 全部 streak 一次性抹掉，只剩一个 `report_deliveries`，

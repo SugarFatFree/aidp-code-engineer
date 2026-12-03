@@ -123,6 +123,8 @@ run "test_sprint_discovery.py（Sprint编号、启动和关闭发现一致性）
 run "test_light_task_flow.py（无Sprint命令串联与状态隔离）" python3 .aidp/scripts/tests/test_light_task_flow.py
 run "test_sprint_dev_slices.py（轻量入口与formal阶段分片）" python3 .aidp/scripts/tests/test_sprint_dev_slices.py
 run "test_light_task.py（light 单一入口 start/select/run/report）" python3 .aidp/scripts/tests/test_light_task.py
+run "test_file_lock.py（跨平台文件锁与持久化：POSIX 跨进程真锁、Windows 契约模拟、无 fcntl 导入）" python3 .aidp/scripts/tests/test_file_lock.py
+run "test_aidp_proc.py（进程树停止 / holder 持锁生命周期 / agent_loop 锁模式互斥）" python3 .aidp/scripts/tests/test_aidp_proc.py
 run "test_build_unit_test.py（部署提交隔离执行与缓存）" python3 .aidp/scripts/tests/test_build_unit_test.py
 run "test_unit_report.py（双路报告与终态口径）" python3 .aidp/scripts/tests/test_unit_report.py
 run "test_aiauto_test_join.py（两路汇总与失败登记）" python3 .aidp/scripts/tests/test_aiauto_test_join.py

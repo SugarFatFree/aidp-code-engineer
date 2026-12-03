@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import ast
 from contextlib import contextmanager
-import fcntl
 import hashlib
 import json
 import math
@@ -24,6 +23,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +33,9 @@ import xml.etree.ElementTree as ET
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
+import aidp_proc  # noqa: E402  —— 必须在 sys.path 插入之后导入（本模块可被按文件路径加载）
+import durable_io  # noqa: E402
+import file_lock  # noqa: E402
 import test_ledger
 from aidp_paths import baseline, runtime_dir
 from baseline_edit import load_archived_node
@@ -84,15 +87,9 @@ def atomic_json(path, value):
             temporary = Path(stream.name)
             json.dump(value, stream, ensure_ascii=True, sort_keys=True)
             stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
+            durable_io.fsync_stream(stream)
+        durable_io.replace_durable(temporary, path)   # POSIX 另 fsync 父目录；Windows 用 write-through 替换
         temporary = None
-        fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -119,11 +116,26 @@ def load_result(directory):
 def git(root, *args, timeout=30):
     env = {"PATH": os.defpath, "HOME": str(root), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
-    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
-                          env=env, timeout=timeout)
-    if proc.returncode:
-        raise BuildError(proc.stderr.decode("utf-8", "replace").strip() or "Git 命令失败")
-    return proc.stdout
+    executable = "git"
+    if os.name == "nt":
+        # Windows 的 os.defpath 不含 Git Bash 安装目录；保留系统启动必需项，用明确的 Git 路径执行。
+        executable = shutil.which("git")
+        if not executable:
+            raise BuildError("Git 不可用，无法验证部署提交")
+        for key in ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        env["PYTHONUTF8"] = "1"
+    chunks = {"stdout": [], "stderr": []}
+    outcome = aidp_proc.run_tee([executable, "-C", str(root), *args], env=env, timeout=timeout,
+                                on_chunk=lambda name, chunk: chunks[name].append(chunk))
+    if outcome["timed_out"]:
+        # 与历史 subprocess.run 语义一致：超时抛 TimeoutExpired（调用方据此记 TIMEOUT）；进程树已整体停止。
+        raise subprocess.TimeoutExpired(["git", *args], timeout)
+    if outcome["rc"]:
+        stderr = b"".join(chunks["stderr"])
+        raise BuildError(stderr.decode("utf-8", "replace").strip() or "Git 命令失败")
+    return b"".join(chunks["stdout"])
 
 
 def relative(value, allow_dot=False):
@@ -943,7 +955,7 @@ def read_status(root, version, build):
         if result["status"] == "RUNNING":
             with (directory / "lifecycle.lock").open("a+b") as stream:
                 try:
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    file_lock.lock(stream, blocking=False)
                 except BlockingIOError:
                     return result
                 result.update(status="UNVERIFIED", reason="executor-interrupted", reused=True)
@@ -985,7 +997,7 @@ def run_build(root, version, build, commit, plan, timeout=3600, retry=False, exe
         plan_hash = digest(plan)
         with (directory / "lifecycle.lock").open("a+b") as lock:
             try:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                file_lock.lock(lock, blocking=False)
             except BlockingIOError:
                 running = load_result(directory) or blank(version, build, commit, "RUNNING", "executor-active")
                 if running.get("commit") != commit or running.get("plan_hash", plan_hash) != plan_hash:
@@ -1043,12 +1055,11 @@ def execute(root, directory, result, plan, timeout, execution_context, retry=Fal
     expired = False
 
     def interrupt(signum, frame):
-        nonlocal expired
-        expired = signum == signal.SIGALRM
         raise BudgetExpired()
 
-    old_handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)}
-    signal.setitimer(signal.ITIMER_REAL, timeout)
+    # 预算由各子进程边界强制（test_ledger.run 的 timeout、git 的 timeout，均整树停止）；
+    # 不用 SIGALRM/setitimer：Windows 不存在该信号。SIGTERM/SIGINT 仍转为 BudgetExpired 以便收尾。
+    old_handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         load_plan(root, result["version"], result["build"], result["commit"], plan)
         sources = plan.get("case_sources")
@@ -1168,7 +1179,6 @@ def execute(root, directory, result, plan, timeout, execution_context, retry=Fal
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
         result.update(status="UNVERIFIED", reason="execution-unverified", primary_error=str(exc))
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
         for sig, handler in old_handlers.items():
             signal.signal(sig, handler)
         if owned:

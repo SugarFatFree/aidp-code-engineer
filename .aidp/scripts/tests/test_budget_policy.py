@@ -402,6 +402,14 @@ class ConcurrencyTests(RepoCase):
         other = {"AIDP_TICK_COMMAND": "sprint-aiauto-test", "AIDP_TICK_TOKEN": "tick-test"}
         self.assertEqual(self.cli(result, "acquire-slot", "--kind", "agent", env=env)[0], 0)
         self.assertEqual(self.cli(result, "acquire-slot", "--kind", "agent", env=other)[0], 0)
+        self.assertEqual(policy.reap_slots(self.root, ctx, "sprint-autopilot", keep_tick="tick-new")["reaped"], 0,
+                         "无 PID 的未过期租约不能仅因 tick 变化被回收")
+        budget = Path(result["execution_context"]).with_name("budget.json")
+        state = json.loads(budget.read_text(encoding="utf-8"))
+        for row in state["slots"]:
+            if row.get("chain") == "sprint-autopilot":
+                row["lease_until"] = time.time() - 1
+        budget.write_text(json.dumps(state), encoding="utf-8")
         self.assertEqual(policy.reap_slots(self.root, ctx, "sprint-autopilot", keep_tick="tick-new")["reaped"], 1)
         remaining = policy.slot_status(self.root, ctx)["running"]
         self.assertEqual([row["chain"] for row in remaining], ["sprint-aiauto-test"])

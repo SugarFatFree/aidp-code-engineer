@@ -544,10 +544,10 @@ def install_preflight(root, agent, plat):
     if plat in ("systemd", "cron", "launchd"):
         if not shutil.which("flock"):
             try:
-                import fcntl  # noqa: F401
-                warns.append("未找到 flock 命令：agent_loop 将退回 python3 fcntl 加锁")
+                import file_lock  # noqa: F401
+                warns.append("未找到 flock 命令：agent_loop 将退回 python3 file_lock（POSIX flock / Windows LockFileEx）加锁")
             except ImportError:
-                errors.append("既无 flock 命令也无 python3 fcntl：agent_loop 无法互斥，定时任务每轮都会拒绝执行")
+                errors.append("既无 flock 命令也无可用的 python3 文件锁（file_lock）：agent_loop 无法互斥，定时任务每轮都会拒绝执行")
         if not (shutil.which("timeout") or shutil.which("gtimeout")):
             warns.append("未找到 timeout / gtimeout：agent_loop 将用 python3 回退实现 tick 硬超时"
                          "（macOS 可 `brew install coreutils` 获得 gtimeout）")
@@ -991,15 +991,12 @@ def lock_held(root, command):
     p = os.path.join(root, "memory", ".aidp", "locks", f"loop-{command}.lock")
     if not os.path.isfile(p):
         return False
-    try:
-        import fcntl
-    except ImportError:
-        return False
+    import file_lock
     try:
         with open(p, "a+", encoding="utf-8") as fh:
             try:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
+                file_lock.lock(fh, blocking=False)
+            except BlockingIOError:
                 return True
             # 直接 tick 的持久占位跨工具调用保留，只有 finish 才清除。
             fh.seek(0)
@@ -1008,7 +1005,7 @@ def lock_held(root, command):
                 reserved = isinstance(rec, dict) and rec.get("owner") == "session"
             except ValueError:
                 reserved = False
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            file_lock.unlock(fh)
             return reserved
     except OSError:
         return False

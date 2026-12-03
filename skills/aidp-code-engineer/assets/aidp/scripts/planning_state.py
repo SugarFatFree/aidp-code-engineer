@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-import fcntl
+import file_lock
 import hashlib
 import json
 import os
@@ -323,7 +323,7 @@ def main(argv=None):
             directory.mkdir(parents=True, exist_ok=True)
             # 并行两支串行更新短状态；生成工作本身不持有锁。
             with (directory / ".planning-state.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                file_lock.lock(lock)
                 state = State(root, args.version)
                 if args.action == "begin-repair":
                     if state.data.get("repair"):

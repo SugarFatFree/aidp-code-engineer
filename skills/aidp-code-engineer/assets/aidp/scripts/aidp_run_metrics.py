@@ -197,13 +197,13 @@ def main():
         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else
               "\n".join(f"{r['phase']}: {r['status']}, wall={r['wall_seconds']}s" for r in result["phases"]))
         return 0
-    from fcntl import LOCK_EX, flock
+    import file_lock
     folder.mkdir(parents=True, exist_ok=True)
     lock_file = Path(lock_path(str(path)))
     lock_file.parent.mkdir(parents=True, exist_ok=True)
     try:
         with lock_file.open("a+") as lock:
-            flock(lock.fileno(), LOCK_EX)
+            file_lock.lock(lock)
             data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"schema": 1, "version": args.version, "run_id": args.run_id, "phases": []}
             key = (args.phase, args.agent, args.retry_round)
             row = next((p for p in data["phases"] if (p["phase"], p["agent"], p["retry_round"]) == key), None)

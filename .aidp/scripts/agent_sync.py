@@ -1282,15 +1282,41 @@ def _hook_rel(agent: str) -> str:
 
 # hook 命令的解释器由 shell 在运行时选：优先 python3，其次 python（部分设备只有 `python`）。
 # 三个宿主都经 shell 执行 command（`$CLAUDE_PROJECT_DIR` / `${PWD}` 同样靠 shell 展开），命令替换同口径可用。
-HOOK_PYTHON = '"$(command -v python3 || command -v python)"'
-HOOK_PYTHON_ARGV0 = "$(command -v python3 || command -v python)"
-_HOOK_INTERPRETERS = ("python3", "python", HOOK_PYTHON_ARGV0)    # 新写法 + 旧写死写法（升级时原地改写）
+# 解释器探测（运行时由 shell 展开）：依次试 python3、python，逐个**试运行**验证 3.9+。
+#   · 只 command -v 不够：Windows 商店占位 python3 存在但执行返回 49 且无输出。
+#   · 探测 stdin 指向 /dev/null，绝不消费 hook 的 stdin；探测输出全部丢弃，不污染 hook 的 stdout/stderr。
+#   · 两者都不可用：向 stderr 给出清晰原因，再以 python3 收口（命令失败且 rc 127，不静默）。
+# 最低版本只定义一处：PYTHON_MIN_VERSION（agent_loop.sh 同读）。
+HOOK_PYTHON_MIN_TEXT = (Path(__file__).resolve().parent / "PYTHON_MIN_VERSION").read_text(encoding="utf-8").strip()
+HOOK_PYTHON_MIN = tuple(int(part) for part in HOOK_PYTHON_MIN_TEXT.split("."))
+# 解释器探测（shell 运行时展开）：逐个 PATH 目录扫描 python3 / python（及 .exe），试运行验证版本下限。
+#   · 只 command -v 不够：Windows 商店占位 python3 存在但返回 49 且无输出；command -v 也只给第一个命中。
+#   · set -f 防通配；跳过空 PATH 项（空项 = 当前目录，不执行当前目录里的程序）；相对目录转绝对路径。
+#   · 探测 stdin 指向 /dev/null，探测输出全部丢弃，不消费 hook 的 stdin、不污染 stdout/stderr。
+#   · 都不可用：stderr 给明确原因，再以不存在的路径收口（命令失败且 rc 127，不静默）。
+_PROBE_CHECK = ("import sys; m = tuple(int(x) for x in sys.argv[1].split(chr(46))); "
+                "sys.exit(sys.version_info[:len(m)] < m)")
+HOOK_PYTHON = (
+    '"$(set -f; for c in python3 python; do IFS=:; for d in $PATH; do [ -n "$d" ] || continue; '
+    'case "$d" in /*|[A-Za-z]:*) ;; *) d="$PWD/$d" ;; esac; '
+    'for p in "$d/$c" "$d/$c.exe"; do [ -f "$p" ] && [ -x "$p" ] || continue; '
+    '"$p" -c "' + _PROBE_CHECK + '" ' + HOOK_PYTHON_MIN_TEXT + ' </dev/null >/dev/null 2>&1 '
+    '&& { printf %s "$p"; exit 0; }; done; done; done; '
+    'echo "AIDP: 找不到可用的 Python ' + HOOK_PYTHON_MIN_TEXT + '+（已扫描 PATH 中的 python3、python；Windows 商店占位 python3 不算）" >&2; '
+    'printf %s /aidp-no-usable-python)"'
+)
+# UTF-8：环境变量覆盖子进程（hook 脚本再拉起的 python 同样生效）；-X utf8 覆盖解释器自身的 stdin/stdout/stderr。
+HOOK_PYTHON_ENV = "PYTHONUTF8=1 "
+HOOK_PYTHON_FLAGS = " -X utf8"
+HOOK_PYTHON_ARGV0 = "$(command -v python3 || command -v python)"   # 旧写死写法（升级时原地改写，仅用于识别）
+_HOOK_INTERPRETERS = ("python3", "python", HOOK_PYTHON_ARGV0)    # 识别：新写法经前缀剥离后归一为 ARGV0
 
 
 def _hook_command(agent: str, rel: str) -> str:
+    head = f"{HOOK_PYTHON_ENV}{HOOK_PYTHON}{HOOK_PYTHON_FLAGS}"
     if agent == "claude":
-        return f'{HOOK_PYTHON} "$CLAUDE_PROJECT_DIR/{rel}"'
-    return f'{HOOK_PYTHON} "${{PWD}}/{rel}" --agent {agent}'
+        return f'{head} "$CLAUDE_PROJECT_DIR/{rel}"'
+    return f'{head} "${{PWD}}/{rel}" --agent {agent}'
 
 
 def _hook_cmd(agent: str) -> str:
@@ -1299,8 +1325,13 @@ def _hook_cmd(agent: str) -> str:
 
 def _is_managed_hook(command: str, root: Path | None, script: str) -> bool:
     """命令是否指向本项目托管的 `hooks/<script>`（含旧运行根、绝对路径写法；不认外部同名脚本）。"""
+    new_prefix = HOOK_PYTHON_ENV + HOOK_PYTHON + HOOK_PYTHON_FLAGS + " "
     try:
-        argv = shlex.split(command)
+        if command.startswith(new_prefix):
+            # 新写法内含嵌套引号，shlex 无法直接解析：只切出解释器之后的尾部，解释器归一为 ARGV0。
+            argv = [HOOK_PYTHON_ARGV0] + shlex.split(command[len(new_prefix):])
+        else:
+            argv = shlex.split(command)
     except ValueError:
         return False
     if len(argv) not in (2, 4) or argv[0] not in _HOOK_INTERPRETERS:

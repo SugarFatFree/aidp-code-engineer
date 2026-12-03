@@ -217,6 +217,64 @@ class ShellTargetsTests(unittest.TestCase):
                 bad = self.targets("%s - <<'EOF'\nopen(p, 'w').write('x')\nEOF" % name, env={})
                 self.assertTrue(bad['uncertain'])
 
+    # ── B1：git mv / rm / commit 按路径解析，不再是「未识别的包装器」 ──
+    def test_git_mv_and_rm_resolve_paths_like_mv_and_rm(self):
+        self.assert_targets('git mv code/a.py code/b.py', ['code/a.py', 'code/b.py'])
+        self.assert_targets('git mv -f code/a.py code/b.py', ['code/a.py', 'code/b.py'])
+        self.assert_targets('git mv code/a.py code/dir/', ['code/dir/a.py', 'code/a.py'])
+        self.assert_targets('git rm code/a.py code/c.py', ['code/a.py', 'code/c.py'])
+        self.assert_targets('git rm -rf --cached code/x', ['code/x'])
+        self.assert_targets('git rm -- code/-odd.py', ['code/-odd.py'])
+        self.assert_targets('git -C code mv a.py b.py', ['code/a.py', 'code/b.py'])
+        self.assert_targets('git -c core.quotepath=off rm code/a.py', ['code/a.py'])
+        self.assert_targets('git add -A && git mv code/a.py code/b.py', ['code/a.py', 'code/b.py'])
+
+    def test_git_dynamic_or_unknown_forms_stay_conservative(self):
+        for command in ('git mv code/a.py "$DEST"', 'git rm code/*.py', 'git --work-tree=/x rm code/a.py',
+                        'git mv code/a.py', "git apply <<'EOF'\n--- a\nEOF", 'git -C "$D" rm code/a.py'):
+            with self.subTest(command=command):
+                self.assertTrue(self.targets(command, env={})['uncertain'], command)
+
+    def test_git_commit_message_forms_write_no_workspace_files(self):
+        for command in ('git commit -m "msg"', 'git commit -am msg', 'git commit -F msg.txt',
+                        'git commit --amend --no-edit',
+                        "git commit -F - <<'EOF'\nline > x; $(rm code/a)\nEOF",
+                        'git commit -m "$(cat <<\'EOF\'\nmsg\nEOF\n)"',
+                        "git tag -a v1 -F - <<'EOF'\nm\nEOF"):
+            with self.subTest(command=command):
+                result = self.targets(command, env={})
+                self.assertFalse(result['uncertain'], result)
+                self.assertEqual([], result['targets'])
+        leak = self.targets("git commit -F - <<EOF\n$(echo x > code/leak.txt)\nEOF", env={})
+        self.assertIn(str(self.root / 'code/leak.txt'), leak['targets'], '未加引号的正文会真实执行替换')
+
+    def test_inline_python_reading_yaml_is_not_a_write(self):
+        result = self.targets("python3 -c \"import yaml; print(yaml.safe_load(open('memory/aidp-config.yaml')))\"", env={})
+        self.assertFalse(result['uncertain'], result)
+        self.assertEqual([], result['targets'])
+
+    def test_scratch_tail_wildcard_is_determined_but_broad_or_repo_matches_are_not(self):
+        result = self.targets('rm -f /tmp/aidp-*.log', env={})
+        self.assertFalse(result['uncertain'], result)
+        for command in ('rm -rf /tmp/*', 'rm /tmp/aidp-*/x', 'rm code/*.py',
+                        'rm -rf %s/%s*' % (self.root.parent, self.root.name[:5])):
+            with self.subTest(command=command):
+                self.assertTrue(self.targets(command, env={})['uncertain'], command)
+
+    def test_rejections_carry_equivalent_compliant_commands(self):
+        (self.root / 'code/x1.py').write_text('')
+        (self.root / 'code/x2.py').write_text('')
+        got = self.targets('for f in code/a.py code/b.py; do rm "$f"; done', env={})
+        self.assertTrue(got['uncertain'])
+        self.assertEqual(['rm code/a.py', 'rm code/b.py'], got['suggestions'])
+        got = self.targets('for f in code/*.py; do echo x > "$f"; done', env={})
+        self.assertEqual(['echo x > code/x1.py', 'echo x > code/x2.py'], got['suggestions'])
+        got = self.targets('rm code/*.py', env={})
+        self.assertEqual(['rm code/x1.py code/x2.py'], got['suggestions'])
+        got = self.targets("xargs rm <<'EOF'\ncode/a\ncode/b\nEOF", env={})
+        self.assertEqual(['rm code/a code/b'], got['suggestions'])
+        self.assertEqual([], self.targets('echo x > "code/$UNKNOWN.py"', env={})['suggestions'])
+
     def test_tick_bootstrap_accepts_python_or_python3(self):
         helper = Path(__file__).resolve().parents[1] / 'autopilot_tick_flags.py'
         for name in ('python3', 'python'):

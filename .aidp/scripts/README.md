@@ -405,7 +405,7 @@ AIDP 允许**中间过渡版本**（做完需求/设计/开发但不单独打 ta
 
 ## shell_write_targets.py — Bash 写目标解析 helper
 
-由 `hooks/pretool-guard.py` 调用 `analyze`，静态识别 sed 原地写、重定向、tee/cp/mv/install/rm 与可识别 bash/python 包装，结果逐目标复用 entry_gate。here-document 正文先剥离再解析（`python3 - <<EOF` 当程序、其余当数据）；`docker cp/exec/run` 区分容器内外部副作用（`external`）与 bind mount 落到仓库的宿主写（映射后进 `writes`）。返回 `details`（类别/原因/命中片段）供拒绝信息使用。未知动态写入明确拒绝；纯读及入口 bootstrap 不阻断。没有解释任意外部程序正文，不作为安全沙箱。入口与测试门独立默认开启，配置、逃生文件及旧文件迁移见 `{{AIDP_HOME}}/hooks/README.md`。
+由 `hooks/pretool-guard.py` 调用 `analyze`，静态识别 sed 原地写、重定向、tee/cp/mv/install/rm、`git mv` / `git rm`（路径解析同 mv / rm）与可识别 bash/python 包装；拒绝时 `analyze` 另返回 `suggestions`（for 循环 / xargs heredoc / 通配符展开成逐条字面量路径的等价命令，由 pretool-guard 原样展示），结果逐目标复用 entry_gate。here-document 正文先剥离再解析（`python3 - <<EOF` 当程序、其余当数据）；`docker cp/exec/run` 区分容器内外部副作用（`external`）与 bind mount 落到仓库的宿主写（映射后进 `writes`）。返回 `details`（类别/原因/命中片段）供拒绝信息使用。未知动态写入明确拒绝；纯读及入口 bootstrap 不阻断。没有解释任意外部程序正文，不作为安全沙箱。入口与测试门独立默认开启，配置、逃生文件及旧文件迁移见 `{{AIDP_HOME}}/hooks/README.md`。
 
 ## agent_sync.py — `{{AIDP_HOME}}/` 单一信源 → 各 Agent 工具入口装配（确定性、幂等）
 

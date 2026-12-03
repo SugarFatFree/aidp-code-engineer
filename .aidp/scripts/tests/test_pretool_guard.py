@@ -510,6 +510,55 @@ class SwitchAndFailOpenTests(HookBase):
         self.assertEqual(before, sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob('*')))
 
 
+
+class GitCommandTests(HookBase):
+    """B1：git mv / rm / commit 按 write_set 判定而不是一律 static-undecidable；放行不放宽入口授权语义。"""
+
+    def setUp(self):
+        super().setUp()
+        for directory in ('code/backend/x', 'code/frontend/y'):
+            (self.root / directory).mkdir(parents=True)
+
+    def test_git_mv_and_rm_follow_entry_protocol_and_write_set(self):
+        mv_in = 'git mv code/backend/x/a.py code/backend/x/b.py'
+        rm_out = 'git rm code/frontend/y/a.ts'
+        early = self.bash(mv_in)
+        self.assertEqual(2, early.returncode)
+        self.assertIn('协议未完成', early.stderr)
+        self.assertNotIn('静态分析无法判定', early.stderr)
+        self.protocol_done(write_set=['code/backend'])
+        self.assertEqual(0, self.bash(mv_in).returncode)
+        self.assertEqual(0, self.bash('git rm -r --cached code/backend/x').returncode)
+        for command in (rm_out, 'git mv code/backend/x/a.py code/frontend/y/a.py'):
+            denied = self.bash(command)
+            self.assertEqual(2, denied.returncode, command)
+            self.assertIn('超出本任务 write_set', denied.stderr)
+
+    def test_git_commit_heredoc_is_read_only_stdin_and_needs_no_protocol(self):
+        for command in ("git commit -F - <<'EOF'\nfix: x\n\nbody > y; $(rm -rf code)\nEOF",
+                        'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)"', 'git commit -m "fix: x"'):
+            with self.subTest(command=command):
+                result = self.bash(command)
+                self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_scratch_wildcard_delete_passes_and_repo_wildcard_does_not(self):
+        self.assertEqual(0, self.bash('rm -f /tmp/aidp-pretool-nonexistent-*.log').returncode)
+        self.assertEqual(2, self.bash('rm -f code/backend/x/*.py').returncode)
+
+    def test_denial_lists_equivalent_compliant_commands(self):
+        (self.root / 'code/backend/x/a.py').write_text('')
+        (self.root / 'code/backend/x/b.py').write_text('')
+        self.protocol_done(write_set=['code/backend'])
+        denied = self.bash('for f in code/backend/x/a.py code/backend/x/b.py; do rm "$f"; done')
+        self.assertEqual(2, denied.returncode)
+        self.assertIn('等价的合规命令', denied.stderr)
+        self.assertIn('rm code/backend/x/a.py', denied.stderr)
+        self.assertIn('rm code/backend/x/b.py', denied.stderr)
+        globbed = self.bash('rm code/backend/x/*.py')
+        self.assertEqual(2, globbed.returncode)
+        self.assertIn('rm code/backend/x/a.py code/backend/x/b.py', globbed.stderr)
+
+
 class ActionableDenialTests(HookBase):
     """误报收敛 + 可操作报错：类别/命中片段/合规替代/自检，且写集外仍然拒绝。"""
 

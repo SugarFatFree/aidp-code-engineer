@@ -205,8 +205,13 @@ def check_shell_writes(root, command, cwd, env):
             advice = CATEGORY_ADVICE.get(item["category"], CATEGORY_ADVICE["other"])
             if advice not in alternatives:
                 alternatives.append(advice)
+        suggestions = list(writes.get("suggestions") or [])
+        if suggestions:
+            lines.append("等价的合规命令（拆成逐条字面量路径，各自按 write_set 校验；可直接逐条执行）：")
+            lines.extend("  → " + command_line for command_line in suggestions)
+            alternatives = suggestions + alternatives
         lines.append("合规替代：")
-        lines.extend("  → " + advice for advice in alternatives)
+        lines.extend("  → " + advice for advice in alternatives if advice not in suggestions)
         lines.append("  → 改用 Write/Edit 工具逐文件写入（工具写入只校验目标路径）")
         lines.append("  → " + SCRATCH_HINT)
         lines.append("自检（只解释、不执行）：pretool-guard.py --explain \"<命令>\"")

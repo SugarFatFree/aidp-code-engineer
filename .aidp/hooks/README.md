@@ -52,7 +52,7 @@ python3 {{AIDP_HOME}}/scripts/entry_gate.py bind --root . --execution-context "$
 
 有 `session_id` 的 hook 只读取同会话标记，不回退项目标记；没有会话标识时，`memory/.aidp/entry-task.json` 只代表显式选定的串行项目任务，不能宣称会话隔离。并行调用须传递各自上下文或 session 绑定。只读检查不续期、不创建绑定。
 
-**Bash 支持范围**：`shell_write_targets.py` 静态识别 `sed -i/-iSUFFIX`（含备份写入）、`> / >> / >|`、tee、cp/mv/install、rm 等常见写目标，理解常量环境变量、export、cd、相对/绝对路径、目录目的地、bash/sh `-c` 包装及可识别 Python `-c` 的 open/Path 写入。Codex 支持字符串 `command/cmd` 和 argv 数组（先 quote，不直接拼接），并使用工具的 cwd/workdir。纯读 sed/cat/rg、只读 JSON 解析与入口 bootstrap 保持可用。
+**Bash 支持范围**：`shell_write_targets.py` 静态识别 `sed -i/-iSUFFIX`（含备份写入）、`> / >> / >|`、tee、cp/mv/install、rm、`git mv` / `git rm`（按 mv / rm 同口径解析路径，`git -C` 跟随）等常见写目标，`git commit/tag/notes`（`-m` / `-F`，heredoc 喂 `-F -` 视为只读 stdin）不产生工作区写目标，scratch 目录（/tmp、`memory/.aidp/scratch`）下仅末段带通配符的清理类写入放行，理解常量环境变量、export、cd、相对/绝对路径、目录目的地、bash/sh `-c` 包装及可识别 Python `-c` 的 open/Path 写入。Codex 支持字符串 `command/cmd` 和 argv 数组（先 quote，不直接拼接），并使用工具的 cwd/workdir。纯读 sed/cat/rg、只读 JSON 解析与入口 bootstrap 保持可用。
 
 **官方 tick 引导的窄兼容**：仅识别 `eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"`，允许追加选择命名空间的 `--command autopilot|aiauto-test`。脚本路径必须解析到当前 helper 同一安装目录的 `autopilot_tick_flags.py`，且 eval 只有这一个完整命令替换参数；不接受外部同名脚本、其他子命令、拼接额外命令或任意变量 eval。识别依据是该本地脚本用 `shlex.quote` 输出赋值的既定契约，解析器不执行脚本、不采信任意脚本输出。导出结果仍是动态值，不能据此把变量写目标当作确定路径。
 

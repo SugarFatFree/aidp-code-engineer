@@ -7,10 +7,13 @@ API analyze(command, cwd, env=None) -> {targets, uncertain, reasons}。
 from __future__ import annotations
 
 import ast
+import fnmatch
+import glob
 import os
 from pathlib import Path
 import re
 import shlex
+import tempfile
 import uuid
 
 from aidp_paths import runtime_dir
@@ -36,7 +39,27 @@ SAFE_CALL_METHODS = {
 }
 SAFE_CALL_NAMES = {"sorted", "enumerate", "range", "list", "dict", "set", "tuple", "min", "max", "sum", "any",
                    "all", "zip", "reversed", "float", "isinstance", "sys.exit", "exit", "format", "abs", "round"}
+SAFE_CALL_NAMES |= {"yaml.safe_load", "yaml.safe_load_all", "yaml.load", "yaml.full_load"}  # 只读解析
 SAFE_CALL_PREFIXES = ("re.", "os.path.", "json.", "textwrap.", "math.", "datetime.", "time.", "string.")
+
+# git 子命令：commit/tag/notes 只写 .git 元数据，消息来自 -m / -F（含 stdin），不产生工作区写目标
+GIT_MESSAGE_SUBS = {"commit", "tag", "notes"}
+GIT_PATH_SUBS = {"mv", "rm"}          # 按 mv/rm 同口径解析路径
+GLOB_CHARS = "*?["
+
+
+def git_subcommand(args):
+    """跳过 git 全局选项后的子命令下标；无子命令返回 None。-C/-c 另行处理。"""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in {"-C", "-c", "--namespace", "--exec-path"} or a in {"--git-dir", "--work-tree"}:
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            return i
+    return None
 
 
 def strip_heredocs(text):
@@ -202,6 +225,10 @@ class _Analysis:
         self.metadata_operations_only = self.metadata_operations_only and metadata
         target = self.path(value, cwd, env)
         if target is None:
+            scratch = self.scratch_wildcard_dir(value, cwd, env)
+            if scratch is not None:
+                self.write(scratch, cwd, env, metadata=metadata)
+                return
             self.unknown("写目标含未解析变量、通配符或动态展开", "wildcard", value)
         else:
             if target not in self.targets:
@@ -210,6 +237,31 @@ class _Analysis:
             binding = {key: env[key] for key in ("AIDP_EXECUTION_CONTEXT",) if key in env}
             self.writes.append({"target": target, "env": binding,
                                 "variable_path": bool(VARIABLE.search(value))})
+
+    def scratch_wildcard_dir(self, value, cwd, env):
+        """scratch 目录下「仅末段带通配符」的写目标 → 其所在目录；不满足安全条件返回 None。
+
+        只放行 /tmp、系统临时目录与 memory/.aidp/scratch 下形如 `/tmp/aidp-*.log` 的清理类写入：
+        目录部分必须是字面量、末段通配符前至少 3 个字面字符、且模式不得匹配到当前仓库的任一祖先目录。
+        """
+        if any(c in value for c in "$`{\n\x00~") or not any(c in value for c in GLOB_CHARS):
+            return None
+        raw = Path(value)
+        abs_path = os.path.normpath(raw if raw.is_absolute() else Path(cwd) / raw)
+        head, tail = os.path.split(abs_path)
+        if any(c in head for c in GLOB_CHARS) or not any(c in tail for c in GLOB_CHARS):
+            return None
+        literal = re.split(r"[*?\[]", tail, 1)[0]
+        if len(literal) < 3:
+            return None
+        roots = {"/tmp", os.path.realpath(tempfile.gettempdir()), os.path.join(runtime_dir(cwd), "scratch")}
+        if not any(head == r or head.startswith(r.rstrip(os.sep) + os.sep) for r in roots):
+            return None
+        here = Path(cwd).resolve()
+        for ancestor in [here, *here.parents]:
+            if fnmatch.fnmatchcase(str(ancestor), abs_path):
+                return None
+        return head
 
     def _tick_flags_export(self, command, cwd):
         """只信任与 helper 同一安装目录的固定导出契约，不执行脚本。"""
@@ -597,12 +649,44 @@ class _Analysis:
                 for operand in operands:
                     if operand != "-":
                         self.write(operand, cwd, local, metadata=(name == "mkdir"))
+        elif name == "git":
+            self.git(args, cwd, local, depth)
         elif name in {"find", "xargs"}:
             if any(a in WRITERS or a in {"-exec", "-execdir", "-delete"} for a in args):
                 self.unknown("循环或复合命令写目标需展开后校验", "compound", " ".join(argv)[:80])
         elif name not in {"echo", "printf", "cat", "rg", "grep"} and any(Path(a).name in WRITERS for a in args):
             self.unknown("未识别的包装器包含写入命令", "wrapper", " ".join(argv)[:80])
         return cwd
+
+    def git(self, args, cwd, env, depth):
+        """git mv / rm 按 mv / rm 同口径解析路径；commit / tag / notes 不产生工作区写目标。"""
+        base, i = cwd, 0
+        while i < len(args):
+            a = args[i]
+            if a == "-C":
+                moved = self.path(args[i + 1], base, env) if i + 1 < len(args) else None
+                if moved is None:
+                    self.unknown("git -C 目录无法解析", "cwd", " ".join(args[i:i + 2]))
+                    return
+                base, i = moved, i + 2
+            elif a in {"--git-dir", "--work-tree"} or a.startswith(("--git-dir=", "--work-tree=")):
+                self.unknown("git --git-dir/--work-tree 改变仓库定位，无法静态判定写目标", "cwd", a)
+                return
+            elif a in {"-c", "--namespace", "--exec-path"}:
+                i += 2
+            elif a.startswith("-"):
+                i += 1
+            else:
+                break
+        else:
+            return
+        sub, rest = args[i], args[i + 1:]
+        if sub in GIT_PATH_SUBS:
+            self.segment([sub] + rest, base, env, depth)
+        elif sub in GIT_MESSAGE_SUBS:
+            return
+        elif any(Path(a).name in WRITERS for a in args):
+            self.unknown("未识别的包装器包含写入命令", "wrapper", " ".join(["git"] + args)[:80])
 
     def heredoc_consumer(self, name, args, doc, cwd, env, depth):
         """here-document 正文是 stdin：解释器读 stdin 时按程序分析，数据读者放行。"""
@@ -616,6 +700,8 @@ class _Analysis:
         elif name in SHELLS and ("-c" not in "".join(a for a in args if a.startswith("-") and not a.startswith("--"))) \
                 and (not args or any(a in {"-s", "-"} for a in args)):
             self.shell(body, cwd, env, depth + 1)
+        elif name == "git" and git_subcommand(args) is not None and args[git_subcommand(args)] in GIT_MESSAGE_SUBS:
+            return  # git commit -F - / tag -F -：正文是提交说明，不是命令
         elif python or name in SHELLS or name in DATA_READERS or name in WRITERS:
             return  # 脚本文件/-c/-m 的 stdin 与数据读者：正文只是数据
         else:
@@ -845,9 +931,68 @@ class _Analysis:
                 self.unknown("python 调用的写入效果无法确定", "python", name or method)
 
 
+def _expand_globs(word, cwd):
+    """含通配符的字面量词 → 磁盘上现有匹配（相对输入保持相对形式）；无匹配 / 含动态展开返回 []。"""
+    if any(c in word for c in "$`{") or not any(c in word for c in GLOB_CHARS):
+        return []
+    absolute = word if os.path.isabs(word) else os.path.join(cwd, word)
+    hits = sorted(glob.glob(absolute))
+    return [h if os.path.isabs(word) else os.path.relpath(h, cwd) for h in hits][:20]
+
+
+def suggest_equivalents(command, cwd):
+    """被拒命令的等价合规写法（字面量路径、逐条命令）；无法确定时返回 []。只建议，不执行。"""
+    try:
+        text, docs = strip_heredocs(command_text(command))
+    except ValueError:
+        return []
+    text = text.strip()
+    loop = re.fullmatch(r"for\s+(\w+)\s+in\s+(.+?)\s*;\s*do\s+(.+?)\s*;\s*done", text, re.S)
+    if loop:
+        var, items_text, body = loop.groups()
+        try:
+            items = shlex.split(items_text)
+        except ValueError:
+            return []
+        out = []
+        for item in items:
+            if any(c in item for c in "$`("):
+                return []
+            for value in (_expand_globs(item, cwd) or ([] if any(c in item for c in GLOB_CHARS) else [item])):
+                line = re.sub(r'"?\$(?:\{%s\}|%s\b)"?' % (var, var), lambda _m: shlex.quote(value), body)
+                if re.search(r"\$|`", line):
+                    return []
+                out.append(line)
+        return out[:20]
+    xargs = re.fullmatch(r"xargs\s+([^<|;&]+?)\s*<<\s*__AIDP_HEREDOC__", text)
+    if xargs and docs and not re.search(r"\s-[IJLnPsd]", " " + xargs.group(1)):
+        names = docs[0]["body"].split()
+        if names and not any(c in "".join(names) for c in "$`*?[(){}"):
+            return [xargs.group(1) + " " + shlex.join(names)]
+        return []
+    if re.search(r"[;&|<>()`$]", text):
+        return []
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        return []
+    changed, rebuilt = False, []
+    for word in words:
+        hits = _expand_globs(word, cwd)
+        if hits:
+            changed = True
+            rebuilt.extend(hits)
+        else:
+            rebuilt.append(word)
+    return [shlex.join(rebuilt)] if changed else []
+
+
 def analyze(command, cwd, env=None):
     result = _Analysis()
-    result.shell(command_text(command), str(Path(cwd).resolve()), os.environ if env is None else env)
+    resolved = str(Path(cwd).resolve())
+    result.shell(command_text(command), resolved, os.environ if env is None else env)
+    uncertain = bool(result.reasons)
     return {"targets": result.targets, "writes": result.writes,
-            "uncertain": bool(result.reasons), "reasons": result.reasons,
-            "details": result.details, "external": result.external}
+            "uncertain": uncertain, "reasons": result.reasons,
+            "details": result.details, "external": result.external,
+            "suggestions": suggest_equivalents(command, resolved) if uncertain else []}

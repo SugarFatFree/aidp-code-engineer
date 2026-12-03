@@ -5,6 +5,7 @@
 A（强度由 `release.config_increment_gate` 控制，缺省 WARN、显式 error 才 ERROR；首个版本不检查）：
   · A1 全量轨有差异的配置文件，`配置文件/增量/` 须有同名增量文件（清单不能代替）；
   · A2 增量文件键集合 = 两版全量键级 diff 的「新增 + 取值变化」；清单删除项 = diff 删除集合；
+B（恒 WARN）：B1 地址类配置项缺内外网标注、B2 含地址类配置的文件头缺统一说明、B3 nginx 等指令不误报；
 """
 import json
 import subprocess
@@ -333,6 +334,95 @@ class IncrementCheckerTest(Base):
         mk_version(self.root, "V0.2.0", {"app.yml": NEW_YML}, inc={"app.yml": self.GOOD_INC["app.yml"]})
         p = run_rbc(self.root, "V0.2.0")
         self.assertFalse([m for m in by(p, "errors", "增量轨存在性") if "配置文件" in m], p["errors"])
+
+
+# ───────────────────────── B：地址内外网标注 ─────────────────────────
+
+ADDR_OK = (
+    "# 研发、测试可同值，生产内外网独立、互不可达，必须分别填写\n"
+    "sso:\n"
+    "  # 内网地址：后端调用认证服务\n"
+    "  server-url: http://sso.inner:8080\n"
+    "  # 外网地址：浏览器跳转登录页，须用户浏览器可达\n"
+    "  login-url: https://sso.example.com/login\n"
+    "  # 超时秒数\n"
+    "  timeout: 30\n"
+)
+
+
+class AddressAnnotationTest(Base):
+    def run_one(self, text, name="app.yml", track="全量"):
+        d = mk_version(self.root, "V0.1.0", {})
+        put(d / "配置文件" / track / name, text)
+        return run_rbc(self.root, "V0.1.0")
+
+    def test_fully_annotated_file_is_clean(self):
+        p = self.run_one(ADDR_OK)
+        self.assertEqual([], by(p, "warns", "地址内外网标注"))
+        self.assertEqual([], by(p, "warns", "内外网文件头说明"))
+
+    def test_url_key_without_network_marker_is_warned(self):
+        p = self.run_one(ADDR_OK.replace("内网地址：后端调用认证服务", "认证服务").replace("外网地址：浏览器跳转登录页，须用户浏览器可达", "登录页"))
+        msgs = by(p, "warns", "地址内外网标注")
+        self.assertEqual(1, len(msgs), p)
+        self.assertIn("sso.server-url", msgs[0])
+        self.assertIn("sso.login-url", msgs[0])
+        self.assertNotIn("sso.timeout", msgs[0])
+        self.assertEqual([], by(p, "errors", "地址内外网标注"), "B 类恒为 WARN")
+
+    def test_inline_comment_marker_counts(self):
+        p = self.run_one("# 研发、测试可同值，生产内外网独立、互不可达，必须分别填写\nsso:\n  server-url: http://a:1   # 内网地址，后端调用\n")
+        self.assertEqual([], by(p, "warns", "地址内外网标注"))
+
+    def test_marker_correctness_is_not_judged(self):
+        """边界（规约文字也如实写明）：只检「是否标注」，不检「标得对不对」——把浏览器跳转的键标成内网照样放行。"""
+        p = self.run_one("# 研发、测试可同值，生产内外网独立、互不可达，必须分别填写\nsso:\n  # 内网地址：（其实是给浏览器跳转的）\n  login-url: https://sso.example.com/login\n")
+        self.assertEqual([], by(p, "warns", "地址内外网标注"))
+
+    def test_env_default_url_and_host_keys_are_address_keys(self):
+        p = self.run_one("# 研发、测试可同值，生产内外网独立、互不可达，必须分别填写\nsvc:\n  # 服务\n  endpoint: ${SVC_URL:http://svc:9000}\n  # 主机\n  api-host: gw.example.com\n")
+        msgs = by(p, "warns", "地址内外网标注")
+        self.assertTrue(msgs and "svc.endpoint" in msgs[0] and "svc.api-host" in msgs[0], msgs)
+
+    def test_non_address_values_are_not_flagged(self):
+        p = self.run_one("app:\n  # 端口\n  port: 8080\n  # 开关\n  enabled: true\n  # 名称\n  name: demo\n  # 变量引用\n  url-ref: ${a.b}\n")
+        self.assertEqual([], by(p, "warns", "地址内外网标注"))
+        self.assertEqual([], by(p, "warns", "内外网文件头说明"))
+
+    def test_header_missing_is_warned_and_present_is_not(self):
+        no_header = ADDR_OK.split("\n", 1)[1]
+        p = self.run_one(no_header)
+        self.assertTrue(by(p, "warns", "内外网文件头说明"))
+        self.assertEqual([], by(p, "warns", "地址内外网标注"))
+        self.assertEqual([], by(self.run_one(ADDR_OK), "warns", "内外网文件头说明"))
+
+    def test_header_not_required_when_file_has_no_address_keys(self):
+        p = self.run_one("app:\n  # 超时\n  timeout: 30\n")
+        self.assertEqual([], by(p, "warns", "内外网文件头说明"))
+
+    def test_increment_files_are_checked_too(self):
+        p = self.run_one("sso:\n  server-url: http://sso.inner:8080\n", track="增量")
+        self.assertTrue(by(p, "warns", "地址内外网标注"))
+
+    def test_nginx_and_compose_and_k8s_directives_are_never_flagged(self):
+        """B3：nginx proxy_pass / root 等指令不标内外网；compose / k8s 的地址形态同样不扫。"""
+        d = mk_version(self.root, "V0.1.0", {})
+        put(d / "配置文件/全量/nginx.conf",
+            "server {\n  listen 80;\n  # 换环境必改：后端地址\n  location /api { proxy_pass http://backend.inner:8080; }\n"
+            "  root /usr/share/nginx/html;\n  location /sso { proxy_pass https://sso.example.com/login; }\n}\n")
+        put(d / "配置文件/全量/nginx-prod.conf", "upstream be { server 192.0.2.1:8080; }\n")
+        put(d / "配置文件/全量/docker-compose.yml",
+            "services:\n  web:\n    image: nginx\n    environment:\n      API_URL: http://backend:8080\n      host: gw.example.com\n")
+        put(d / "配置文件/全量/k8s-app.yaml", "spec:\n  endpoint: http://svc:80\n  url: http://x.example.com\n")
+        p = run_rbc(self.root, "V0.1.0")
+        self.assertEqual([], by(p, "warns", "地址内外网标注"), p["warns"])
+        self.assertEqual([], by(p, "warns", "内外网文件头说明"), p["warns"])
+
+    def test_nginx_increment_fragment_is_not_flagged_either(self):
+        d = mk_version(self.root, "V0.1.0", {})
+        put(d / "配置文件/增量/nginx.conf", "# 片段，禁止整文件覆盖现网\nlocation /ws { proxy_pass http://backend:8080; }\n")
+        p = run_rbc(self.root, "V0.1.0")
+        self.assertEqual([], by(p, "warns", "地址内外网标注"))
 
 
 

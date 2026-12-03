@@ -56,6 +56,13 @@
                       「片段，禁止整文件覆盖现网」且不得等同全量整份
  首个版本无增量轨，两项都不检查（INFO）。diff / 增量文件 / 清单草稿由 `config_increment.py` 确定性生成。
 
+## 地址类配置项专项（约定 37.4-11；恒 WARN，不受 config_increment_gate 影响）
+
+ 16. 地址内外网标注    URL / 地址 / 端点类配置项的注释须含「内网」或「外网」字样（后端调用写内网，浏览器使用 / 跳转写外网）
+ 17. 内外网文件头说明  含地址类配置项的文件头须有「研发、测试可同值，生产内外网独立、互不可达，必须分别填写」
+ ⛔ 只检「是否标注」，不检「标得对不对」（取决于代码里的实际使用点）；只扫键值型应用配置（yml / yaml / properties，
+ 全量与增量），nginx / compose / k8s 的 proxy_pass、root 等指令一律不扫、不误报（B3）。
+
 ## 用法
 
     python3 AIDP_HOME/scripts/release_baseline_check.py --version V0.2.0
@@ -1138,6 +1145,50 @@ def check_config_increment(ver_dir, rep, gate="warn"):
         emit("增量键级一致", f"配置项清单.md 的「新增 / 取值变化」表里有 diff 找不到出处的项：{_cap(fmt(ghosts))}")
 
 
+def _kv_config_files(ver_dir):
+    """本版全量 + 增量下的键值型配置文件（yml / yaml / properties，且不是 nginx / compose / k8s）→ [(显示名, Path, 相对名)]。"""
+    out = []
+    for track in ("全量", "增量"):
+        base = ver_dir / "配置文件" / track
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.name.startswith("."):
+                continue
+            rel = p.relative_to(base).as_posix()
+            if ci.file_kind(rel) == "kv":
+                out.append((f"配置文件/{track}/{rel}", p, rel))
+    return out
+
+
+def check_address_annotations(ver_dir, rep):
+    """16 / 17. 地址类配置项的内外网标注（B1）与文件头说明（B2）——恒为 WARN。
+
+    凡 URL / 地址 / 端点类配置项，注释须写明「内网地址」或「外网地址」及使用方：后端调用的写内网，浏览器使用 / 跳转的写外网；
+    既被后端调用又下发给浏览器的，注明两者分别用哪个键、不能混用。含地址类配置的文件头统一写一行
+    「研发、测试可同值，生产内外网独立、互不可达，必须分别填写」。
+
+    ⛔ 本检查**只能检「是否标注」，不能检「标得对不对」**：内外网取决于代码里该值的实际使用点（后端调用还是浏览器使用），
+    不是键名也不是值形态能推出来的——标对没有，仍由人按使用点核对。
+    nginx 的 proxy_pass / root 等指令不在此列（nginx 注释只写「换环境必改」和该写什么），故只扫键值型应用配置，
+    `nginx*.conf` / `*.conf` / docker-compose / k8s 一律不扫、不误报（B3）。
+    """
+    for label, p, rel in _kv_config_files(ver_dir):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        total, missing = ci.address_findings(text, rel)
+        if missing:
+            rep.warn("地址内外网标注",
+                     f"{label} 有 {len(missing)} 个地址类配置项的注释未标明内网 / 外网：{_cap(missing)} —— "
+                     f"注释写「内网地址」或「外网地址」及使用方（后端调用写内网；浏览器使用或跳转写外网，须用户浏览器可达；"
+                     f"既被后端调用又下发给浏览器的，注明两者分别用哪个键、不能混用）。判定依据是代码里的实际使用点，不凭键名猜")
+        if total and ci.HEADER_KEY not in ci.header_comment(text):
+            rep.warn("内外网文件头说明",
+                     f"{label} 含地址类配置，但文件头缺统一说明 —— 文件头写一行「{ci.HEADER_SENTENCE}」")
+
+
 def check_yaml_blocks_and_links(ver_dir, rep):
     """2（.md 内 yaml 代码块）+ 9（相对链接有效性）。"""
     for md in sorted(ver_dir.rglob("*.md")):
@@ -1311,6 +1362,7 @@ def run(root, version):
         rep.warn("配置增量强度", f"release.config_increment_gate 非法（{gate.get('error')}），已按缺省 warn 处理；"
                                  f"改为 warn / error 或 null")
     check_config_increment(ver_dir, rep, gate["effective"])
+    check_address_annotations(ver_dir, rep)
     check_yaml_blocks_and_links(ver_dir, rep)
     check_ddl_comment_verified(root, ver_dir, version, rep)
     check_placeholder_residue(root, ver_dir, version, rep)

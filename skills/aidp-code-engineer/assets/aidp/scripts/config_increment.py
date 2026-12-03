@@ -394,6 +394,33 @@ def increment_keys(text, name):
     return set(leaf_map(text, name))
 
 
+def header_comment(text):
+    """文件头：开头连续的注释 / 空行 / `---`，去空白后拼成一串。"""
+    buf = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s == "---":
+            continue
+        if s.startswith(("#", "!")):
+            buf.append(s.lstrip("#!"))
+            continue
+        break
+    return re.sub(r"\s+", "", "".join(buf))
+
+
+def address_findings(text, name):
+    """→ (地址类键总数, [缺内外网标注的键路径])。注释 = 行内 + 紧邻上方连续注释块；只检「是否标注」，不检「标得对不对」。"""
+    _, entries = scan_kv(text, name)
+    addr = [e for e in entries if is_address_entry(e)]
+    missing = [e["path"] for e in addr if not NET_MARK_RE.search(e["inline"] + " " + " ".join(e["comment_above"]))]
+    return len(addr), missing
+
+
+def header_missing(text, name):
+    """含地址类键但文件头没有「生产内外网独立」说明 → True。"""
+    n, _ = address_findings(text, name)
+    return n > 0 and HEADER_KEY not in header_comment(text)
+
 
 # ── CLI ─────────────────────────────────────────────────────────────────
 

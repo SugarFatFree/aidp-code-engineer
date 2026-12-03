@@ -994,6 +994,66 @@ def _retire_config_keys(have: str, previous: str, incoming: str):
     return "".join(line for i, line in enumerate(lines) if i not in cut), removed, review
 
 
+_HOME_FORMS = (".claude/aidp", ".agents/aidp", ".aidp", ".claude", ".agents")
+
+
+def _norm_home(line: str) -> str:
+    """把各种运行根写法归一成 `<HOME>`，用于和静态退休表里的随附注释比较。"""
+    for home in _HOME_FORMS:
+        line = line.replace(home + "/", "<HOME>/")
+    return line.strip()
+
+
+def _retire_static_config_keys(have: str):
+    """按静态退休表清理「用户没改过」的退休键，不依赖任何旧模板快照。
+
+    只删值仍等于退役前随附值的键，连同紧贴其上、与随附文字逐行一致的注释块；键删空后其段标题一并删除。
+    值被改过的键、被改过的注释、用户在该段新增的内容一律原样保留。
+    返回 (新文本, 已清理路径, 因项目修改而保留的路径, 需人工核对的提示)。
+    """
+    entries = [e for e in aidp_config.RETIRED_CONFIG_KEYS]
+    nodes = _config_nodes(have)
+    if nodes is None:
+        loose = _config_nodes(have, strict=False) or {}
+        stuck = [".".join(e["path"]) for e in entries if e["path"] in loose]
+        return have, [], [], (["配置含不能安全定位的 YAML 结构，退休键未自动清理；待核对键：" + "、".join(stuck)]
+                              if stuck else [])
+    lines = have.splitlines(keepends=True)
+    cut, removed, kept = set(), [], []
+    for entry in entries:
+        path = entry["path"]
+        node = nodes.get(path)
+        if node is None:
+            continue
+        label = ".".join(path)
+        raw = lines[node["start"]].rstrip("\r\n")
+        value = re.sub(r"\s+#.*$", "", raw.split(":", 1)[1]).strip()
+        tail = [x for x in lines[node["start"] + 1:node["end"]]
+                if x.strip() and not x.lstrip().startswith("#")]
+        if node["mapping"] or node["multiline"] or tail or value not in entry["shipped"]:
+            kept.append(label)
+            continue
+        cut.add(node["start"])
+        shipped = [c for c in entry["comments"]]
+        above = node["start"] - len(shipped)
+        if shipped and above >= 0 and [_norm_home(x) for x in lines[above:node["start"]]] == shipped:
+            cut.update(range(above, node["start"]))
+        removed.append(label)
+        parent = nodes.get(path[:-1]) if len(path) > 1 else None
+        if parent is not None and parent["mapping"] and lines[parent["start"]].rstrip("\r\n") == path[0] + ":":
+            rest = [i for i in range(parent["start"] + 1, parent["end"])
+                    if i not in cut and lines[i].strip()
+                    and (not lines[i].lstrip().startswith("#")
+                         or len(lines[i]) - len(lines[i].lstrip(" ")) > parent["indent"])]
+            if not rest:
+                cut.add(parent["start"])
+                cut.update(i for i in range(parent["start"] + 1, parent["end"]) if not lines[i].strip())
+    if not cut:
+        return have, removed, kept, []
+    out = [line for i, line in enumerate(lines) if i not in cut]
+    return "".join(out), removed, kept, []
+
+
 def report_config_state(root: Path, have: str, rep: Report, project_version=None):
     """只读核对语义变化、未知键与护栏关闭开关；复用运行解析器，兼容内联映射。
 
@@ -1034,22 +1094,36 @@ def sync_config(root: Path, ctx: dict, rep: Report, bk: "Backup", agents=("claud
         rep.act("create", "memory/aidp-config.yaml")
     else:
         have = dst.read_bytes().decode("utf-8")
-        removed = []
+        # 静态退休表：不依赖旧模板快照，从安装位就地升级（旧基线已被新包覆盖）时同样生效。
+        have, removed, static_kept, static_review = _retire_static_config_keys(have)
+        # 被项目改过而保留的退休键由 report_config_state 经 unknown_key_warnings 如实说明（已退休、值被忽略）。
+        for message in static_review:
+            rep.warn(message)
+        handled = set(removed) | set(static_kept)
+        if static_review:
+            handled |= {".".join(e["path"]) for e in aidp_config.RETIRED_CONFIG_KEYS}
+
+        def unhandled(paths):
+            return [x for x in paths if x.split("（", 1)[0] not in handled]
+
         if previous_template is None:
-            candidates = _config_review_paths(have, tpl)
-            rep.warn("缺少可信旧配置模板，未自动清理退休键；已保留现有配置，"
-                     "请对照旧交付件与新版模板人工核对，未知用户键不作退休判定；"
-                     "新版模板之外的待核对键：" + "、".join(candidates or ["无可定位的额外键"]))
+            candidates = unhandled(_config_review_paths(have, tpl))
+            if candidates:
+                rep.warn("缺少可信旧配置模板，未自动清理退休键；已保留现有配置，"
+                         "请对照旧交付件与新版模板人工核对，未知用户键不作退休判定；"
+                         "新版模板之外的待核对键：" + "、".join(candidates))
         else:
             try:
                 previous = L.render(previous_template.decode("utf-8"), ctx)
                 previous = previous.replace("{{AIDP_HOME}}", runtime_home_for(agents))
             except UnicodeDecodeError:
-                candidates = _config_review_paths(have, tpl)
+                candidates = unhandled(_config_review_paths(have, tpl))
                 rep.warn("旧配置模板无法解码，退休键未自动清理；现有配置已保留；"
                          "新版模板之外的待核对键：" + "、".join(candidates or ["无可定位的额外键"]))
             else:
-                have, removed, review = _retire_config_keys(have, previous, tpl)
+                have, more_removed, review = _retire_config_keys(have, previous, tpl)
+                removed = removed + more_removed
+                review = unhandled(review)
                 if review:
                     rep.warn("退休配置已保留，需人工裁决：" + "、".join(review))
         present = set(re.findall(r"^([A-Za-z_][\w-]*):", have, re.M))
@@ -1254,6 +1328,27 @@ def _fold_other_memory(root: Path, rep: Report, bk: "Backup", folds: list, insta
             rep.note("原 AGENTS.md 的内容已被 CLAUDE.md 主正文包含，未重复并入")
 
 
+PRISTINE_MEMORY_LABEL = "pristine:main-memory"
+
+
+def _record_main_memory(root: Path, template_bytes: bytes, rendered: str, merged: str):
+    """合并后登记指纹台账；受管区恰为新模板渲染结果时另记「未被项目改动」证据。
+
+    ⛔ 只有脚手架自己写出（或确定性合并出）的受管区才能记 pristine；`finalize_upgrade` 收口的
+    语义改写结果不记，否则项目被接受的受管区改写会被下次升级当作未改动而覆盖。
+    """
+    managed = L.memory_managed_text(merged).encode("utf-8")
+    L.uf_record(root, "template:main-memory", template_bytes)
+    L.uf_record(root, "merged:main-memory", managed)
+    data = L._uf_load(root)
+    if L.memory_managed_text(merged) == L.memory_managed_text(rendered):
+        L.uf_record(root, PRISTINE_MEMORY_LABEL, managed)
+    elif PRISTINE_MEMORY_LABEL in data:
+        data.pop(PRISTINE_MEMORY_LABEL)
+        L.write_text_lf(root / L.USER_FILLABLE_BASELINE,
+                        json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
 def _sync_main_memory(root: Path, agents, ctx: dict, decision: str, was_aidp: bool, rep: Report, bk: "Backup",
                       previous_template, bodies: dict):
     tpl_path = L.SKILL_DIR / L.MEMORY_TPL_REL
@@ -1267,6 +1362,7 @@ def _sync_main_memory(root: Path, agents, ctx: dict, decision: str, was_aidp: bo
         rep.act("create", target, "项目记忆文件")
         L.uf_record(root, "template:main-memory", tpl_path.read_bytes())
         L.uf_record(root, "merged:main-memory", L.memory_managed_text(rendered).encode("utf-8"))
+        L.uf_record(root, PRISTINE_MEMORY_LABEL, L.memory_managed_text(rendered).encode("utf-8"))
         return
     body_file = target if target in bodies else next(iter(bodies))
     is_aidp = L.looks_like_aidp_body(bodies[body_file])
@@ -1311,6 +1407,16 @@ def _sync_main_memory(root: Path, agents, ctx: dict, decision: str, was_aidp: bo
         if (ledger.get("template:main-memory") == L.sha256(template_bytes)
                 and ledger.get("merged:main-memory") == L.sha256(managed)):
             return  # 已合并/显式确认过的同一骨架，无改写需求。
+        if ledger.get(PRISTINE_MEMORY_LABEL) == L.sha256(managed):
+            # 受管区与脚手架上次亲手写入的逐字节一致 ⇒ 项目没改过受管区，无需旧模板也能确定性刷新，不入队。
+            # （旧模板快照可能已被先行同步的新 skill 包覆盖；状态值与「项目自定义」段由合并保留。）
+            merged = L.merge_memory_upgrade(bodies[body_file], rendered, bodies[body_file])
+            if merged != bodies[body_file]:
+                bk.save(body_file)
+                L.write_text_lf(root / body_file, merged)
+                rep.act("merge", body_file, "受管区未被项目改动，按新模板刷新，保留状态值与自定义")
+            _record_main_memory(root, template_bytes, rendered, merged)
+            return
         if previous_template is None:
             previous_template = _prev_delivered(root, L.MEMORY_TPL_REL)
         recorded = ledger.get("template:main-memory")
@@ -1330,8 +1436,7 @@ def _sync_main_memory(root: Path, agents, ctx: dict, decision: str, was_aidp: bo
             bk.save(body_file)
             L.write_text_lf(root / body_file, merged)
             rep.act("merge", body_file, "按旧模板合并，保留状态散文、自定义与独立项目补充")
-        L.uf_record(root, "template:main-memory", template_bytes)
-        L.uf_record(root, "merged:main-memory", L.memory_managed_text(merged).encode("utf-8"))
+        _record_main_memory(root, template_bytes, rendered, merged)
         return
     bk.save(target)
     L.write_text_lf(root / target, migrate.merge_custom(rendered, bodies))

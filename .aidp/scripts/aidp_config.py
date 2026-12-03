@@ -685,12 +685,48 @@ _FREEFORM_PATHS = frozenset((
     "cicd.github-actions", "cicd.gitlab-ci", "cicd.jenkins", "cicd.command", "cicd.auto_trigger_source", "notify.channels"))
 
 
+# 静态退休表：模板已删除、运行时也不再读取的配置键。不依赖旧模板快照，升级与告警共用这一份。
+#   path     键路径
+#   since    退役版本（该版本起模板不再提供）
+#   shipped  退役前模板随附的取值（YAML 写法，任一即视为「用户没改过」）
+#   comments 退役前模板随附、紧贴该键上方的注释行（`<HOME>` 代表运行根（升级时按各种运行根写法归一后比较）；逐行精确匹配才会随键一并删除）
+RETIRED_CONFIG_KEYS = (
+    {"path": ("deployment", "backup"), "since": "V1.2.4", "shipped": ("null", "~", ""),
+     "comments": (
+         "# 备份策略沿项目既有设置；null 不授权备份，也不假定当天零次。",
+         "# 接入字段与真实记录格式见 <HOME>/reference/部署操作约定.md。",
+         "# DB/完整冷备/迁移快照共用 record_file、max_per_day、timezone。",
+         "# commands 仅填既有 argv，skip_args 仅填现有部署脚本实际支持的参数。",
+         "# 可选 timeout_seconds：项目备份命令的超时秒数（缺省 3600）。")},
+)
+
+
+def retired_key_note(path, since):
+    return "配置键 %s 自 %s 起已退休：脚手架不再读取，值被忽略；确认不需要后可手动删除" % (path, since)
+
+
 def unknown_key_warnings(data):
-    """配置里模板没有的顶层 / 二级键 → 警告（拼错键名会被静默忽略，如 entry_gaurd）。只提示，不改、不拒绝。"""
+    """配置里模板没有的顶层 / 二级键 → 警告（拼错键名会被静默忽略，如 entry_gaurd）。只提示，不改、不拒绝。
+
+    已在静态退休表（`RETIRED_CONFIG_KEYS`）里的键不是拼错，按「已退休」如实说明，不给「是否想写 …」的误导建议。
+    """
     template = _parse(TEMPLATE) or {}
+    retired = {entry["path"]: entry["since"] for entry in RETIRED_CONFIG_KEYS}
     out = []
     for key in sorted(k for k in data if isinstance(k, str)):
         if key not in template and key not in _FREEFORM_PATHS:
+            sub_retired = sorted(p for p in retired if p[0] == key)
+            if sub_retired:
+                value = data.get(key)
+                present = [p for p in sub_retired if isinstance(value, dict) and p[1] in value]
+                for p in present:
+                    out.append(retired_key_note(".".join(p), retired[p]))
+                if isinstance(value, dict):
+                    for sub in sorted(k for k in value if isinstance(k, str) and (key, k) not in retired):
+                        out.append("%s.%s 不在配置模板内，已被忽略" % (key, sub))
+                elif not present:
+                    out.append("顶层键 %s 不在配置模板内，已被忽略" % key)
+                continue
             hint = difflib.get_close_matches(key, list(template), n=1)
             out.append("顶层键 %s 不在配置模板内，已被忽略%s" % (key, "（是否想写 %s？）" % hint[0] if hint else ""))
             continue
@@ -699,6 +735,9 @@ def unknown_key_warnings(data):
         for sub in sorted(k for k in data[key] if isinstance(k, str)):
             dotted = key + "." + sub
             if sub not in template[key] and dotted not in _FREEFORM_PATHS:
+                if (key, sub) in retired:
+                    out.append(retired_key_note(dotted, retired[(key, sub)]))
+                    continue
                 hint = difflib.get_close_matches(sub, list(template[key]), n=1)
                 out.append("%s 不在配置模板内，已被忽略%s" % (dotted, "（是否想写 %s.%s？）" % (key, hint[0]) if hint else ""))
     return out

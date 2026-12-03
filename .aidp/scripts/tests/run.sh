@@ -172,6 +172,7 @@ run "test_scaffold_lib.py（脚手架侧：脚手架库）" python3 skills/aidp-
 run "test_runtime_layout.py（脚手架侧：Agent 原生运行包渲染）" python3 skills/aidp-code-engineer/scripts/tests/test_runtime_layout.py
 run "test_installed_init_docs.py（脚手架侧：下发文档运行路径）" python3 skills/aidp-code-engineer/scripts/tests/test_installed_init_docs.py
 run "test_scaffold_modes.py（脚手架侧：init / migrate / upgrade 三模式）" python3 skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+run "test_upgrade_baseline_loss.py（脚手架侧：旧基线丢失时的升级——静态退役表与未改动主记忆不入队）" python3 skills/aidp-code-engineer/scripts/tests/test_upgrade_baseline_loss.py
 run "test_verify_guard_observability.py（脚手架侧：守卫编排可观测性与超时治理）" python3 skills/aidp-code-engineer/scripts/tests/test_verify_guard_observability.py
 run "test_bundle_skill_mask.py（脚手架侧：bundle SKILL 遮名往返）" python3 skills/aidp-code-engineer/scripts/tests/test_bundle_skill_mask.py
 run "test_sync_memory_md.py（脚手架侧：项目记忆文件同步）" python3 skills/aidp-code-engineer/scripts/tests/test_sync_memory_md.py

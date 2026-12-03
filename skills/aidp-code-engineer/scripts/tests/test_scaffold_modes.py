@@ -1120,11 +1120,16 @@ class ConfigRetirementTest(unittest.TestCase):
         with H.TempRepo() as root:
             config, previous = self.prepare_upgrade(root)
             previous.unlink()
+            # 不在静态退休表里的键没有任何来源可证明已退休：无旧基线时原样保留并提示。
+            config.write_bytes(config.read_bytes() + b"team_extra:\r\n  note: keep\r\n")
             before = config.read_bytes()
             result = S.run(root, self.options())
-            self.assertEqual(config.read_bytes(), before)
+            # 静态退休表里的 deployment.backup 即使没有旧基线也按确定性规则清理；其余字节一字不动。
+            self.assertEqual(config.read_bytes(), before.replace(b"  backup: null\r\n", b""))
             self.assertTrue(any("旧配置模板" in x and "退休" in x
-                                and "deployment.backup" in x for x in result["warnings"]))
+                                and "team_extra" in x for x in result["warnings"]))
+            self.assertFalse(any("旧配置模板" in x and "deployment.backup" in x for x in result["warnings"]),
+                             result["warnings"])
 
     def test_unsafe_structure_warns_with_full_retired_key_path(self):
         previous = "deployment:\n  nested:\n    backup: null\n"
@@ -1180,11 +1185,12 @@ class ConfigRetirementTest(unittest.TestCase):
         with H.TempRepo() as root:
             path = root / "memory/aidp-config.yaml"
             path.parent.mkdir()
-            path.write_text("deployment:\n  backup: null\ncustom_user:\n  keep: true\n")
+            # 用不在静态退休表里的键：没有可信旧模板就没有任何来源能证明它已退休，只能保留并提示。
+            path.write_text("legacy_section:\n  flag: null\ncustom_user:\n  keep: true\n")
             report = S.Report()
             S.sync_config(root, {}, report, S.Backup(root, report), previous_template=b"\xff")
-            self.assertIn("deployment:\n  backup: null\n", path.read_text())
-            self.assertTrue(any("deployment.backup" in warning for warning in report.warnings))
+            self.assertIn("legacy_section:\n  flag: null\n", path.read_text())
+            self.assertTrue(any("legacy_section.flag" in warning for warning in report.warnings))
             self.assertFalse(any("custom_user.keep" in warning for warning in report.warnings))
 
     def test_marker_changes_only_values_preserving_comments_and_line_endings(self):

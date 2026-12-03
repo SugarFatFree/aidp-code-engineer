@@ -168,7 +168,16 @@ def main():
         print(f"[FAIL] {len(res['findings'])} 处环境 / 账号已写进文件，但未归档到 {target}：")
         for f in res["findings"]:
             print(f"  · {f['file']}:{f['line']} {f['kind']} {f['key']}")
-        print("  处置：按约定 38 归档（`/sprint-selftest --capture`）；prod / UAT 存本机凭据文件；"
+        visibility = "public"
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import aidp_config
+            visibility = aidp_config.project_visibility(args.root)["effective"]
+        except Exception:                                   # noqa: BLE001 —— 读不到性质按最严的 public 提示
+            pass
+        prod = ("prod / UAT 也可写入权威文件（project.visibility=internal，须用户确认）" if visibility == "internal"
+                else "prod / UAT 存本机凭据文件")
+        print(f"  处置：按约定 38 归档（`/sprint-selftest --capture`）；{prod}；"
               "确属不该记的临时地址 → 行尾 `<!-- env-archive: ignore 理由 -->`")
     return 0 if res["passed"] else 1
 

@@ -31,6 +31,10 @@
                       ★ 按 `project.visibility`：public / 未选择 = ERROR；internal（团队内闭源，凭据允许带入
                       提交）= 降为 INFO 并标注「项目性质=内部」，引导层副本口令也须与源码一致
   5. 占位符残留        `__FILL_ME__` / 无默认值的 `${ENV}` → ERROR；`${ENV:默认值}` 放行（37.4-1）
+                      （补）部署 SQL（增量 + 全量）的 `__REPLACE…` / `REPLACE_WITH…` / `<…>` 尖括号占位与
+                      「RAISE_APPLICATION_ERROR 拒绝占位值」→ ERROR（37.3-10）；部署说明 / 「测试环境与账号」里的
+                      环境类尖括号占位（`<部署域名>` / `<BACKEND_URL>`）→ WARN；账号 / 令牌 / 租户 ID / 测试文件等
+                      第三方来源占位白名单放行
   6. ${a.b} 引用可解析  被引用键须在合并后的配置集中存在或自带默认值（37.4-8）
   7. 注释完备性        「无行内注释且上一行非注释」的配置行数须为 0
   8. 生效形态唯一       多形态中间件配置同时只能有一组生效（其余整段注释）
@@ -232,6 +236,25 @@ def yaml_sanity(text):
     return problems
 
 
+def split_inline_comment(raw):
+    """拆行内注释 → (代码部分, 注释文本或 None)。
+
+    ⛔ 不能用 `raw.split("#")[0]`：口令里常含 `#`（`"#S3cret"`、`user:ab#cd@host`），一刀切会把值截短，
+    后面的口令判据就看不到真实内容（漏检）。YAML / properties / nginx 的注释都要求 `#` 在行首或前面是空白，
+    引号内的 `#` 也不算注释起点。
+    """
+    quote = None
+    for i, ch in enumerate(raw):
+        if quote:
+            if ch == quote and raw[i - 1] != "\\":
+                quote = None
+        elif ch in "'\"" and (i == 0 or raw[i - 1].isspace() or raw[i - 1] in "=:[{,"):
+            quote = ch
+        elif ch == "#" and (i == 0 or raw[i - 1].isspace()):
+            return raw[:i], raw[i + 1:]
+    return raw, None
+
+
 # ── 4 / 5 / 6 共用判据（YAML 键行、非 YAML 行、增量 yaml 代码块三处同口径） ──────────
 
 PASSWORD_HINT = "密码类填虚构示例值，并在行内或上一行注释写明「示例值，非真实口令」"
@@ -239,7 +262,8 @@ PASSWORD_HINT = "密码类填虚构示例值，并在行内或上一行注释写
 
 def _declares_example(raw, prev):
     """行内注释或上一行注释声明了「示例值」。"""
-    if "#" in raw and EXAMPLE_DECL in raw.split("#", 1)[1]:
+    comment = split_inline_comment(raw)[1]
+    if comment is not None and EXAMPLE_DECL in comment:
         return True
     p = (prev or "").strip()
     return p.startswith(("#", "//", ";")) and EXAMPLE_DECL in p
@@ -342,7 +366,7 @@ def scan_entries(rep, label, text, known_keys=None, nginx=False):
             continue
         raw = lines[lineno - 1]
         prev = lines[lineno - 2] if lineno >= 2 else ""
-        bare = val.split("#")[0].strip()
+        bare = split_inline_comment(val)[0].strip()
         where = f"{label}:{lineno} `{path}`"
         for why in _password_findings(path.split(".")[-1], bare, raw, prev):
             _report_password(rep, where, why)
@@ -673,7 +697,7 @@ def check_configs(cfg_full, rep):
             raw = lines[lineno - 1]
 
             # 7. 注释完备性：既无行内注释、上一行也非注释（运行时部署编排文件豁免，见 RUNTIME_DEPLOY_RE）
-            has_inline = "#" in raw.split(":", 1)[-1]
+            has_inline = split_inline_comment(raw.split(":", 1)[-1])[1] is not None
             if val and not has_inline and not prev_was_comment and not is_runtime_deploy:
                 rep.warn("注释完备性",
                          f"{rel}:{lineno} `{path}` 裸配置项（无行内注释、上一行也非注释）—— "
@@ -725,7 +749,7 @@ def check_nonyaml_runtime_files(cfg_full, rep):
         except Exception:
             continue
         for i, raw in enumerate(lines, 1):
-            ln = raw.split("#")[0].strip()
+            ln = split_inline_comment(raw)[0].strip()
             if not ln:
                 continue
             if _yaml_only_unparsed and _KEYLINE_RE.match(ln):
@@ -747,7 +771,7 @@ def _leaf_map(text):
     for lineno, path, val, is_comment in parse_config_lines(text):
         if is_comment or not path or not val:
             continue
-        out[path] = (val.split("#")[0].strip().strip('"\''), lineno)
+        out[path] = (split_inline_comment(val)[0].strip().strip('"\''), lineno)
     return out
 
 
@@ -971,8 +995,9 @@ def check_increment_terseness(ver_dir, rep):
                 continue
             if in_code:
                 # 代码块内：取 # 之后的行内注释（整行注释也算，它同样承载"改了什么"）
-                if "#" in raw:
-                    cmt = raw.split("#", 1)[1].strip()
+                cmt = split_inline_comment(raw)[1]
+                if cmt is not None:
+                    cmt = cmt.strip()
                     if len(cmt) > 20:
                         long_cmts.append((i, cmt))
             else:
@@ -1049,6 +1074,91 @@ def check_ddl_comment_verified(root, ver_dir, version, rep):
                 "**实际状态**，把结果留在 baseline 的 deployment_sql_checks；脚本里写了 COMMENT 不算）")
 
 
+# ── 5（补）占位残留（SQL + 部署 / 自测文档，约定 37.3-10 / 37.4-7 / 38）──────────────────
+# 自有系统的值（园区 ID、地址、端口、桶名…）写基线环境真实值；部署 SQL 不得要求部署前手改。
+# SQL：`__REPLACE_…__` / `REPLACE_WITH_…` / `<…>` 尖括号占位 / 「RAISE_APPLICATION_ERROR 拒绝占位值」→ ERROR。
+# 文档（部署说明、「测试环境与账号」）：环境类尖括号占位（`<部署域名>` / `<BACKEND_URL>`）→ WARN；
+# 第三方 / 个人来源的占位（账号、令牌、租户 ID、测试文件、获取方式）是合规写法，白名单放行。
+SQL_PLACEHOLDER_RES = (
+    (re.compile(r"__[A-Za-z0-9_]*REPLACE[A-Za-z0-9_]*__?", re.I), "`__REPLACE…` 占位"),
+    (re.compile(r"\bREPLACE[_-]WITH[_-]\w*|\b(?:REPLACE|CHANGE)_ME\b", re.I), "`REPLACE_WITH…` 占位"),
+    (re.compile(r"(?<![\w)\]])<(?![=>\s])[^<>\n=()']{1,40}(?<!\s)>"), "`<…>` 尖括号占位"),
+)
+SQL_RAISE_RE = re.compile(r"\bRAISE_APPLICATION_ERROR\b|\bRAISE\s+EXCEPTION\b|\bSIGNAL\s+SQLSTATE\b", re.I)
+SQL_RAISE_NEAR_RE = re.compile(r"__\w*REPLACE\w*__?|REPLACE[_-]WITH|占位|请替换|未替换|未填写|<[^<>\n]{1,40}>", re.I)
+SQL_MANUAL_HINT_RE = re.compile(r"部署前[^\n]{0,6}(人工|手工|须|需|请)[^\n]{0,6}(填写|替换|修改|确认)|"
+                                r"(人工|手工)(填写|替换|修改)")
+DOC_ANGLE_RE = re.compile(r"(?<![\w)\]])<(?![=>\s!/])([^<>\n`|]{1,40}?)>")
+DOC_ENV_NAME_RE = re.compile(r"(域名|地址|URL|HOST|\bIP\b|端口|PORT|ENDPOINT|桶|BUCKET|入口|前端|后端|库名|数据库|"
+                             r"SCHEMA|NACOS|MINIO|REDIS|环境|CONTEXT|BASE)", re.I)
+THIRD_PARTY_NAME_RE = re.compile(r"(账号|用户名|口令|密码|令牌|token|租户|tenant|测试文件|文件|获取方式|account|"
+                                 r"user|passw|secret|api[-_]?key)", re.I)
+
+
+def _sql_code_lines(text):
+    """去掉 `--` 行注释与 `/* */` 块注释，保留行号。"""
+    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    return [(i, ln) for i, ln in enumerate((re.sub(r"--[^\n]*", "", ln) for ln in text.splitlines()), 1)]
+
+
+def check_placeholder_residue(root, ver_dir, version, rep):
+    """5（补）占位残留：部署 SQL（增量 + 全量）与部署说明 / 测试环境文档。"""
+    for track in ("增量", "全量"):
+        d = ver_dir / "sql" / track
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.sql")):
+            try:
+                text = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            rel = f"sql/{track}/{f.name}"
+            code = _sql_code_lines(text)
+            for pat, label in SQL_PLACEHOLDER_RES:
+                hits = [(i, m.group(0)) for i, ln in code for m in pat.finditer(ln)
+                        if not (label.startswith("`<") and THIRD_PARTY_NAME_RE.search(m.group(0)))]
+                if hits:
+                    rep.error("占位残留",
+                              f"{rel} 含 {label} × {len(hits)}（如第 {hits[0][0]} 行 `{hits[0][1]}`）—— 部署 SQL 不得要求部署前手改"
+                              f"（约定 37.3-10）：写基线环境真实值，或从配置表 / 配置中心读取，或由执行工具绑定变量")
+            lines = [ln for _i, ln in code]
+            for i, ln in code:
+                if SQL_RAISE_RE.search(ln):
+                    window = "\n".join(lines[max(0, i - 5):i + 4])
+                    if SQL_RAISE_NEAR_RE.search(window):
+                        rep.error("占位残留",
+                                  f"{rel}:{i} 疑似「占位值拒绝执行」校验（RAISE 邻近出现占位 / 请替换）—— 脚本与真实环境脱节，"
+                                  f"运维一跑就失败；改写成基线环境真实值或绑定变量（约定 37.3-10）")
+                        break
+            if SQL_MANUAL_HINT_RE.search("\n".join(ln for ln in text.splitlines() if ln.lstrip().startswith(("--", "/*", "*")))):
+                rep.warn("占位残留", f"{rel} 的注释写了「部署前人工填写 / 替换」—— 部署 SQL 不应要求手改，"
+                                    f"改为真实值 / 读配置 / 绑定变量（约定 37.3-10）")
+    docs = [ver_dir / "README.md"]
+    docs += sorted((ver_dir / "部署流程").rglob("*.md")) if (ver_dir / "部署流程").is_dir() else []
+    docs.append(root / "docs" / "testing" / version / "研发自测" / "01_测试环境与账号.md")
+    for doc in docs:
+        if not doc.is_file():
+            continue
+        try:
+            text = doc.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        found = []
+        for i, ln in enumerate(text.splitlines(), 1):
+            for m in DOC_ANGLE_RE.finditer(ln):
+                name = m.group(1)
+                if "://" in name or "@" in name or "=" in name or THIRD_PARTY_NAME_RE.search(name):
+                    continue
+                if DOC_ENV_NAME_RE.search(name):
+                    found.append((i, m.group(0)))
+        if found:
+            rel = doc.relative_to(root).as_posix()
+            rep.warn("占位残留",
+                     f"{rel} 含环境类尖括号占位 × {len(found)}（如第 {found[0][0]} 行 `{found[0][1]}`）—— 自有系统的入口 / 地址 / "
+                     f"端口等环境信息从部署基线配置读取并写真实值，推导值标注「推导值，未核实」（约定 37.4-7 / 38）；"
+                     f"账号、令牌、租户 ID、测试文件这类第三方来源占位可保留")
+
+
 def run(root, version):
     rep = Report()
     ver_dir = root / "docs" / "deployment" / version
@@ -1076,6 +1186,7 @@ def run(root, version):
     check_increment_terseness(ver_dir, rep)
     check_yaml_blocks_and_links(ver_dir, rep)
     check_ddl_comment_verified(root, ver_dir, version, rep)
+    check_placeholder_residue(root, ver_dir, version, rep)
     if not _HAS_YAML:
         rep.note("YAML 语法", "PyYAML 不可用，已降级为内置结构自检（Tab 缩进 / 同层重复键）——"
                               "严格语法校验建议在有 PyYAML 的环境补跑一次")

@@ -178,7 +178,7 @@ fi
 | 优先级 | 方式 | 路径 | 是否 gitignore | 适用场景 |
 |--------|------|------|---------------|---------|
 | **P1（推荐）** | 研发自测/ 配置 | `docs/testing/{version}/研发自测/` 目录「四、测试账号」 | **否**（随代码一起入库）| 开发测试环境，账号不涉及安全 |
-| P2（兼容） | credentials JSON | `memory/.sprint-autopilot-credentials.json` | 是（chmod 600）| 生产 / UAT 等敏感账号 |
+| P2（兼容） | credentials JSON | `memory/.sprint-autopilot-credentials.json` | 是（chmod 600）| 生产 / UAT 等敏感账号（`project.visibility=internal` 的项目也可直接写 P1，须用户确认）|
 
 > ★ 账号优先维护在 `研发自测/` 配置、敏感账号才用 credentials JSON 的总则见 Phase 0.0.5。
 

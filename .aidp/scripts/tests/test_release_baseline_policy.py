@@ -260,6 +260,88 @@ class UnattendedPendingChoiceTest(unittest.TestCase):
 REPO = SCRIPTS.parents[1]
 
 
+class HashInValueTest(unittest.TestCase):
+    """口令里的 `#` 不能被当成行内注释起点截断（原 split("#") 会漏检）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def check(self, **kw):
+        root = build_root(self.tmp.name, **kw)
+        return run_check(root, "V0.1.0")
+
+    def test_password_starting_with_hash_is_still_flagged(self):
+        out = self.check(app_yml='spring:\n  datasource:\n    # 数据库口令\n    password: "#S3cretReal"\n')
+        self.assertTrue(by(out, "errors", "密码明文"), out["errors"])
+
+    def test_userinfo_password_containing_hash_is_flagged_in_non_yaml(self):
+        out = self.check(extra_cfg={"app.properties": "spring.datasource.url=jdbc:dm://sa:ab#cd9@192.0.2.1:5236\n"})
+        self.assertTrue([m for m in by(out, "errors", "密码明文") if "app.properties" in m], out["errors"])
+
+    def test_real_inline_comments_are_still_stripped(self):
+        out = self.check(app_yml="spring:\n  datasource:\n    password: Example2026  # 示例值，非真实口令\n")
+        self.assertFalse(by(out, "errors", "密码明文"), out["errors"])
+        out = self.check(app_yml="app:\n  # 说明\n  mode: prod  # 注释里的 #号 不影响\n")
+        self.assertFalse(out["errors"], out["errors"])
+
+
+class PlaceholderResidueTest(unittest.TestCase):
+    """D4：部署 SQL 与部署 / 自测文档的占位残留。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = build_root(self.tmp.name, incremental={"V0.1.0": True})
+        self.ver = self.root / "docs/deployment/V0.1.0"
+
+    def sql(self, track, name, text):
+        (self.ver / "sql" / track / name).write_text(text, encoding="utf-8")
+
+    def errors(self):
+        return by(run_check(self.root, "V0.1.0"), "errors", "占位残留")
+
+    def test_replace_placeholder_and_refusal_check_are_errors_in_incremental_and_full(self):
+        text = ("DECLARE\n  v_park_id VARCHAR2(64) := '__REPLACE_WITH_CONFIRMED_PARK_ID__';\nBEGIN\n"
+                "  IF v_park_id LIKE '__REPLACE%' THEN\n    RAISE_APPLICATION_ERROR(-20001, '请先替换园区 ID');\n"
+                "  END IF;\nEND;\n/\n")
+        self.sql("增量", "02_init.sql", text)
+        self.sql("全量", "02_seed.sql", text)
+        msgs = self.errors()
+        self.assertTrue(any("sql/增量/02_init.sql" in m and "__REPLACE" in m for m in msgs), msgs)
+        self.assertTrue(any("sql/全量/02_seed.sql" in m and "占位值拒绝执行" in m for m in msgs), msgs)
+
+    def test_replace_with_and_angle_placeholders_are_errors_but_sql_operators_are_not(self):
+        self.sql("增量", "03_a.sql", "UPDATE T SET PARK = 'REPLACE_WITH_PARK' WHERE ID = 1;\n")
+        self.sql("增量", "04_b.sql", "INSERT INTO T (HOST) VALUES ('<部署域名>');\n")
+        self.sql("增量", "05_ok.sql", "SELECT * FROM T WHERE A<B AND C>D AND X <= 3 AND Y <> 4;\n"
+                                       "-- 注释里的 <占位> 与 __REPLACE_X__ 不算\nUPDATE T SET OWNER = '<测试账号>';\n")
+        msgs = self.errors()
+        self.assertTrue(any("03_a.sql" in m for m in msgs), msgs)
+        self.assertTrue(any("04_b.sql" in m for m in msgs), msgs)
+        self.assertFalse(any("05_ok.sql" in m for m in msgs), msgs)
+
+    def test_real_value_sql_has_no_residue_and_manual_fill_comment_warns(self):
+        self.sql("全量", "02_seed.sql", "INSERT INTO T_LOCK (PARK_ID) SELECT 'agtos-lingo-meeting' FROM DUAL;\n")
+        self.assertEqual(self.errors(), [])
+        self.sql("增量", "06_hint.sql", "-- 部署前人工填写 PARK_ID\nUPDATE T SET A = 1;\n")
+        out = run_check(self.root, "V0.1.0")
+        self.assertTrue([m for m in by(out, "warns", "占位残留") if "06_hint.sql" in m], out["warns"])
+
+    def test_env_angle_placeholders_in_docs_warn_while_third_party_ones_stay_allowed(self):
+        (self.ver / "README.md").write_text(
+            "# 部署\n\n全新部署走全量轨，升级走增量轨，两套绝不叠加执行。\n访问 http://<部署域名>/app 与 <BACKEND_URL>。\n",
+            encoding="utf-8")
+        doc = self.root / "docs/testing/V0.1.0/研发自测/01_测试环境与账号.md"
+        doc.parent.mkdir(parents=True)
+        doc.write_text("| 前端 | `<部署域名>` |\n| 账号 | `<测试账号用户名>` `<租户ID>` `<测试文件>` |\n", encoding="utf-8")
+        out = run_check(self.root, "V0.1.0")
+        warns = by(out, "warns", "占位残留")
+        self.assertTrue(any("README.md" in m for m in warns), warns)
+        self.assertTrue(any("01_测试环境与账号.md" in m and "× 1" in m for m in warns), warns)
+        self.assertFalse(any("<租户ID>" in m or "<测试文件>" in m or "<测试账号用户名>" in m for m in warns), warns)
+
+
 class SqlDialectIdempotencyTest(unittest.TestCase):
     """A4：建表幂等判据按 project.sql_dialect 可插拔。"""
 
@@ -385,6 +467,58 @@ class DeploymentRuleTextTest(unittest.TestCase):
         self.assertIn("visibility:", _text("memory/aidp-config.yaml"))
         self.assertNotIn("生产/UAT 凭据不明文入库；", _text(".aidp/AIDP-AGENTS.md"),
                          "下发记忆不得无条件宣布「凭据不入库」，须按项目性质表述")
+
+
+class SelftestEnvDocRuleTest(unittest.TestCase):
+    """D5：「测试环境与账号」类文档的生成规则 + 约定 38.5 的凭据分流随项目性质调整。"""
+
+    @classmethod
+    def setUpClass(cls):
+        rules = _text(".aidp/reference/约定细则-5.md")
+        cls.rules38 = _section(rules, "### 约定 38", "### 约定 41")
+        cls.tpl = _text(".aidp/flows/sprint-selftest/step-3-2.md")
+        cls.gen = _text(".aidp/flows/sprint-selftest/step-3-1.md")
+
+    def test_38_5_prod_uat_credentials_follow_project_visibility(self):
+        sec = _section(self.rules38, "#### 38.5", "#### 38.6")
+        for phrase in ("project.visibility", "public / 未选择", "internal", "也可明文写入该文件",
+                       "仍须用户显式确认", "memory/.sprint-autopilot-credentials.json", "不得回显"):
+            self.assertIn(phrase, sec)
+
+    def test_env_values_come_from_deployment_baseline_by_environment(self):
+        sec = _section(self.rules38, "#### 38.3", "#### 38.6")
+        for phrase in ("部署基线读取", "按环境", "推导值，未核实", "账号、令牌、租户 ID、测试用文件", "获取方式",
+                       "只指向来源，不重复"):
+            self.assertIn(phrase, sec)
+        for text in (self.tpl, self.gen):
+            self.assertIn("推导值，未核实", text)
+            self.assertIn("配置文件/全量", text)
+
+    def test_template_has_environment_column_and_no_duplicated_db_password(self):
+        self.assertIn("| 系统角色 | 系统名 | 环境 | 前端 URL | 后端 URL | 说明 |", self.tpl)
+        self.assertIn("见 <基线配置文件>#<键路径>", self.tpl)
+        self.assertIn("project.visibility", self.tpl)
+
+    def test_env_archive_hint_follows_visibility(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "memory").mkdir()
+        (root / "docs").mkdir()
+        (root / "docs/需求.md").write_text("测试库在 192.0.2.77:5236 账号 SYSDBA 密码 Abc12345\n", encoding="utf-8")
+        script = SCRIPTS / "check_env_archive.py"
+
+        def hint(visibility):
+            (root / "memory/aidp-config.yaml").write_text(
+                "project:\n  name: demo\n  visibility: %s\n" % visibility, encoding="utf-8")
+            cp = subprocess.run([sys.executable, str(script), "--root", str(root)], capture_output=True, text=True)
+            self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+            return cp.stdout
+
+        self.assertIn("存本机凭据文件", hint("public"))
+        internal = hint("internal")
+        self.assertIn("也可写入权威文件", internal)
+        self.assertNotIn("存本机凭据文件", internal)
 
 
 if __name__ == "__main__":

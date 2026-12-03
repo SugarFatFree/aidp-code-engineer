@@ -215,8 +215,9 @@ PENDING_FILE=$(ls "$TEST_DIR"/99_待澄清问题清单.md 2>/dev/null | wc -l)
 1. **定版本**：第 1 位参数 > `AGENTS.md`「当前状态 → 当前版本」。
 2. **解析待归档项**：从用户本轮消息（或显式传入的文本）中识别环境 URL / 账号密码 / DB 连接，按细则 38.2 的
    触发与排除清单过滤（第三方公共地址、代码里已有的配置、用户说"别记"的一律不收）。
-3. **敏感分流**（细则 38.5）：dev/test/研究/演示 → 明文写入配置文件；**prod / UAT → 不写入**，改存
-   `memory/.sprint-autopilot-credentials.json`（chmod 600 + `.gitignore`）且**须用户显式确认**，配置文件里只留指针。
+3. **敏感分流**（细则 38.5）：dev/test/研究/演示 → 明文写入配置文件；**prod / UAT** 按 `project.visibility`：public / 未选择 →
+   **不写入**，改存 `memory/.sprint-autopilot-credentials.json`（chmod 600 + `.gitignore`）且**须用户显式确认**，配置文件里只留指针；
+   internal → 也可明文写入配置文件（同样须用户显式确认）。
    判不准环境 → 按 prod 从严 + 问用户。
 4. **落库**：写 `docs/testing/{version}/研发自测/01_测试环境与账号.md` 对应段（三/四/五），
    文件不存在则按 Step 3 模板建骨架再填；同步 `01_研发自测方案.md` §3 已有表格的数据行（该文件不存在则**不造**，

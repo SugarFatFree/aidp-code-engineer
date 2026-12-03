@@ -50,7 +50,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-tes
 **VCS 能力分流**：从 `python3 {{AIDP_HOME}}/scripts/vcs.py mode` 读取 `vcs_mode=git|none`，用 `python3 {{AIDP_HOME}}/scripts/vcs.py user` 取得 `{user}`；向 `code-verification-loop` 验收子 Agent 透传模式。`vcs_mode=none` 时继续本地用例、代码静态检查与验收，Git-only diff/commit/push/CICD 检查逐项记 `unsupported:vcs-disabled`（不是 passed，也不折算为全绿）；不能用 Git 差异判定测试范围时以 Sprint 计划与 `activeContext.md` 的本地文件清单为依据。Git 模式保持原有验收语义。
 
 按 `docs/init/06_版本与用户目录约定.md`：
-1. **{version}** ← 项目记忆文件（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取：`AGENTS.md`，只用 Claude Code 时为 `CLAUDE.md`）「当前状态.当前版本」
+1. **{version}** ← 项目记忆文件（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取：`AGENTS.md`）「当前状态.当前版本」
 2. **{user}** ← `python3 {{AIDP_HOME}}/scripts/vcs.py user`（唯一解析实现：显式 → 本地 Git 身份 → `AIDP_USER` → OS 用户；⛔ 别自己拼 `git config user.name`，无 Git 项目上会解析出另一个身份）
 3. **{NNN}** ← 仅冻结 execution context 中明确绑定的 Sprint；activeContext 只校验同一身份，不作为取号来源
 

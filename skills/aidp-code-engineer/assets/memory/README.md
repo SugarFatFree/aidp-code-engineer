@@ -86,7 +86,7 @@ memory/
 
 ```
 先定执行身份（light / formal）。每次读：
-  1. AGENTS.md（Claude Code 下为 CLAUDE.md） → 项目概况和当前状态
+  1. AGENTS.md → 项目概况和当前状态
 仅 formal Sprint 读（light 只读本任务相关，不认领 Sprint）：
   2. memory/{version}/{user}/activeContext.md     → 当前 Sprint 状态
   3. memory/{version}/{user}/progress.md          → 该视角下的进度

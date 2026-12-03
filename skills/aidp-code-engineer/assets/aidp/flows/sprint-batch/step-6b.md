@@ -8,7 +8,7 @@
 
 #### Step 6.4 baseline 预写 + 调用 `/sprint-aiauto-test --once`
 
-> 📎 **入口判据（对齐项目记忆文件 `AGENTS.md`（Claude Code 下为 `CLAUDE.md`）「AI 测试入口前置规则」；★ "属不属 autopilot 体系"这一判据以本文件为准，`/sprint-test` 与上述同名段的表述随之）**：调用前先查 ① baseline `memory/.sprint-autopilot-baseline.json` 里本 `{version}` 是否属 **autopilot 体系**——判据 = `current_build` 存在，**或** `versions.{version}` 存在**且** `versions.{version}.source != "sprint-batch"` ② 本 build **AI执行报告**是否存在。
+> 📎 **入口判据（对齐项目记忆文件 `AGENTS.md`「AI 测试入口前置规则」；★ "属不属 autopilot 体系"这一判据以本文件为准，`/sprint-test` 与上述同名段的表述随之）**：调用前先查 ① baseline `memory/.sprint-autopilot-baseline.json` 里本 `{version}` 是否属 **autopilot 体系**——判据 = `current_build` 存在，**或** `versions.{version}` 存在**且** `versions.{version}.source != "sprint-batch"` ② 本 build **AI执行报告**是否存在。
 > - ⛔ **`versions.{version}.source == "sprint-batch"` 一律不算 autopilot 体系**：那条记录正是下方第 1 步本 Step 自己预写的，把它算进判据会让**首跑之后的每一次重跑**（bugfix 后回归 / 首跑失败重跑）都被弹回 autopilot，与预写时 `source` 标记的用意（"本 build 由 sprint-batch 直测、不弹回"）正相反。
 > - **autopilot 编排链恒带 `--skip-aiauto-test`**（`sprint-autopilot/phase-3-5b.md` 列为必传 flag），故链内调起时本 Step 在 **6.0 跳过条件**处即整段跳过、走不到这里；（余下理据见同目录 `rationale.md`）
 > - **链外直接跑 `/sprint-batch`**（用户手动执行）且 **属 autopilot 体系（按①判据）+ 本 build AI执行报告缺失** → **改走 `/sprint-autopilot --skip-dev [--unattended]`**（⛔ 按 `/sprint-batch` 自身是否无人值守**条件透传**——不传则 autopilot 派生 `LOOP_UNATTENDED=0`，在交互门无人可答处挂死）产出 AI执行报告，由它委派浏览器实测；本 Step 6 记报告"已交 autopilot test-only 入口"后收口，不直调 `/sprint-aiauto-test`。

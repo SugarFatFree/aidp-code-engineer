@@ -10,7 +10,7 @@ formal 按需读取本索引；light 由 `{{AIDP_HOME}}/reference/light-entry.md
 - **单一信源 = `{{AIDP_HOME}}/`**：命令、角色、规则、流程、脚本、hook、模板、SKILL、插件在此维护并入库。`agent_sync.py` 生成其他 Agent 的装配副本、指针入口和配置，生成物不手改，是否忽略以根 `.gitignore` 托管块为准；不能把运行真源一并忽略。具体目录所有权见 `{{AIDP_HOME}}/reference/agent-tools.md`，clone 后运行 `python3 {{AIDP_HOME}}/scripts/agent_sync.py` 恢复适配入口。
 - **命令与 SKILL 分离**：AIDP 命令只放 `各 Agent 的运行根/commands/`，公共 SKILL 只放 `各 Agent 的运行根/skills/`，插件只放 `各 Agent 的运行根/plugins/`。Claude Code 使用 `.claude/commands/<命令>.md`（`/<命令>`）；Codex 使用官方发现根 `.codex/skills/aidp/<命令>/SKILL.md`（`$<命令>`，只允许用户显式调用；该文件是**指针入口**，权威正文仍在 `各 Agent 的运行根/commands/<命令>.md`，执行第一动作即 Read 它）；DeepSeek Harness 使用 `.dsh/commands/<命令>.md`（`/<命令>`）。Codex 与 DeepSeek Harness 共用 `.agents/skills/` 中的公共 SKILL，命令参数均保持 `$ARGUMENTS` 语义。Codex 命令正文遇到明确的 `/foo args` 串联时，确定性读取 `各 Agent 的运行根/commands/foo.md`，把 `args` 原样作为子命令 `$ARGUMENTS` 在当前执行链内联执行；文件不存在或无法唯一映射时 fail closed。<!-- runtime-path-ignore: 适配位对照，必须逐字写出各 Agent 的目录 -->
 - **当前 Agent 判定**：`python3 各 Agent 的运行根/scripts/agent_env.py detect`——`AIDP_AGENT` 环境变量优先，其次项目根存在 `.codex/` → Codex、`.dsh/` → DeepSeek Harness、`.claude/` → Claude Code（可并存）。  <!-- runtime-path-ignore: 指 Agent 自身目录这一概念，非运行契约路径，两包均保持原样 -->
-- **项目记忆文件**：只用 Claude Code 时为 `CLAUDE.md`；Codex / DeepSeek Harness 为 `AGENTS.md`；并存时正文在 `AGENTS.md`、`CLAUDE.md` 仅一行 `@AGENTS.md`。脚本一律经 `agent_env.py memory-file` 取路径。
+- **项目记忆文件**：正文恒在 `AGENTS.md`，`CLAUDE.md` 恒为一行 `@AGENTS.md` 薄壳，与启用哪些 Agent 无关。脚本一律经 `agent_env.py memory-file` 取路径。
 - **工具名**：文档以 Claude Code 工具名书写（`AskUserQuestion` / `Agent` / `Skill` / `TodoWrite` / `/loop` 等），在其他 Agent 下按 **`{{AIDP_HOME}}/reference/agent-tools.md`** 换成等价能力，语义不变。
 
 ---

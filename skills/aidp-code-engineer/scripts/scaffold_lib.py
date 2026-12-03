@@ -491,12 +491,11 @@ def memory_bodies(root: Path) -> dict:
 
 
 def memory_target(root: Path, agents) -> str:
-    """正文应落的文件：只有 Claude Code → CLAUDE.md（若 AGENTS.md 已有正文则仍用 AGENTS.md）；否则 AGENTS.md。"""
-    if list(agents) == ["claude"]:
-        bodies = memory_bodies(root)
-        if "AGENTS.md" in bodies and "CLAUDE.md" not in bodies:
-            return "AGENTS.md"
-        return "CLAUDE.md"
+    """正文应落的文件：无论启用哪些 Agent，恒为 `AGENTS.md`；`CLAUDE.md` 恒为 `@AGENTS.md` 薄壳。
+
+    参数 `root` / `agents` 仅为调用方签名兼容：落点与 Agent 组合、已有正文位置都无关，
+    旧项目正文在 CLAUDE.md 时由 `scaffold.sync_memory_file` 迁入，而不是靠落点判定回避迁移。
+    """
     return "AGENTS.md"
 
 

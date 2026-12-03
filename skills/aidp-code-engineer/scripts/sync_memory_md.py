@@ -10,8 +10,8 @@
 | `.aidp/AIDP-AGENTS.md` | 下游项目（占位 `{{project}}` `{{version}}` `{{user}}` `{{date}}`） | ✅ 经本脚本进脚手架 bundle |
 
 本脚本只做结构校验 + 原样复制（任一必需锚点缺失即报错退出，防止源文件改坏后静默下发残缺正文）。
-脚手架 init / migrate 渲染该模板后写入下游项目记忆文件（只有 Claude Code → `CLAUDE.md`；
-否则 `AGENTS.md`，并存时 `CLAUDE.md` 为 `@AGENTS.md` 薄壳，由 `.aidp/scripts/agent_sync.py` 装配）。
+脚手架 init / migrate 渲染该模板后写入下游项目记忆文件（形态统一：无论启用哪些 Agent，正文恒在
+`AGENTS.md`，`CLAUDE.md` 恒为 `@AGENTS.md` 薄壳，由 `.aidp/scripts/agent_sync.py` 装配）。
 
 用法（在模板项目任意目录）：
     python3 skills/aidp-code-engineer/scripts/sync_memory_md.py            # 写入

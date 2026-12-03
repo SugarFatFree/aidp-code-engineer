@@ -353,27 +353,28 @@ def check_template_memory(root: Path, r: VerifyResult):
 
 
 def check_memory_file(root: Path, r: VerifyResult):
+    """记忆文件形态（与 Agent 组合无关）：正文恒在 AGENTS.md，CLAUDE.md 若存在恒为一行 `@AGENTS.md` 薄壳。"""
     env = _agent_env(root)
     if env is None:
         r.warn("无法经 agent_env.py 解析项目记忆文件，跳过记忆文件形态检查")
         return
     agents, mf = env.get("agents") or [], env.get("memory_file")
     bodies = L.memory_bodies(root)
-    body_path = root / mf
-    text = L.read_text(body_path)
+    text = L.read_text(root / mf)
     if not text.strip():
         r.error(f"项目记忆文件 {mf} 缺失或为空（Agent：{','.join(agents)}）")
         return
     if L.is_shell(text):
         r.error(f"{mf} 只是 @AGENTS.md 薄壳但 AGENTS.md 无正文")
         return
-    if agents != ["claude"] and "AGENTS.md" not in bodies:
-        r.error(f"已启用 {','.join(a for a in agents if a != 'claude')}：正文必须在 AGENTS.md")
-    if "claude" in agents and "AGENTS.md" in bodies:
-        c = L.read_text(root / "CLAUDE.md")
-        if not L.is_shell(c):
-            r.error("AGENTS.md 与 CLAUDE.md 同时承载正文（两份正文会漂移）；CLAUDE.md 应为一行 `@AGENTS.md` 薄壳"
-                    f" → 跑 `python3 {_home_rel(root)}/scripts/agent_sync.py`")
+    fix = f"跑 `python3 {_home_rel(root)}/scripts/agent_sync.py`（或 `aidp-code-engineer upgrade`，后者含备份与内容合并）"
+    if "AGENTS.md" not in bodies:
+        r.error(f"项目记忆正文必须在 AGENTS.md（当前只在 {'、'.join(bodies) or mf}，旧形态）→ {fix}")
+    elif "CLAUDE.md" in bodies:
+        r.error("AGENTS.md 与 CLAUDE.md 同时承载正文（两份正文会漂移）；CLAUDE.md 应为一行 `@AGENTS.md` 薄壳"
+                f" → {fix}")
+    elif not L.is_shell(L.read_text(root / "CLAUDE.md")):
+        r.warn(f"CLAUDE.md 缺失或不是一行 `@AGENTS.md` 薄壳（Claude Code 经它读取 AGENTS.md 正文）→ {fix}")
     for heading in ("## 当前状态", "核心约定"):
         if heading not in text:
             r.error(f"{mf} 缺少必需区域「{heading.strip('# ')}」")

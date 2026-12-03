@@ -1202,18 +1202,66 @@ def sync_root_files(root: Path, ctx: dict, agents, rep: Report, bk: "Backup"):
 
 def sync_memory_file(root: Path, agents, ctx: dict, decision: str, was_aidp: bool, rep: Report, bk: "Backup",
                      previous_template=None):
-    tpl_path = L.SKILL_DIR / L.MEMORY_TPL_REL
-    rendered = L.render(tpl_path.read_text(encoding="utf-8"), ctx)
+    """项目记忆正文恒落 `AGENTS.md`，`CLAUDE.md` 恒为一行 `@AGENTS.md` 薄壳（与 Agent 组合无关）。
+
+    旧项目三种形态在此统一（含同版本 fill）：只有 CLAUDE.md 正文 → 迁入 AGENTS.md；只有 AGENTS.md 正文 → 保持，
+    CLAUDE.md 非薄壳的另有内容并入「项目自定义」段；两份并存且不同 → AIDP 形态那份为主（都是 AIDP 形态或都不是时
+    以 AGENTS.md 为主），另一份的非重复内容并入「项目自定义」段并入语义改写队列。覆盖前一律走 Backup 备份。
+    """
     home = runtime_home_for(agents)
-    rendered = rendered.replace("{{AIDP_HOME}}", home)
     installed_template = root / home / "skills" / L.SKILL_NAME / L.MEMORY_TPL_REL
-    bodies = _check_memory_bodies(root, allow_custom_merge=True)
-    target = "AGENTS.md" if "AGENTS.md" in bodies else L.memory_target(root, agents)
+    bodies = _check_memory_bodies(root)
     if len(bodies) == 2 and bodies["AGENTS.md"] == bodies["CLAUDE.md"]:
         # 相同正文可安全归一；否则主正文升级后会与遗留副本产生假冲突。
         bk.save("CLAUDE.md")
         L.write_text_lf(root / "CLAUDE.md", agent_adapter.SHELL_BODY)
         rep.act("update", "CLAUDE.md", "相同正文归一为 AGENTS.md 导入薄壳")
+        del bodies["CLAUDE.md"]
+    folds = []
+    if len(bodies) == 2 and any(L.looks_like_aidp_body(b) for b in bodies.values()):
+        # 至少一份是 AIDP 形态：它作主正文，另一份非重复内容稍后并入「项目自定义」段。
+        primary = "CLAUDE.md" if (L.looks_like_aidp_body(bodies["CLAUDE.md"])
+                                  and not L.looks_like_aidp_body(bodies["AGENTS.md"])) else "AGENTS.md"
+        other = "AGENTS.md" if primary == "CLAUDE.md" else "CLAUDE.md"
+        folds.append((other, bodies[other]))
+        bodies = {primary: bodies[primary]}
+    _sync_main_memory(root, agents, ctx, decision, was_aidp, rep, bk, previous_template, bodies)
+    if folds:
+        _fold_other_memory(root, rep, bk, folds, installed_template)
+
+
+def _fold_other_memory(root: Path, rep: Report, bk: "Backup", folds: list, installed_template: Path):
+    """另一份记忆文件的非重复内容并入 AGENTS.md「项目自定义」段；CLAUDE.md 最终为薄壳。幂等：已含的行不重复追加。"""
+    target = root / "AGENTS.md"
+    text = original = L.read_text(target)
+    merged_from = []
+    for name, body in folds:
+        text, changed = migrate.merge_other_into_custom(text, name, body)
+        if changed:
+            merged_from.append(name)
+    if text != original:
+        bk.save("AGENTS.md")
+        L.write_text_lf(target, text)
+        rep.act("merge", "AGENTS.md", "另一份记忆文件的非重复内容并入「项目自定义」段：" + "、".join(merged_from))
+        if L.enqueue(root, "AGENTS.md", installed_template):
+            rep.act("queue", "AGENTS.md", "复核「项目自定义」段：去重、与 AIDP 约定冲突项交用户裁决")
+    for name, _body in folds:
+        if name == "CLAUDE.md":
+            bk.save("CLAUDE.md")
+            L.write_text_lf(root / "CLAUDE.md", agent_adapter.SHELL_BODY)
+            rep.act("update", "CLAUDE.md", "已并入 AGENTS.md，转换导入薄壳")
+        elif not merged_from:
+            rep.note("原 AGENTS.md 的内容已被 CLAUDE.md 主正文包含，未重复并入")
+
+
+def _sync_main_memory(root: Path, agents, ctx: dict, decision: str, was_aidp: bool, rep: Report, bk: "Backup",
+                      previous_template, bodies: dict):
+    tpl_path = L.SKILL_DIR / L.MEMORY_TPL_REL
+    rendered = L.render(tpl_path.read_text(encoding="utf-8"), ctx)
+    home = runtime_home_for(agents)
+    rendered = rendered.replace("{{AIDP_HOME}}", home)
+    installed_template = root / home / "skills" / L.SKILL_NAME / L.MEMORY_TPL_REL
+    target = L.memory_target(root, agents)
     if not bodies:
         L.write_text_lf(root / target, rendered)
         rep.act("create", target, "项目记忆文件")
@@ -1223,13 +1271,8 @@ def sync_memory_file(root: Path, agents, ctx: dict, decision: str, was_aidp: boo
     body_file = target if target in bodies else next(iter(bodies))
     is_aidp = L.looks_like_aidp_body(bodies[body_file])
     if is_aidp:
-        if was_aidp and decision != "overwrite":
-            recorded = L._uf_load(root).get("template:main-memory")
-            if recorded and recorded != L.sha256(tpl_path.read_bytes()):
-                rep.warn("同版本 fill 不刷新记忆正文，而脚手架模板正文自上次合并后已变更：要拿到新规则请加 --force"
-                         "（受管部分三方合并，保留「项目自定义」段与状态值）；`verify.py` 也会提示")
-            return
-        # 先确定最终正文位，避免后续 agent_sync 把待办目标变为薄壳、误判为已改写。
+        # 先确定最终正文位（含同版本 fill：旧项目正文在 CLAUDE.md 时也要迁入 AGENTS.md），
+        # 避免后续 agent_sync 把待办目标变为薄壳、误判为已改写。
         source_file = body_file
         if body_file != target:
             bk.save(target)
@@ -1252,6 +1295,12 @@ def sync_memory_file(root: Path, agents, ctx: dict, decision: str, was_aidp: boo
             updated.append("\t".join(parts))
         if updated != entries:
             L.write_text_lf(root / L.REWRITE_QUEUE_FILE, L.QUEUE_HEADER + "\n".join(updated) + "\n")
+        if was_aidp and decision != "overwrite":
+            recorded = L._uf_load(root).get("template:main-memory")
+            if recorded and recorded != L.sha256(tpl_path.read_bytes()):
+                rep.warn("同版本 fill 不刷新记忆正文，而脚手架模板正文自上次合并后已变更：要拿到新规则请加 --force"
+                         "（受管部分三方合并，保留「项目自定义」段与状态值）；`verify.py` 也会提示")
+            return
         # 待改写目标不能被重复升级自动改动，否则 sha256 变化会伪装成已完成语义改写。
         if any(L.parse_queue_entry(e)["target"] == body_file for e in updated):
             rep.note(f"{body_file} 已在语义改写队列，保持正文与入队证据")
@@ -2215,15 +2264,14 @@ def native_recovery_evidence(root: Path) -> list:
     return evidence
 
 
-def _check_memory_bodies(root: Path, allow_custom_merge=False):
+def _check_memory_bodies(root: Path):
+    """读取现有记忆正文（不可读文件拒绝覆盖）。
+
+    记忆文件形态已统一：两份不同正文并存不再拒绝，由 `sync_memory_file` 以 AIDP 形态那份为主、
+    另一份非重复内容并入「项目自定义」段（覆盖前备份）。
+    """
     try:
-        bodies = agent_adapter.memory_bodies(root)
-        # 只允许 migrate 对纯项目正文走已知的 merge_custom 路径。
-        # 任一正文含 AIDP 模板时，不能把整份旧模板冒充自定义内容附加。
-        if not (allow_custom_merge and bodies
-                and not any(L.looks_like_aidp_body(body) for body in bodies.values())):
-            agent_adapter.validate_memory_bodies(bodies)
-        return bodies
+        return agent_adapter.memory_bodies(root)
     except SystemExit as exc:
         raise ValueError(str(exc)) from exc
 
@@ -2241,7 +2289,7 @@ def _run_native(root: Path, a, mode: str, agents: list, agent_source: str,
     version = a.version or guess_version(root) or "V0.1.0"
     user = a.user or vcs.developer_identity(root)
     _preflight_native_project_paths(root, version, user)
-    _check_memory_bodies(root, allow_custom_merge=mode == "migrate")
+    _check_memory_bodies(root)
     source = _runtime_source()
     _preflight_native_entries(root, agents, source)
     _preflight_native_adapter(root, agents, source)

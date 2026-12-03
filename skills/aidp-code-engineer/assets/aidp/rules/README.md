@@ -74,4 +74,4 @@ paths:                    # 必填，glob 模式列表；应尽量具体、只�
 
 ## 维护边界（约定 16）
 
-本目录是**脚手架契约文件**，随 `aidp-code-engineer` 脚手架下发/升级同步——**下游项目不应直接手改**（改后无法回流、下次升级被覆盖）。需变更详规 → 改模板项目的 `{{AIDP_HOME}}/rules/` 本体 → 镜像进脚手架 bundle（rules **与重跑 `sync_memory_md.py` 无关**：不进 tpl 内联，由 `runtime_layout.py::render_runtime` 整包渲染下发）。下游若确需项目特化，改用**嵌套 `code/{子项目}/AGENTS.md`（Claude Code 下为 `CLAUDE.md`）** 承载项目专属规则（属项目保护范围、不被覆盖）。
+本目录是**脚手架契约文件**，随 `aidp-code-engineer` 脚手架下发/升级同步——**下游项目不应直接手改**（改后无法回流、下次升级被覆盖）。需变更详规 → 改模板项目的 `{{AIDP_HOME}}/rules/` 本体 → 镜像进脚手架 bundle（rules **与重跑 `sync_memory_md.py` 无关**：不进 tpl 内联，由 `runtime_layout.py::render_runtime` 整包渲染下发）。下游若确需项目特化，改用**嵌套 `code/{子项目}/AGENTS.md`** 承载项目专属规则（属项目保护范围、不被覆盖）。

@@ -392,7 +392,7 @@ AIDP 允许**中间过渡版本**（做完需求/设计/开发但不单独打 ta
 ## agent_env.py — 启用的 AI Agent 与项目记忆文件落点
 
 `detect_agents(root)`：`AIDP_AGENT` 环境变量（逗号分隔）> 根目录标记（`.codex/`→codex、`.dsh/`→dsh、`.claude/`→claude）> 缺省 `["claude"]`。  <!-- runtime-path-ignore: 指 Agent 自身目录这一概念，非运行契约路径，两包均保持原样 -->
-`memory_file(root)`：只有 claude → `CLAUDE.md`；否则 `AGENTS.md`；`AGENTS.md` 存在且 `CLAUDE.md` 仅为 `@AGENTS.md` 薄壳 → `AGENTS.md`。读写项目记忆文件的脚本一律经它取路径，⛔ 不自行拼文件名。
+`memory_file(root)`：恒为 `AGENTS.md`（与 Agent 组合无关）；仅未迁移的旧项目（`AGENTS.md` 无正文、`CLAUDE.md` 有非薄壳正文）兜底为 `CLAUDE.md`。读写项目记忆文件的脚本一律经它取路径，⛔ 不自行拼文件名。
 用法：`python3 {{AIDP_HOME}}/scripts/agent_env.py detect|memory-file [--root .]`（输出 JSON）；`--self-check` 自测。
 
 ## entry_gate.py — 入口协议门（改 `code/**` 前须已 resolve + 已读 branch-policy）
@@ -411,10 +411,10 @@ AIDP 允许**中间过渡版本**（做完需求/设计/开发但不单独打 ta
 
 ## agent_sync.py — `{{AIDP_HOME}}/` 单一信源 → 各 Agent 工具入口装配（确定性、幂等）
 
-按 `agent_env.py` 的检测结果生成 Claude Code（`.claude/skills|commands|plugins`、`.claude/settings.json`）、Codex（公共 `.agents/skills`、官方命令根 `.codex/skills/aidp`、插件 `.codex/skills`、`.codex/hooks.json` / `config.toml`）、DeepSeek Harness（公共与插件 `.agents/skills`、`.dsh/commands`、`.dsh/hooks.json` / `mcp.json`）入口；生成入口登记进根 `.gitignore` 托管块、不入库。Codex 命令 SKILL 是**指针入口、不内联正文**：前言声明「第一动作 = Read `{{AIDP_HOME}}/commands/<命令>.md`」，正文中串联的 `/foo args` 同法读取 `{{AIDP_HOME}}/commands/foo.md`，把 `args` 原样作为 `$ARGUMENTS` 执行，未知命令 fail closed。⛔ 别改回内联：命令正文只是骨架（真正的指令在 `flows/` 分片里按需读），内联会让「脚手架升了 commands/ 与分片、agent_sync 未重跑」时 Codex 执行旧骨架 / 读新分片，Step 编号对不上。入口默认是 managed-copy 副本；兼容的 `--mode link` 也归一为 managed-copy，不再生成符号链接。改规则永远改 `{{AIDP_HOME}}/` 后重跑。同时负责项目记忆文件形态（`CLAUDE.md` / `AGENTS.md` / `@AGENTS.md` 薄壳）切换，⛔ 绝不丢弃正文。适配层配置由本脚本生成，不进脚手架 bundle 镜像。
+按 `agent_env.py` 的检测结果生成 Claude Code（`.claude/skills|commands|plugins`、`.claude/settings.json`）、Codex（公共 `.agents/skills`、官方命令根 `.codex/skills/aidp`、插件 `.codex/skills`、`.codex/hooks.json` / `config.toml`）、DeepSeek Harness（公共与插件 `.agents/skills`、`.dsh/commands`、`.dsh/hooks.json` / `mcp.json`）入口；生成入口登记进根 `.gitignore` 托管块、不入库。Codex 命令 SKILL 是**指针入口、不内联正文**：前言声明「第一动作 = Read `{{AIDP_HOME}}/commands/<命令>.md`」，正文中串联的 `/foo args` 同法读取 `{{AIDP_HOME}}/commands/foo.md`，把 `args` 原样作为 `$ARGUMENTS` 执行，未知命令 fail closed。⛔ 别改回内联：命令正文只是骨架（真正的指令在 `flows/` 分片里按需读），内联会让「脚手架升了 commands/ 与分片、agent_sync 未重跑」时 Codex 执行旧骨架 / 读新分片，Step 编号对不上。入口默认是 managed-copy 副本；兼容的 `--mode link` 也归一为 managed-copy，不再生成符号链接。改规则永远改 `{{AIDP_HOME}}/` 后重跑。同时负责项目记忆文件形态统一（正文恒在 `AGENTS.md`、`CLAUDE.md` 恒为 `@AGENTS.md` 薄壳；旧项目只有 `CLAUDE.md` 正文时搬入 `AGENTS.md`），⛔ 绝不丢弃正文。适配层配置由本脚本生成，不进脚手架 bundle 镜像。
 Stop hook 之外幂等装配 PreToolUse hook（`hooks/pretool-guard.py`）：Claude Code 写 `.claude/settings.json` 的 `hooks.PreToolUse`（matcher `Bash|Edit|Write|MultiEdit|NotebookEdit`），Codex 写 `.codex/hooks.json`（matcher `Bash|shell|shell_command|exec_command|local_shell|apply_patch|Edit|Write`）；DeepSeek Harness 的 PreToolUse 契约未证实，不写入，只在输出 `notes` 说明。只识别并替换自己托管的命令，用户已有 PreToolUse 组原样保留。
 hook 命令的解释器由 shell 运行时选择（`"$(command -v python3 || command -v python)"` 开头，设备只有 `python` 也能执行）；旧的写死 `python3` 写法被识别为托管并原地改写，不重复挂载。另装配 UserPromptSubmit hook（`hooks/request-id-inject.py`，每条用户消息签发消息级 `request_id`）：Claude Code 写 `hooks.UserPromptSubmit`，Codex 同写 `.codex/hooks.json`，DeepSeek Harness 契约未证实不写入、只在 `notes` 说明；见 `{{AIDP_HOME}}/hooks/README.md`。
-正文保护：`AGENTS.md` 与 `CLAUDE.md` 同时存在不同正文时，普通同步与 `--check` 均报冲突并保留两文件；请先合并独有规则，再将 `CLAUDE.md` 改为 `@AGENTS.md` 薄壳。相同正文及合法导入薄壳正常同步。脚手架 migrate 只有在本次已把纯项目正文逐来源合并进「项目自定义」段后，才安全转换薄壳；不会自动附加整份旧 AIDP 模板来消除冲突。
+正文保护：`AGENTS.md` 与 `CLAUDE.md` 同时存在不同正文时，本脚本的普通同步与 `--check` 均报冲突并保留两文件（不自行合并）；合并由脚手架 `upgrade` / `migrate` 完成——AIDP 形态那份为主，另一份非重复内容先备份再并入「项目自定义」段，随后 `CLAUDE.md` 转为薄壳。相同正文及合法导入薄壳正常同步。
 用法：`python3 {{AIDP_HOME}}/scripts/agent_sync.py [--agents claude,codex,dsh] [--mode copy] [--check] [--human]`；`--self-check` 自测。退出码：`0`=已一致/已写入；`1`=`--check` 发现漂移；`2`=参数、环境或用户自有目标冲突。
 
 ## agent_loop.sh — 非交互唤起 AIDP 命令
@@ -476,7 +476,7 @@ autopilot 现有熔断（`dev_fail_streak` / `probe_fail_streak` / `test_loop_mi
 ## check_convention_dup.py — 核心约定「主行双写」护栏（确定性）
 
 核心约定二分落点的守卫：**决策要点主行**只许在**主行文件**（`reference/core-conventions.md`，唯一权威；旧安装回退到项目记忆文件的「核心约定」段），`{{AIDP_HOME}}/reference/约定细则-N.md` 只放该条的**子项 / Why / 示例**。分片一旦原样复制主行就形成双写——两处各自演进悄悄漂移、"见约定 N"以哪份为准全靠猜（典型：同一约定两处文本已不同）。脚本从主行取**首句探针**（切到首个句末标点、不足 40 字符则续取），与各细则分片**归一化**（去 `*`、折叠空白）后子串匹配；`### 约定 N — …` 小节标题行**排除**在扫描面外（标题是分片的自解释锚点、取自主行粗体标题，属保留项）。
-★ **主行文件按形态探测**：先取运行根的 `reference/core-conventions.md`；旧安装才回退到「核心约定」正文所在的项目记忆文件（`AGENTS.md`，Claude Code 单独使用时为 `CLAUDE.md`；`CLAUDE.md` 仅为 `@AGENTS.md` 薄壳时取 `AGENTS.md`）。写死单一文件名会让另一形态的项目 **100% SKIP、exit 0**——那是假通过而非不适用。
+★ **主行文件按形态探测**：先取运行根的 `reference/core-conventions.md`；旧安装才回退到「核心约定」正文所在的项目记忆文件（`AGENTS.md`；未迁移的旧项目只有 `CLAUDE.md` 正文时回落 `CLAUDE.md`）。写死单一文件名会让另一形态的项目 **100% SKIP、exit 0**——那是假通过而非不适用。
 另报**主行超长**（> 600 字符，JSON `overlong[]`，WARN、不进退出码）：主行只留决策要点 + 详规指针，Why / 实证 / 回检细节放细则分片或 `rules/*.md`。
 用法：`python3 {{AIDP_HOME}}/scripts/check_convention_dup.py [--root <仓库根>] [--json]`。退出码：`0`=无重复（或不适用）/ `1`=检出重复 / `2`=用法或读取错误。JSON 带 `skip_kind` 区分跳过原因（`not-aidp` / `no-conventions` / `no-detail-fragments`）。
 **执行链入口** = `verify.py::check_convention_main_line_dup`（三模式末尾 + `aidp-compliance` Agent 都会跑到）；`no-conventions` 报 WARN、其余跳过报 INFO 并说明原因。

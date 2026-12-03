@@ -5,7 +5,7 @@
 覆盖：
   · agent_env：AIDP_AGENT > 标记目录 > 默认；别名归一；memory-file 判定（薄壳识别）；CLI detect / memory-file / --self-check
   · agent_sync：Claude Code / Codex / DeepSeek Harness 三种入口装配（SKILL 目录、命令入口 / 包装 SKILL、Stop hook）
-  · 记忆文件搬迁：仅 Claude → CLAUDE.md 正文；并存 → 正文进 AGENTS.md、CLAUDE.md 成 @AGENTS.md 薄壳；⛔ 不丢正文
+  · 记忆文件形态统一：无论哪些 Agent，正文恒在 AGENTS.md、CLAUDE.md 恒为 @AGENTS.md 薄壳（含仅 Claude）；旧形态正文搬迁 ⛔ 不丢
   · 幂等（二次运行零动作）、--check 漂移 exit 1 且不写盘、源删除后清理自生成入口但不碰用户自有 SKILL
   · managed-copy、未知 Agent / 无运行包 → exit 2、非法 hooks JSON 拒绝覆盖、--self-check
 
@@ -155,7 +155,7 @@ def test_agent_env():
     root = _mkrepo(claude_md=None)
     try:
         check("无标记 → 默认 claude", AE.detect_agents_detail(str(root)) == {"agents": ["claude"], "source": "default"})
-        check("仅 claude → CLAUDE.md", AE.memory_file(str(root)) == "CLAUDE.md")
+        check("仅 claude、无任何记忆文件 → AGENTS.md（形态统一，与 Agent 组合无关）", AE.memory_file(str(root)) == "AGENTS.md")
         (root / ".claude").mkdir()
         check("仅 .claude/ → claude / markers", AE.detect_agents_detail(str(root)) == {"agents": ["claude"], "source": "markers"})
         (root / ".dsh").mkdir()
@@ -165,7 +165,7 @@ def test_agent_env():
         os.environ["AIDP_AGENT"] = "claude"
         try:
             check("AIDP_AGENT 优先于标记", AE.detect_agents_detail(str(root)) == {"agents": ["claude"], "source": "env"})
-            check("AIDP_AGENT=claude → CLAUDE.md", AE.memory_file(str(root)) == "CLAUDE.md")
+            check("AIDP_AGENT=claude → 仍 AGENTS.md", AE.memory_file(str(root)) == "AGENTS.md")
             os.environ["AIDP_AGENT"] = " Claude-Code , deepseek-harness, openai-codex, claude "
             check("别名归一 + 去重保序", AE.detect_agents(str(root)) == ["claude", "dsh", "codex"])
             os.environ["AIDP_AGENT"] = " , "
@@ -178,8 +178,12 @@ def test_agent_env():
             (root / "CLAUDE.md").write_text("@./AGENTS.md\n", encoding="utf-8")
             check("薄壳写法 @./AGENTS.md 同样识别", AE.is_thin_shell(str(root / "CLAUDE.md")))
             (root / "CLAUDE.md").write_text("@AGENTS.md\n额外正文\n", encoding="utf-8")
-            check("导入行 + 正文 → 非薄壳 → CLAUDE.md", not AE.is_thin_shell(str(root / "CLAUDE.md"))
-                  and AE.memory_file(str(root)) == "CLAUDE.md")
+            check("导入行 + 正文 → 非薄壳，但 AGENTS.md 有正文 → 仍 AGENTS.md", not AE.is_thin_shell(str(root / "CLAUDE.md"))
+                  and AE.memory_file(str(root)) == "AGENTS.md")
+            (root / "AGENTS.md").unlink()
+            check("★ 旧项目：AGENTS.md 无正文、CLAUDE.md 有非薄壳正文 → CLAUDE.md（兜底，待迁移）",
+                  AE.memory_file(str(root)) == "CLAUDE.md")
+            (root / "AGENTS.md").write_text(BODY, encoding="utf-8")
             (root / "CLAUDE.md").write_text("# 只有标题\n", encoding="utf-8")
             check("无导入行 → 非薄壳", not AE.is_thin_shell(str(root / "CLAUDE.md")))
             check("文件不存在 → 非薄壳", not AE.is_thin_shell(str(root / "nope.md")))
@@ -190,7 +194,7 @@ def test_agent_env():
         check("CLI detect → JSON agents/source", rc == 0 and out == {"agents": ["codex", "dsh", "claude"], "source": "markers"})
         rc, out, _, _ = _run(ENV_PY, "memory-file", "--root", str(root), AIDP_AGENT="claude")
         check("CLI memory-file → memory_file/agents/source",
-              rc == 0 and out.get("memory_file") == "CLAUDE.md" and out.get("source") == "env")
+              rc == 0 and out.get("memory_file") == "AGENTS.md" and out.get("source") == "env")
         rc, _, _, _ = _run(ENV_PY)
         check("CLI 缺子命令 → 2", rc == 2)
         rc, _, stdout, _ = _run(ENV_PY, "--self-check")
@@ -317,8 +321,10 @@ def test_memory_migration_shapes():
     root = _mkrepo(markers=(".claude",))
     try:
         rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
-        check("仅 claude + 正文在 CLAUDE.md → 不写记忆文件",
-              rc == 0 and _read(root / "CLAUDE.md") == BODY and not (root / "AGENTS.md").exists())
+        check("★ 仅 claude + 正文在 CLAUDE.md → 正文搬进 AGENTS.md、CLAUDE.md 成薄壳（形态统一）",
+              rc == 0 and _read(root / "AGENTS.md") == BODY and _read(root / "CLAUDE.md") == AS.SHELL_BODY)
+        rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude", "--check")
+        check("搬迁后二次 --check 幂等", rc == 0 and out.get("actions") == [])
         check("仅 claude → 不生成 .agents / .dsh", not (root / ".agents").exists() and not (root / ".dsh/skills").exists())
     finally:
         _rm(root)
@@ -332,13 +338,14 @@ def test_memory_migration_shapes():
     finally:
         _rm(root)
 
-    # 仅 Codex：正文在 CLAUDE.md → 搬到 AGENTS.md，CLAUDE.md 保留原样（不做薄壳，因为没有 claude）
+    # 仅 Codex：正文在 CLAUDE.md → 搬到 AGENTS.md，CLAUDE.md 转薄壳（形态统一，之后加 Claude Code 无需迁移）
     root = _mkrepo(markers=(".codex",))
     try:
         rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "codex")
         check("★ 仅 codex + 正文在 CLAUDE.md → 复制到 AGENTS.md",
               rc == 0 and _read(root / "AGENTS.md") == BODY)
-        check("仅 codex → CLAUDE.md 不改写（不丢原文件）", _read(root / "CLAUDE.md") == BODY)
+        check("★ 仅 codex → CLAUDE.md 同样转薄壳（形态统一；原正文已一字不差在 AGENTS.md，不丢）",
+              _read(root / "CLAUDE.md") == AS.SHELL_BODY and _read(root / "AGENTS.md") == BODY)
         check("仅 codex → 不生成 .claude / .dsh 入口",
               not (root / ".claude/skills").exists() and not (root / ".dsh/commands").exists())
         codex_text = _read(root / ".codex/skills/aidp/sprint-dev/SKILL.md")

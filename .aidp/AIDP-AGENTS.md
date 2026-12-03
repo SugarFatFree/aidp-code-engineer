@@ -49,7 +49,7 @@
 
 核心约定 1–41 完整正文及稳定编号只维护于 `{{AIDP_HOME}}/reference/core-conventions.md`；细则仍在它指向的 rules/reference 文件。formal 读完整协议；light 不因「必须遵守」字样加载完整协议，代码规则按受影响文件读取：通用 `rules/code.md`、前端 `rules/frontend.md`、后端 `rules/backend.md`。
 
-运行真源为 `{{AIDP_HOME}}/`。仅 Claude Code 使用 `.claude/`；Codex / DeepSeek Harness（含并存）使用 `.agents/`，Claude Code 读取装配副本。命令在 `commands/`、技能在 `skills/`，适配入口由 `agent_sync.py` 生成，不手改生成物。项目记忆落点通过 `agent_env.py memory-file` 查询；并存时 `AGENTS.md` 为正文、`CLAUDE.md` 为 `@AGENTS.md` 薄壳。 <!-- runtime-path-ignore: 适配位对照，必须逐字写出各 Agent 的目录 -->
+运行真源为 `{{AIDP_HOME}}/`。仅 Claude Code 使用 `.claude/`；Codex / DeepSeek Harness（含并存）使用 `.agents/`，Claude Code 读取装配副本。命令在 `commands/`、技能在 `skills/`，适配入口由 `agent_sync.py` 生成，不手改生成物。项目记忆正文恒在 `AGENTS.md`，`CLAUDE.md` 恒为 `@AGENTS.md` 薄壳；落点经 `agent_env.py memory-file` 查询。 <!-- runtime-path-ignore: 适配位对照，必须逐字写出各 Agent 的目录 -->
 
 完整命令/意图/角色/Skills 路由见 `{{AIDP_HOME}}/reference/task-routing.md`；工具适配与目录所有权见 `{{AIDP_HOME}}/reference/agent-tools.md`；初始化输入与范式文档索引见 `{{AIDP_HOME}}/reference/初始化与文档索引.md`。这些都是按需入口，不是会话必读清单。正式派角色前先读 `{{AIDP_HOME}}/agents/README.md`，角色文件不是原生 `subagent_type`。
 

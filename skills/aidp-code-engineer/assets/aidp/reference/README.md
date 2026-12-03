@@ -5,7 +5,7 @@
 > 初始化与文档索引、开发期族增量册详规、子 Agent 必读、参考实现骨架等。
 >
 > 与 `{{AIDP_HOME}}/rules/` 的分工：`rules/` 是**路径触发自动加载**（带 `paths:` frontmatter，编辑对应代码时才进上下文）；
-> 本目录**不自动加载**，由项目记忆文件（`AGENTS.md`，Claude Code 下为 `CLAUDE.md`）/ 命令 / Agent 里的显式指针引导按需 Read。
+> 本目录**不自动加载**，由项目记忆文件（`AGENTS.md`）/ 命令 / Agent 里的显式指针引导按需 Read。
 
 ## 文件一览
 

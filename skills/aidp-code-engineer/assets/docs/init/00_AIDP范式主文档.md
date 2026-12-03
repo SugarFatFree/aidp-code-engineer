@@ -75,7 +75,7 @@ AIDP 将传统软件工程的标准流程（需求 → 设计 → 开发 → 测
 ```
 project-root/
 │
-├── AGENTS.md                             # ★ 项目记忆文件：会话入口 / 执行授权 / 当前状态 / 项目自定义（命令·Agent·Skills 路由见 reference/task-routing.md，核心约定见 reference/core-conventions.md；Claude Code 下为 CLAUDE.md）
+├── AGENTS.md                             # ★ 项目记忆文件：会话入口 / 执行授权 / 当前状态 / 项目自定义（命令·Agent·Skills 路由见 reference/task-routing.md，核心约定见 reference/core-conventions.md；CLAUDE.md 恒为一行 @AGENTS.md 薄壳）
 ├── README.md                             # 项目说明
 │
 ├── {{AIDP_HOME}}/                        # ★ 下游运行真源：仅 Claude 为 .claude；有 Codex / DSH 为 .agents（契约平铺其下）
@@ -276,7 +276,7 @@ project-root/
 ```
 先解析上下文（由命令/项目记忆文件触发）：
   · python3 {{AIDP_HOME}}/scripts/vcs.py user → 当前 {user}（唯一解析实现）
-  · AGENTS.md（Claude Code 下为 CLAUDE.md）的"当前状态"区域 → 当前 {version}
+  · AGENTS.md的"当前状态"区域 → 当前 {version}
   · 读不到时询问用户（话术见 06_版本与用户目录约定.md 第 6 节）
 
 先定执行身份（light / formal，见 AGENTS.md 会话流程），再读：

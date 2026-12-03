@@ -291,7 +291,7 @@ class NotificationConfigDiagnosticsTest(unittest.TestCase):
     def test_real_upgrade_diagnostic_does_not_clear_memory_conflict(self):
         with H.TempRepo() as root:
             scaffold(root, "--agent", "claude", "--user", "alice")
-            target = root / "CLAUDE.md"
+            target = root / "AGENTS.md"
             original = target.read_text(encoding="utf-8")
             conflict = original.replace("开发者母语**中文**", "开发者母语**法文**")
             self.assertNotEqual(original, conflict)
@@ -337,14 +337,14 @@ class MainMemoryUpgradeTest(unittest.TestCase):
         with H.TempRepo() as root:
             env, _log = fake_dsh_env(root, preinstalled=True)
             scaffold(root, "--agent", "claude", "--user", "alice", env=env)
-            target = root / "CLAUDE.md"
+            target = root / "AGENTS.md"
             body = target.read_text(encoding="utf-8").replace("开发者母语**中文**", "开发者母语**法文**")
             target.write_text(body, encoding="utf-8")
             scaffold_marker.write_version(root, "V0.0.1")
             first = scaffold(root, "--mode", "upgrade", "--agent", "claude", env=env)
             self.assertTrue(first["pending"])
             first_entry = next(L.parse_queue_entry(e) for e in first["rewrite_queue"]
-                               if L.parse_queue_entry(e)["target"] == "CLAUDE.md")
+                               if L.parse_queue_entry(e)["target"] == "AGENTS.md")
             for agents in ("claude,codex,dsh", "codex"):
                 result = scaffold(root, "--mode", "upgrade", "--agent", agents, env=env)
                 self.assertTrue(result["pending"])
@@ -366,7 +366,7 @@ class MainMemoryUpgradeTest(unittest.TestCase):
                 with self.subTest(agents=agents, scenario=scenario), H.TempRepo() as root:
                     env, _log = fake_dsh_env(root, preinstalled=True)
                     scaffold(root, "--agent", agents, "--user", "alice", env=env)
-                    target = root / ("CLAUDE.md" if agents == "claude" else "AGENTS.md")
+                    target = root / "AGENTS.md"
                     original = target.read_text(encoding="utf-8")
                     note = "项目注解：客户联调材料在 memory/customer.md。"
                     if scenario == "custom":
@@ -1236,23 +1236,22 @@ class MemoryBodyConflictTest(unittest.TestCase):
             self.assertIn("开发者母语**中文**", (root / "AGENTS.md").read_text())
             S.agent_adapter.validate_memory_bodies(S.agent_adapter.memory_bodies(root))
 
-    def test_upgrade_cli_preserves_both_bodies_and_runtime(self):
+    def test_upgrade_cli_folds_a_diverged_claude_md_into_custom_with_backup(self):
+        """形态统一后，CLAUDE.md 另有内容不再拒绝升级：备份后并入 AGENTS.md「项目自定义」段，CLAUDE.md 转薄壳。"""
         with H.TempRepo() as root:
             scaffold(root, "--agent", "claude,codex")
-            (root / "CLAUDE.md").write_text("@AGENTS.md\n\n独有的项目规则\n")
-            before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
-                      if p.is_file() and ".git" not in p.relative_to(root).parts
-                      and "__pycache__" not in p.parts}
+            claude = "@AGENTS.md\n\n独有的项目规则\n"
+            (root / "CLAUDE.md").write_text(claude)
+            agents_before = (root / "AGENTS.md").read_text()
             result = H.run_script("scaffold.py", root, "--mode", "upgrade", "--agent", "claude,codex",
                                   "--user", "alice", "--json", check=False)
-            self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertIn("冲突", result.stdout + result.stderr)
-            self.assertIn("CLAUDE.md", result.stdout + result.stderr)
-            self.assertIn("AGENTS.md", result.stdout + result.stderr)
-            after = {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
-                     if p.is_file() and ".git" not in p.relative_to(root).parts
-                     and "__pycache__" not in p.parts}
-            self.assertEqual(before, after)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            merged = (root / "AGENTS.md").read_text()
+            self.assertTrue(merged.startswith(agents_before.rstrip("\n")))
+            self.assertEqual(L.custom_section(merged).count("独有的项目规则"), 1)
+            self.assertEqual((root / "CLAUDE.md").read_text(), "@AGENTS.md\n")
+            saved = [b for b, _ in L.scan_backups(root) if (b / "CLAUDE.md").is_file()]
+            self.assertEqual((saved[0] / "CLAUDE.md").read_text(), claude)
 
     def test_migrate_failure_rolls_back_both_original_bodies(self):
         with H.TempRepo() as root:
@@ -1574,15 +1573,16 @@ class InitSmokeTest(unittest.TestCase):
                     for n in ("CLAUDE.md", "AGENTS.md")}
 
     def test_claude_only(self):
+        # 形态统一：只有 Claude Code 时正文同样在 AGENTS.md，CLAUDE.md 为 @AGENTS.md 薄壳
         files = self._init("claude")
-        self.assertIsNone(files["AGENTS.md"])
-        self.assertIn("# demo", files["CLAUDE.md"])
-        self.assertIn(L.CUSTOM_HEADING, files["CLAUDE.md"])
-        self.assertNotIn("{{", files["CLAUDE.md"])
+        self.assertTrue(L.is_shell(files["CLAUDE.md"]))
+        self.assertIn("# demo", files["AGENTS.md"])
+        self.assertIn(L.CUSTOM_HEADING, files["AGENTS.md"])
+        self.assertNotIn("{{", files["AGENTS.md"])
 
     def test_codex_only(self):
         files = self._init("codex")
-        self.assertIsNone(files["CLAUDE.md"])
+        self.assertTrue(L.is_shell(files["CLAUDE.md"]))
         self.assertIn("# demo", files["AGENTS.md"])
 
     def test_all_agents(self):
@@ -3824,18 +3824,18 @@ class MemoryFreshnessVerifyTest(unittest.TestCase):
             self.assertIn("template:main-memory", data)
             data["template:main-memory"] = "0" * 64  # 模拟：项目上次合并时的模板不同于现在的模板
             ledger.write_text(json.dumps(data), encoding="utf-8")
-            memory_before = (root / "AGENTS.md").read_bytes() if (root / "AGENTS.md").exists() else (root / "CLAUDE.md").read_bytes()
+            memory_before = (root / "AGENTS.md").read_bytes()
             ledger_before = ledger.read_bytes()
             text = self.verify_text(root)
             self.assertIn("合并基线与当前脚手架模板指纹不一致", text)
             self.assertIn("upgrade --force", text)
-            after = (root / "AGENTS.md").read_bytes() if (root / "AGENTS.md").exists() else (root / "CLAUDE.md").read_bytes()
+            after = (root / "AGENTS.md").read_bytes()
             self.assertEqual(memory_before, after, "verify 只提示，不得改记忆文件")
             self.assertEqual(ledger_before, ledger.read_bytes())
             # 同版本 fill：upgrade 自己也要说清“记忆正文没刷新、要加 --force”，不能只靠 verify
             upgraded = scaffold(root, "--mode", "upgrade", "--agent", "claude")
             self.assertTrue(any("同版本 fill 不刷新记忆正文" in w for w in upgraded.get("warnings", [])), upgraded.get("warnings"))
-            self.assertEqual(memory_before, (root / "AGENTS.md").read_bytes() if (root / "AGENTS.md").exists() else (root / "CLAUDE.md").read_bytes())
+            self.assertEqual(memory_before, (root / "AGENTS.md").read_bytes())
 
 
 class VerifyHintsUseRealRuntimeHomeTest(unittest.TestCase):
@@ -3883,13 +3883,15 @@ class MigrateTest(unittest.TestCase):
 
             res = scaffold(root, "--version", "V1.0.0", "--agent", "claude")
             self.assertEqual(res["mode"], "migrate")
-            body = (root / "CLAUDE.md").read_text(encoding="utf-8")
+            # 形态统一：只有 Claude Code 时，原 CLAUDE.md 内容也并入 AGENTS.md，CLAUDE.md 转薄壳
+            body = (root / "AGENTS.md").read_text(encoding="utf-8")
             self.assertTrue(L.looks_like_aidp_body(body))
             custom = L.custom_section(body)
             self.assertIn("自定义规则 XYZ", custom)
             self.assertIn("### 原 CLAUDE.md 内容", custom)
             self.assertNotIn("{{project}}", body)
-            self.assertIn("CLAUDE.md", {e.split("\t")[0] for e in res["rewrite_queue"]})
+            self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n")
+            self.assertIn("AGENTS.md", {e.split("\t")[0] for e in res["rewrite_queue"]})
             backup = L.scan_backups(root)[0][0]
             self.assertEqual((backup / "CLAUDE.md").read_text(encoding="utf-8"), user_md)
             self.assertTrue((root / "web/package.json").is_file(), "已有代码不得移动")

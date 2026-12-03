@@ -58,7 +58,7 @@ mkdir -p .dsh .agents/skills && cp -r ../aidp-code-engineer/skills/aidp-code-eng
 
 | Agent | 判定依据（项目根，可并存） | SKILL 入口 | AIDP 命令入口 | 项目记忆文件 |
 |-------|---------|-----------|-------------|-------------|
-| Claude Code | `.claude/`（都没有时缺省） | `.claude/skills/` | `.claude/commands/`，`/sprint-dev` | `CLAUDE.md` |
+| Claude Code | `.claude/`（都没有时缺省） | `.claude/skills/` | `.claude/commands/`，`/sprint-dev` | `CLAUDE.md`（`@AGENTS.md` 薄壳） |
 | Codex | `.codex/` | `.agents/skills/` | `.codex/skills/aidp/`，`$sprint-dev` | `AGENTS.md` |
 | DeepSeek Harness | `.dsh/` | `.agents/skills/` | `.dsh/commands/`，`/sprint-dev` | `AGENTS.md` |
 
@@ -68,7 +68,7 @@ mkdir -p .dsh .agents/skills && cp -r ../aidp-code-engineer/skills/aidp-code-eng
 - **插件**：模板 `.aidp/plugins/` 随仓库分发浏览器插件（内置 `chrome-devtools-mcp`：浏览器自动化 MCP + 配套调试 SKILL，Apache-2.0）。Claude Code 以项目级插件启用，MCP 工具名使用插件命名空间 `mcp__plugin_chrome-devtools-mcp_chrome-devtools__*`；Codex / DeepSeek Harness 的插件 SKILL 共用 `.agents/skills/chrome-devtools-mcp/skills/`；MCP 分别写入 `.codex/config.toml`、`.dsh/mcp.json`。
 - **适配入口不入库**：由 `python3 {{AIDP_HOME}}/scripts/agent_sync.py` 维护的**生成入口**（`.codex/skills/aidp`、`.codex/skills`、`.dsh/commands`，以及 Claude Code 与其它 Agent 并存时的 `.agents/skills`）自动写入 `.gitignore` 托管块；clone 后先跑一次该命令（脚手架 init / migrate / upgrade 会自动执行）。
 - ★ **`.claude/commands|skills|plugins` 是运行契约本体、必须入库**：运行根降层后它们与运行真源**同址**，`agent_sync.py` 判定为 identity 后**整体跳过**（既不生成、也不进 `.gitignore` 托管块）。⛔ 别按「生成物」对待它们——那会把整个 AIDP 运行契约漏在版本库外。
-- 同时使用多种 Agent 时，`AGENTS.md` 为正文，`CLAUDE.md` 仅引用它（`@AGENTS.md`）。模板仓库查询记忆文件用 `python3 .aidp/scripts/agent_env.py memory-file`；下游改用 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file`。
+- 无论使用哪些 Agent，项目记忆正文恒在 `AGENTS.md`，`CLAUDE.md` 恒为一行 `@AGENTS.md` 薄壳（切换 / 新增 Agent 无需迁移）。模板仓库查询记忆文件用 `python3 .aidp/scripts/agent_env.py memory-file`；下游改用 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file`。
 
 **非 Git 能力边界**：`vcs_mode=none` 时仍可安装运行契约、规划、开发、本地测试及本地归档；Git diff / commit / push / tag 与依赖 commit SHA 的 CICD 监听均不适用，不能以跳过这些步骤冒充发布成功。需要正式发布时先由项目负责人明确建立并配置 Git 仓库，再复核发布门禁；脚手架不会自动 `git init`。
 
@@ -90,7 +90,7 @@ mkdir -p .dsh .agents/skills && cp -r ../aidp-code-engineer/skills/aidp-code-eng
 ├── memory/                # AI 记忆系统 + 项目配置 aidp-config.yaml
 ├── code/                  # 业务代码（code/frontend/{子项目}、code/backend/{子项目}）
 ├── .github/               # GitHub Actions 工作流（使用其他 CICD 平台时按平台约定放置流水线定义）
-├── AGENTS.md              # 项目记忆文件（Claude Code 下为 CLAUDE.md）
+├── AGENTS.md              # 项目记忆文件
 └── README.md
 ```
 

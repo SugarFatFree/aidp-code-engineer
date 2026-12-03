@@ -73,7 +73,7 @@
   - activeContext.md
   - progress.md
   - sprints/ 目录
-- 检查项目记忆文件（`AGENTS.md`，只用 Claude Code 时为 `CLAUDE.md`）的「当前状态」区域是否与实际目录匹配
+- 检查项目记忆文件（`AGENTS.md`）的「当前状态」区域是否与实际目录匹配
 
 ### 8. ★ 目录层级合规性
 

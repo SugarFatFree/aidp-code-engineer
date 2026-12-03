@@ -6,7 +6,7 @@
 
 本项目采用 [AIDP](docs/init/README.md) 范式进行开发，通过结构化文档驱动 + AI 记忆系统实现高效迭代。
 
-**当前版本与开发状态**见项目记忆文件（`AGENTS.md`，Claude Code 下为 `CLAUDE.md`）「当前状态」；项目标识见 `memory/aidp-config.yaml` 的 `project` 段。
+**当前版本与开发状态**见项目记忆文件（`AGENTS.md`）「当前状态」；项目标识见 `memory/aidp-config.yaml` 的 `project` 段。
 
 ## 🚀 快速开始
 
@@ -68,7 +68,7 @@
 ├── {{AIDP_HOME}}/      # AIDP 运行真源：commands/agents/rules/flows/reference/skills/hooks/templates/plugins
 │                     #   + scripts/ 工具脚本（aidp_state / commit_gate / notify / cicd_watch 等）
 ├── .github/           # CICD 工作流（如有）
-├── AGENTS.md          # 项目记忆文件（Claude Code 下为 CLAUDE.md）
+├── AGENTS.md          # 项目记忆文件
 └── README.md          # 本文件
 ```
 

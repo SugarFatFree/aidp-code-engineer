@@ -118,7 +118,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 
    脚本确定性完成：目录骨架与 `.gitkeep`（首个版本不建 `sql/增量`、`配置文件/增量`：`docs/deployment` 下无更早版本即首版，没有已有环境可升级）→ `{{AIDP_HOME}}/` 全部契约 → 脚手架自身安装 → `docs/init` 范式文档、`docs/**/README.md`、`docs/architecture/` 三份约束骨架 → `memory/aidp-config.yaml`、`memory/README.md`、5 份项目级 memory → 根 `README.md`、`env/.env`、`.gitignore` 托管区 → 项目记忆文件 → 导航 README → 写 `scaffold.version` → `agent_sync.py` 装配入口与 Stop hook。
 
-3. **项目记忆文件形态**（由 `agent_sync.py` 保证）：只有 Claude Code → `CLAUDE.md`；否则正文在 `AGENTS.md`，与 Claude Code 并存时 `CLAUDE.md` 为一行 `@AGENTS.md`。项目根原有的 CLAUDE.md / AGENTS.md 内容会并入「项目自定义」段并进入语义改写队列（处理方式同 Mode 2 第 4 步）。
+3. **项目记忆文件形态**（全局统一，与启用哪些 Agent 无关；由 `scaffold.py` 落盘、`agent_sync.py` 保证）：正文恒在 `AGENTS.md`，`CLAUDE.md` 恒为一行 `@AGENTS.md` 薄壳。项目根原有的 CLAUDE.md / AGENTS.md 内容会并入「项目自定义」段并进入语义改写队列（处理方式同 Mode 2 第 4 步）。设计取舍（单一落点、切换 / 新增 Agent 无需迁移、与模板仓库自身一致、Claude Code 经 `@AGENTS.md` 导入读取无体验差异）与旧项目三种形态的迁移规则见 `{{AIDP_HOME}}/reference/agent-tools.md`「记忆文件形态统一」。
 
 4. **业务信息填充**（`docs/requirements/{version}/` 下已有 PRD 时）：读 PRD 的业务层内容，填写 `memory/projectBrief.md`、`memory/productContext.md` 与根 `README.md` 的项目简介；技术层 memory（`techContext.md`）留给 `/sprint-design`。无 PRD 保留模板占位。
 
@@ -194,7 +194,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
    保护规则：
    - **本地改过的契约**：`overwrite` 时按上一版安装的 `CONTRACT_MANIFEST.json` 指纹比对，项目改过又被新版覆盖的文件逐个列在输出 `local_overwritten` 与警告里（附备份目录），向用户转述；
    - **用户填充型契约**（`{{AIDP_HOME}}/reference/子Agent必读.md`）与**结构性 README**（`docs/**/README.md`、`memory/README.md`）：依据 `.aidp-user-fillable.json` 指纹台账判定——未改过则刷新；改过且新版骨架有变化则不覆盖、进入语义改写队列；新版骨架与上次合并的一致则不动；
-   - **项目记忆文件**：`overwrite` 前读取已安装模板快照，并用 `.aidp-user-fillable.json` 的模板/合并指纹辨别上游模板与项目内容；「当前状态」固定字段和「项目自定义」段保留，独立状态散文留在状态段，旧模板章节中可确定的独立项目注解迁入自定义正文。模板行的项目修改/删除、规则性追加、同节新旧变更冲突或缺可信旧基线时，原正文不动，具体差异进入现有语义改写队列并保持 `pending`。相同骨架与已合并内容无需改写时不动；重复升级不重复章节/待办，也不通过自动改动待办正文绕过收口。Agent 布局切换时待办跟随最终正文位，保持入队指纹与证据；
+   - **项目记忆文件**：`overwrite` 前读取已安装模板快照，并用 `.aidp-user-fillable.json` 的模板/合并指纹辨别上游模板与项目内容；「当前状态」固定字段和「项目自定义」段保留，独立状态散文留在状态段，旧模板章节中可确定的独立项目注解迁入自定义正文。模板行的项目修改/删除、规则性追加、同节新旧变更冲突或缺可信旧基线时，原正文不动，具体差异进入现有语义改写队列并保持 `pending`。相同骨架与已合并内容无需改写时不动；重复升级不重复章节/待办，也不通过自动改动待办正文绕过收口。Agent 布局切换或旧形态迁移时待办跟随最终正文位（恒为 `AGENTS.md`），保持入队指纹与证据；
    - **项目私有 SKILL**（`{{AIDP_HOME}}/skills/` 下脚手架没有的目录）：不触碰；
    - **旧契约被删**：`overwrite` 是整包替换，上一版 manifest 有、新版没有的契约会随之删除（不再留孤儿）。替换前按旧 manifest 指纹算出并输出 `removed_contracts`（未改过）与 `removed_modified`（本地改过，原文只在备份内），向用户转述并指明备份目录；
    - **孤儿契约**（`fill` 下仍保留的门控正文）：旧 manifest 有、新版没有、项目里仍在时输出 `orphans` 清单，只报告不删除。非门控 scripts 的退休清理按上一段执行，不混入该保留规则。
@@ -213,7 +213,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 
 - 单一信源是目标项目的 `{{AIDP_HOME}}/`（仅 Claude 为 `.claude/`；有 Codex / DSH 为 `.agents/`）；模板 `.aidp/` 不下发到项目根；Codex 的 `.codex/skills/aidp` / `.codex/skills`、DeepSeek Harness 的 `.dsh/commands`、并存时的 `.agents/skills` 及各 Agent hook / MCP 配置由 `python3 {{AIDP_HOME}}/scripts/agent_sync.py` 生成，不手改；★ 而 `.claude/commands|skills|plugins` 在降层后与运行真源**同址**，`agent_sync.py` 判定 identity 后整体跳过——它们是**运行契约本体、必须入库**，不是生成物。
 - 装配方式：`link` 用相对符号链接，`copy` 为实体副本（不支持符号链接的环境）；改了下游 `{{AIDP_HOME}}/` 后重跑 `agent_sync.py` 即可同步（模板契约须在模板仓库修改并由脚手架升级）。
-- 记忆文件形态切换（例如后来加入 Codex）由 `agent_sync.py` 搬迁正文，不丢内容。
+- 记忆文件形态恒定（正文在 `AGENTS.md`、`CLAUDE.md` 为薄壳），后来加入 Codex / DeepSeek Harness 无需迁移；旧项目的 `CLAUDE.md` 正文由 `upgrade`（同版本 fill 也执行）备份后迁入 `AGENTS.md`，不丢内容。
 - 命令入口：Claude Code 为 `.claude/commands` + `/命令`，Codex 为官方发现根 `.codex/skills/aidp` + `$命令`，DeepSeek Harness 为 `.dsh/commands` + `/命令`。Codex 命令 SKILL 是指针入口（不内联正文，第一动作 Read `{{AIDP_HOME}}/commands/<命令>.md`）；正文明确串联的 `/foo args` 同法读取 `{{AIDP_HOME}}/commands/foo.md`，把 `args` 原样传为 `$ARGUMENTS`；未知命令 fail closed。
 - 浏览器自动化插件 `chrome-devtools-mcp` 的模板真源在 `.aidp/plugins/`、下游运行契约在 `{{AIDP_HOME}}/plugins/`：Claude Code 登记完整项目插件；Codex / DeepSeek Harness 将插件 SKILL 装配进共享 `.agents/skills/chrome-devtools-mcp/skills/`，MCP 分别合并到 `.codex/config.toml` / `.dsh/mcp.json`。本机需要 Node.js（`npx`），Codex 需项目 trust；DSH init 会尝试安装 `github:SugarFatFree/dsh-agent-extension`，失败时报告 WARN 和重试命令。
 - 命令、工具名、定时循环在各 Agent 下的写法见 `{{AIDP_HOME}}/reference/agent-tools.md`。
@@ -247,7 +247,7 @@ python3 {SKILL_DIR}/scripts/verify.py <项目根> {version} {user} --read-only
 🎉 AIDP 项目{初始化|改建|升级}完成（脚手架 {SCAFFOLD_VERSION}）
 
 📋 项目：{project}（{project_cn}） · 版本 {version} · 开发者 {user} · 模式 {mode}
-🤖 Agent：{agents}（{link|copy}）· 项目记忆文件：{CLAUDE.md|AGENTS.md}
+🤖 Agent：{agents}（{link|copy}）· 项目记忆文件：AGENTS.md（CLAUDE.md 为薄壳）
 📁 契约处置：{overwrite|fill|protect} · 新建 {n} · 更新 {n} · 语义改写 {n} 条（{已收口|待处理}）
 ⚠️ 孤儿契约 / 冲突项 / 备份提示：{列表或「无」}
 ✅ 合规检查：ERROR {n} · WARN {n}

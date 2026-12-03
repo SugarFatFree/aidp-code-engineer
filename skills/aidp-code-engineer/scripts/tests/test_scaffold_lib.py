@@ -494,13 +494,12 @@ class CompactMemoryMigrationTest(unittest.TestCase):
         for agents in (["claude"], ["codex"], ["claude", "codex"]):
             with self.subTest(agents=agents), tempfile.TemporaryDirectory() as td:
                 root = Path(td)
-                filename = "CLAUDE.md" if agents == ["claude"] else "AGENTS.md"
+                filename = "AGENTS.md"  # 形态统一：正文恒在 AGENTS.md，不随 Agent 组合变
                 target = root / filename
                 old = self.BASE.replace("每次发布执行测试。", "每次发布执行测试。\n\n" + note)
                 old = old.replace("V0.1.0", "V0.9.0") + "\n团队数据库：PostgreSQL。\n"
                 target.write_text(old, encoding="utf-8")
-                if len(agents) > 1:
-                    (root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+                (root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
                 report = scaffold.Report()
                 scaffold.sync_memory_file(root, agents, ctx, "overwrite", True,
                                           report, scaffold.Backup(root, report), self.BASE.encode())
@@ -511,8 +510,7 @@ class CompactMemoryMigrationTest(unittest.TestCase):
                 self.assertIn("团队数据库：PostgreSQL。", merged)
                 self.assertNotIn("1. **示例规则**", merged)
                 self.assertFalse(L.queue_entries(root))
-                if len(agents) > 1:
-                    self.assertEqual((root / "CLAUDE.md").read_text(), "@AGENTS.md\n")
+                self.assertEqual((root / "CLAUDE.md").read_text(), "@AGENTS.md\n")
 
     def test_modified_rule_stays_in_review_queue_with_original_evidence(self):
         old = self.BASE.replace("每次发布执行测试。", "项目仅在周五执行测试。")

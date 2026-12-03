@@ -234,6 +234,23 @@ def _with_relocated_protocol(root, relative, text):
     return text + "\n\n" + "\n".join(sections) if sections else text
 
 
+def _migrated_to_agents_shell(root, text):
+    """CLAUDE.md 是否已按记忆形态统一转成一行 `@AGENTS.md` 薄壳，且 AGENTS.md 确有正文承接。
+
+    记忆形态统一后旧项目的 CLAUDE.md 正文会迁入 AGENTS.md，CLAUDE.md 变薄壳——对 HEAD 比是「整份塌缩」，
+    却不是丢内容。⚠️ 只在 AGENTS.md 同时存在且正文 ≥10 行非空时豁免；薄壳而 AGENTS.md 缺失/空仍照常报。
+    """
+    body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    lines = [l.strip() for l in body.splitlines() if l.strip() and not l.strip().startswith("#")]
+    if not lines or not all(re.match(r"^@\.?/?AGENTS\.md$", l) for l in lines):
+        return False
+    agents = _AidpPath(root) / "AGENTS.md"
+    try:
+        return agents.is_file() and _nonempty(agents.read_text(encoding="utf-8")) >= 10
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def run(root=".", shrink=0.4, files=None):
     # ★ 同 check_index_staleness：`applicable` 两条路都给，缺了就会让"通过"被读成"不适用"。
     res = {"applicable": True, "checked": 0, "skipped": [], "errors": []}
@@ -260,6 +277,9 @@ def run(root=".", shrink=0.4, files=None):
         new = _AidpPath(path).read_text(encoding="utf-8")
         if IGNORE_RE.search("\n".join(new.split("\n")[:8])):
             res["skipped"].append({"file": rel, "why": "显式 ignore"})
+            continue
+        if rel == "CLAUDE.md" and _migrated_to_agents_shell(root, new):
+            res["skipped"].append({"file": rel, "why": "已转 `@AGENTS.md` 薄壳（正文迁入 AGENTS.md，由 AGENTS.md 承担保护）"})
             continue
         res["checked"] += 1
         new = _with_relocated_protocol(root, rel, new)

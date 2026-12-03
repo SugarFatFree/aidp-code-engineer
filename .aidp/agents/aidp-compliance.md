@@ -20,7 +20,7 @@
 |------|---------|---------|
 | `docs/audit/合规检查-{YYYYMMDD}.md` | 创建/修改 | 每次合规检查后归档（仅当存在 ERROR 或 ≥5 个 WARN 时写盘；通过性检查只在终端输出，不污染 docs/） |
 
-> 本 Agent 是**只读审查角色**，**禁止**直接修改任何项目文件（memory/、docs/、{{AIDP_HOME}}/ 等）——**唯一例外 = 上表白名单里的 `docs/audit/合规检查-{YYYYMMDD}.md`**。即使发现项目记忆文件 `AGENTS.md`（Claude Code 下为 `CLAUDE.md`）残留 `aidp-code-engineer`、memory 还是模板骨架，也只**报告 + 给出修复指令**，不代用户改写。
+> 本 Agent 是**只读审查角色**，**禁止**直接修改任何项目文件（memory/、docs/、{{AIDP_HOME}}/ 等）——**唯一例外 = 上表白名单里的 `docs/audit/合规检查-{YYYYMMDD}.md`**。即使发现项目记忆文件 `AGENTS.md`残留 `aidp-code-engineer`、memory 还是模板骨架，也只**报告 + 给出修复指令**，不代用户改写。
 
 ---
 

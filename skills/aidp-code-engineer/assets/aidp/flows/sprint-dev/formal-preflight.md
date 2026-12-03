@@ -50,7 +50,7 @@
 **VCS 能力分流（先于任何 Git 命令）**：以 `python3 {{AIDP_HOME}}/scripts/vcs.py mode` 取得 `vcs_mode=git|none`；`{user}` 以 `python3 {{AIDP_HOME}}/scripts/vcs.py user` 解析（显式身份 → 本地 Git 身份 → `AIDP_USER` → OS 用户），不再要求 Git 身份存在。`vcs_mode=none` 时仍执行本地 Sprint 取号、需求/设计/代码开发与静态验证；所有 Git-only 差异、commit、push、CICD 检查分别记 `unsupported:vcs-disabled`（`status=unsupported`，不是 passed），不执行 Git 命令，也不因缺 Git 中止本地开发。Phase 0B.0 的 tag 检测仅适用于 `git`；`none` 时用项目记忆/部署产物等本地发布信号判定，未知发布状态走既有保守版本落点门，绝不把无 Git 等同未发布。后续 `/sprint-test`、`/sprint-close` 沿用同一模式。
 
 按 `docs/init/06_版本与用户目录约定.md`：
-1. **{version}** ← 项目记忆文件（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取：`AGENTS.md`，只用 Claude Code 时为 `CLAUDE.md`）「当前状态.当前版本」
+1. **{version}** ← 项目记忆文件（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取：`AGENTS.md`）「当前状态.当前版本」
 2. **{user}** ← `python3 {{AIDP_HOME}}/scripts/vcs.py user`（无 Git 也可确定身份）
 3. 确认版本规划文档已生成（由 `/version` 完成）
 

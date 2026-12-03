@@ -77,7 +77,7 @@ printf '%s\n' "$ROUTE_RESULT"
 **工作分支先决条件**：按 `{{AIDP_HOME}}/reference/agent-tools.md`「工作分支：首次选择、项目内沿用」读取项目 `development.branch_policy`。独立修复未选时只由主流程询问并保存一次；验收内修复、方式 A 或同任务续跑继承 `task_branch`，不因新增 BUG、调用 bugfix SKILL 或开始修复轮次另建分支。无人值守缺选择返回 `needs-choice`，不代选；无 Git 跳过。
 
 按 `docs/init/06_版本与用户目录约定.md`：
-1. **{version}** ← 项目记忆文件（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取：`AGENTS.md`，只用 Claude Code 时为 `CLAUDE.md`）「当前状态.当前版本」
+1. **{version}** ← 项目记忆文件（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取：`AGENTS.md`）「当前状态.当前版本」
 2. **{user}** ← `python3 {{AIDP_HOME}}/scripts/vcs.py user`（唯一解析实现：显式 → 本地 Git 身份 → `AIDP_USER` → OS 用户；⛔ 别自己拼 `git config user.name`，无 Git 项目上会解析出另一个身份）
 3. bug 扫描范围（**两类来源并集**；用户主动提及 GitHub Issue 时叠加第三类）：
    - `docs/bugfix/{version}/bugfix-*-{user}.md`（零散 bug 文件，传统来源）

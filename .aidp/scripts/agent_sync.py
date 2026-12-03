@@ -494,30 +494,25 @@ def memory_bodies(root: Path) -> dict:
 def validate_memory_bodies(bodies: dict):
     if len(bodies) == 2 and bodies["AGENTS.md"] != bodies["CLAUDE.md"]:
         raise SystemExit("[agent_sync] AGENTS.md 与 CLAUDE.md 正文冲突，拒绝覆盖；"
-                         "两份正文已保留。请先人工合并独有规则，再将 CLAUDE.md 改为 @AGENTS.md 薄壳")
+                         "两份正文已保留。请先人工合并独有规则，再将 CLAUDE.md 改为 @AGENTS.md 薄壳；"
+                         "或运行 aidp-code-engineer upgrade，由脚手架备份后把另一份的非重复内容并入「项目自定义」段")
 
 
 def sync_memory(plan: Plan, agents: list):
+    """项目记忆正文恒在 AGENTS.md，CLAUDE.md 恒为 @AGENTS.md 薄壳——与启用哪些 Agent 无关。
+
+    只有 CLAUDE.md 有正文（旧项目）→ 正文搬进 AGENTS.md，⛔ 不丢；AGENTS.md 有正文 → CLAUDE.md 写薄壳。
+    两份都没有正文时不凭空造文件（薄壳指向一个不存在的正文没有意义）。
+    """
     root = plan.root
     agents_md, claude_md = root / "AGENTS.md", root / "CLAUDE.md"
     bodies = memory_bodies(root)
     validate_memory_bodies(bodies)
     c_body, a_body = bodies.get("CLAUDE.md", ""), bodies.get("AGENTS.md", "")
-    only_claude = agents == ["claude"]
-
-    if only_claude:
-        if c_body:
-            return  # 正文已在 CLAUDE.md
-        if a_body:
-            # 正文在 AGENTS.md：保持单一正文，CLAUDE.md 做导入薄壳（Claude Code 读 CLAUDE.md）
-            plan.write_text(claude_md, SHELL_BODY)
-        return
-
-    # 存在非 Claude Agent：正文必须在 AGENTS.md
     if not a_body and c_body:
-        plan.write_text(agents_md, c_body)  # 搬正文，⛔ 不丢
+        plan.write_text(agents_md, c_body)
         a_body = c_body
-    if "claude" in agents and a_body:
+    if a_body:
         plan.write_text(claude_md, SHELL_BODY)
 
 

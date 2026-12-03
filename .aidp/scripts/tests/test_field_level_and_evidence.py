@@ -126,6 +126,34 @@ def test_memory_protection_covers_claude_md():
           any("核心约定" in str(e.get("msg", "")) for e in r["errors"]))
     shutil.rmtree(root, ignore_errors=True)
 
+    # 记忆形态统一：旧项目 CLAUDE.md 正文迁入 AGENTS.md、CLAUDE.md 变薄壳——对 HEAD 是塌缩，却不是丢内容
+    root = Path(tempfile.mkdtemp())
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    for k, v in (("user.email", "alice@example.com"), ("user.name", "alice")):
+        subprocess.run(["git", "-C", str(root), "config", k, v], check=True)
+    legacy = ("# 入口\n\n## 当前状态\n\n- 当前版本：V0.1.0\n\n## 核心约定\n\n正文若干行。\n还有更多内容。\n"
+              "再来一段。\n再来一段二。\n再来一段三。\n\n## 文档索引\n\n指向各处。\n")
+    (root / "CLAUDE.md").write_text(legacy, encoding="utf-8")
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(root), "commit", "-qm", "base"], check=True)
+
+    def run_mem_claude():
+        cp = subprocess.run([sys.executable, MEM, "--root", str(root), "--file", "CLAUDE.md", "--json"],
+                            capture_output=True, text=True)
+        return json.loads(cp.stdout)
+
+    (root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+    r = run_mem_claude()
+    check("★ 阳性：CLAUDE.md 塌成薄壳而 AGENTS.md 不存在 → 仍报（内容确实丢了）", bool(r["errors"]))
+    (root / "AGENTS.md").write_text(legacy, encoding="utf-8")
+    r = run_mem_claude()
+    check("★ 阴性：CLAUDE.md 变 @AGENTS.md 薄壳且正文已迁入 AGENTS.md → 不报、记入 skipped",
+          not r["errors"] and any(x["file"] == "CLAUDE.md" for x in r["skipped"]))
+    (root / "AGENTS.md").write_text("# 空壳\n", encoding="utf-8")
+    r = run_mem_claude()
+    check("★ 阳性：AGENTS.md 正文过短（没有真正承接）→ 仍报", bool(r["errors"]))
+    shutil.rmtree(root, ignore_errors=True)
+
 
 def test_memory_baseline_without_git():
     print("\n[nonGit] memory 快照可用，缺快照不得伪报通过")

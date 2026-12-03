@@ -641,6 +641,38 @@ def merge_custom(rendered_tpl: str, bodies: dict) -> str:
     return rendered_tpl.rstrip("\n") + "\n\n" + "\n".join(chunks)
 
 
+_IMPORT_LINE_RE = re.compile(r"^@\.?/?AGENTS\.md$")
+
+
+def _custom_payload(name: str, body: str) -> str:
+    """另一份记忆文件里值得保全的项目内容：AIDP 形态取「项目自定义」段，否则取全文；去掉 `@AGENTS.md` 导入行与 HTML 注释。"""
+    content = L.custom_section(body) if L.looks_like_aidp_body(body) else body
+    content = re.sub(r"<!--.*?-->", "", content, flags=re.S)
+    lines = [ln for ln in content.splitlines() if not _IMPORT_LINE_RE.match(ln.strip())]
+    return "\n".join(lines).strip()
+
+
+def merge_other_into_custom(primary: str, other_name: str, other_body: str):
+    """把「另一份」记忆文件的非重复项目内容并入主正文的「项目自定义」段末尾（原文一字不删，标题降两级）。
+
+    返回 (合并后的主正文, 是否有新增)。另一份的内容已逐行出现在主正文中（含已并入过的同名分节）→ 不重复追加，
+    所以重复运行幂等。主正文无「项目自定义」段时补建该标题。
+    """
+    content = _custom_payload(other_name, other_body)
+    if not content:
+        return primary, False
+    have = {ln.strip() for ln in primary.splitlines() if ln.strip()}
+    # 纯标题行不带信息：只有标题不同（或只剩标题）不算新增内容
+    significant = [ln.strip() for ln in content.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    if all(ln in have for ln in significant):
+        return primary, False
+    chunk = f"### 原 {other_name} 内容\n\n{_demote_headings(content)}\n"
+    out = primary.rstrip("\n") + "\n"
+    if "\n" + L.CUSTOM_HEADING not in "\n" + out:
+        out += "\n" + L.CUSTOM_HEADING + "\n"
+    return out + "\n" + chunk, True
+
+
 # ── CLI ─────────────────────────────────────────────────────────────────────
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="AIDP 项目扫描与已有内容保全")

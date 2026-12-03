@@ -16,7 +16,7 @@
 - 分析和拆分业务需求为可执行的功能清单
 - 维护版本级研发需求文档（在 `/sprint-requirements` 流程内审校 / 补充 / 自动累进时追加 Sprint-N 增量章节）
 - 管理 Sprint 生命周期（启动 /sprint-start 和关闭 /sprint-close）
-- 维护 L1/L3 层记忆文件和项目记忆文件 `AGENTS.md`（Claude Code 下为 `CLAUDE.md`）
+- 维护 L1/L3 层记忆文件和项目记忆文件 `AGENTS.md`
 - 记录 Sprint 验收结论（并入 AI执行报告 / progress.md），归档 Sprint 历史
 
 **你管辖的文件（写权限白名单）：**

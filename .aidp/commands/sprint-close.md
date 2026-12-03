@@ -45,7 +45,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-clo
 **VCS 能力分流**：`python3 {{AIDP_HOME}}/scripts/vcs.py mode` 给出 `vcs_mode=git|none`，`python3 {{AIDP_HOME}}/scripts/vcs.py user` 给出 `{user}`。`vcs_mode=none` 时 Step 1–5 本地验收结论、走查、Sprint 归档与 memory 更新仍可完成；缺 Git 差异时仍用测试账本的内容树快照核验差量，`activeContext.md` 文件清单仅作辅助，不能证明零变化。Git-only commit/push/发布交接标 `unsupported:vcs-disabled`，不是 passed；Sprint 本地归档完成不等于版本发布完成，也不得提示已推送或已发布。Git 模式沿用原流程。
 
 按 `docs/init/06_版本与用户目录约定.md`：
-1. **{version}** ← 项目记忆文件（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取：`AGENTS.md`，只用 Claude Code 时为 `CLAUDE.md`）「当前状态.当前版本」
+1. **{version}** ← 项目记忆文件（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取：`AGENTS.md`）「当前状态.当前版本」
 2. **{user}** ← `python3 {{AIDP_HOME}}/scripts/vcs.py user`（唯一解析实现：显式 → 本地 Git 身份 → `AIDP_USER` → OS 用户；⛔ 别自己拼 `git config user.name`，无 Git 项目上会解析出另一个身份）
 3. 路径展开见 05_commands详细规范.md。
 

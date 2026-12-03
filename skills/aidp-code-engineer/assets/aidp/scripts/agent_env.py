@@ -3,10 +3,8 @@
 """agent_env.py —— 识别本项目启用的 AI 编码 Agent，并解析项目记忆文件落点。
 
 单一信源 `AIDP_HOME/` 同时服务多个 Agent（Claude Code / Codex / DeepSeek Harness）；
-各 Agent 读的项目记忆文件不同：
-
-  · 只有 Claude Code          → `CLAUDE.md`
-  · 含 Codex / DeepSeek Harness → `AGENTS.md`（二者并存时 `CLAUDE.md` 是 `@AGENTS.md` 薄壳）
+项目记忆正文恒在 `AGENTS.md`，`CLAUDE.md` 恒为一行 `@AGENTS.md` 薄壳（Claude Code 经 `@AGENTS.md` 读取），
+与启用哪些 Agent 无关。
 
 读写项目记忆文件的脚本一律经 `memory_file(root)` 取路径，⛔ 不自行拼 `CLAUDE.md` / `AGENTS.md`。
 
@@ -15,8 +13,8 @@
   2. 根目录标记目录：`.codex/` → codex、`.dsh/` → dsh、`.claude/` → claude；  # runtime-path-ignore: 指 Agent 自身目录这一概念，非运行契约路径，两包均保持原样
   3. 都没有 → `["claude"]`。
 
-`memory_file` 额外规则：`AGENTS.md` 已存在且 `CLAUDE.md` 仅为 `@AGENTS.md` 薄壳 → `AGENTS.md`
-（真正的正文在 AGENTS.md，写进薄壳会把导入结构冲掉）。
+`memory_file` 恒返回 `AGENTS.md`；唯一例外是尚未迁移的旧项目：`AGENTS.md` 无正文而 `CLAUDE.md` 有非薄壳正文时
+返回 `CLAUDE.md`（读写不落空；`agent_sync.py` / `aidp-code-engineer upgrade` 会把它迁入 `AGENTS.md`）。
 
 CLI：
   python3 AIDP_HOME/scripts/agent_env.py detect      [--root .]   # {"agents": [...], "source": "env|markers|default"}
@@ -85,14 +83,20 @@ def is_thin_shell(path):
     return has_import
 
 
+def _has_body(path):
+    """文件存在且有非薄壳正文。"""
+    try:
+        text = open(path, encoding="utf-8").read()
+    except (OSError, ValueError):
+        return False
+    return bool(text.strip()) and not is_thin_shell(path)
+
+
 def memory_file(root="."):
-    """项目记忆文件的相对文件名（`CLAUDE.md` 或 `AGENTS.md`）。"""
-    agents = detect_agents(root)
+    """项目记忆文件的相对文件名：恒为 `AGENTS.md`（未迁移的旧项目只有 CLAUDE.md 正文时为 `CLAUDE.md`）。"""
     agents_md = os.path.join(root, "AGENTS.md")
     claude_md = os.path.join(root, "CLAUDE.md")
-    if os.path.isfile(agents_md) and os.path.isfile(claude_md) and is_thin_shell(claude_md):
-        return "AGENTS.md"
-    if agents == ["claude"]:
+    if not _has_body(agents_md) and _has_body(claude_md):
         return "CLAUDE.md"
     return "AGENTS.md"
 
@@ -110,20 +114,22 @@ def _self_check():
     d = tempfile.mkdtemp()
     try:
         ok.append(("无标记 → 默认 claude", detect_agents(d) == ["claude"]))
-        ok.append(("仅 claude → CLAUDE.md", memory_file(d) == "CLAUDE.md"))
+        ok.append(("仅 claude、无任何记忆文件 → AGENTS.md", memory_file(d) == "AGENTS.md"))
         os.makedirs(os.path.join(d, ".claude"))
         os.makedirs(os.path.join(d, ".codex"))
         ok.append(("标记目录 → codex + claude", detect_agents(d) == ["codex", "claude"]))
         ok.append(("含 codex → AGENTS.md", memory_file(d) == "AGENTS.md"))
         os.environ["AIDP_AGENT"] = "claude"
         ok.append(("AIDP_AGENT 优先于标记目录", detect_agents(d) == ["claude"]))
+        ok.append(("★ 与 Agent 组合无关：AIDP_AGENT=claude 仍 AGENTS.md", memory_file(d) == "AGENTS.md"))
         open(os.path.join(d, "AGENTS.md"), "w", encoding="utf-8").write("# 正文\n")
         open(os.path.join(d, "CLAUDE.md"), "w", encoding="utf-8").write("# 薄壳\n\n@AGENTS.md\n")
         ok.append(("★ CLAUDE.md 为 @AGENTS.md 薄壳 → AGENTS.md（即便只有 claude）",
                    memory_file(d) == "AGENTS.md"))
         open(os.path.join(d, "CLAUDE.md"), "w", encoding="utf-8").write("# 正文\n\n@AGENTS.md\n内容\n")
-        ok.append(("CLAUDE.md 含正文 → 非薄壳，仅 claude 时仍 CLAUDE.md",
-                   memory_file(d) == "CLAUDE.md"))
+        ok.append(("AGENTS.md 有正文、CLAUDE.md 另有内容 → 仍 AGENTS.md", memory_file(d) == "AGENTS.md"))
+        os.unlink(os.path.join(d, "AGENTS.md"))
+        ok.append(("★ 旧项目：只有 CLAUDE.md 正文 → CLAUDE.md（兜底，待迁移）", memory_file(d) == "CLAUDE.md"))
         os.environ["AIDP_AGENT"] = "Claude-Code, deepseek"
         ok.append(("环境变量别名归一", detect_agents(d) == ["claude", "dsh"]))
     finally:

@@ -1,6 +1,6 @@
 # SKILL 用途速查
 
-> AIDP 查阅型资料分片（非 @import、不常驻、按需 Read）；总纲见项目记忆文件 `AGENTS.md`（Claude Code 下为 `CLAUDE.md`）的同名段。
+> AIDP 查阅型资料分片（非 @import、不常驻、按需 Read）；总纲见项目记忆文件 `AGENTS.md`的同名段。
 
 ## 本项目使用的 Skills
 

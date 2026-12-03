@@ -47,7 +47,7 @@
 
 本目录是**脚手架契约文件**，随 `aidp-code-engineer` 下发/升级同步——下游直接手改会在下次升级被覆盖。
 需变更角色指令 → 改模板项目本体 → 镜像进 bundle。下游若需项目特化，
-改用嵌套 `code/{子项目}/AGENTS.md`（Claude Code 下为 `CLAUDE.md`）承载。
+改用嵌套 `code/{子项目}/AGENTS.md`承载。
 
 ⛔ **各角色的通用代码约定详规不写在这里**：约定 4/17/18/19/20/23/26/27/28/29/35/39/40 的正文
 在 `{{AIDP_HOME}}/rules/{code,frontend,backend}.md`（按 `paths:` 自动加载）。

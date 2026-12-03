@@ -106,7 +106,7 @@ project/
 │       └── sprints/            # Sprint 记录
 ├── env/                        # 环境配置
 ├── .github/                    # CICD 流水线定义（默认 GitHub Actions；其他平台按其约定）
-├── AGENTS.md                   # 项目记忆文件（Claude Code 下为 CLAUDE.md）
+├── AGENTS.md                   # 项目记忆文件
 └── README.md                   # 项目说明
 ```
 

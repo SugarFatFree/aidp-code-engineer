@@ -536,7 +536,7 @@ cd code/backend/{module-name}
 
 ## 9. AGENTS.md（项目记忆文件）
 
-**用途**：AI Agent 每次启动必读的主入口文件（Codex / DeepSeek Harness 读 `AGENTS.md`；Claude Code 读 `CLAUDE.md`，二者并存时 `CLAUDE.md` 仅引用 `AGENTS.md`）。
+**用途**：AI Agent 每次启动必读的主入口文件（正文恒在 `AGENTS.md`，Codex / DeepSeek Harness 直接读；Claude Code 读 `CLAUDE.md`，它恒为一行 `@AGENTS.md` 薄壳，经导入读到同一份正文）。
 
 > ⚠️ **本章节不内嵌完整模板**：内嵌副本易落后于 `AGENTS.md` 实际权威版本。**请直接读取当前项目根目录的 `AGENTS.md` 实际文件**——新建/升级项目时由 `aidp-code-engineer` SKILL 把脚手架的下发记忆源渲染分发到项目根，项目内以该实际文件为准。
 >

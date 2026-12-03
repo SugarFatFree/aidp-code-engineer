@@ -10,7 +10,7 @@
 |----|-------------|-------|------------------|
 | 判定依据（项目根） | `.claude/` | `.codex/` | `.dsh/` |  <!-- runtime-path-ignore: 指 Agent 自身目录这一概念，非运行契约路径，两包均保持原样 -->
 | 运行契约真源 | 当前 Agent 的 `{{AIDP_HOME}}/` 渲染副本 | 当前 Agent 的 `{{AIDP_HOME}}/` 共享运行包 | 当前 Agent 的 `{{AIDP_HOME}}/` 共享运行包 |
-| 项目记忆文件 | `CLAUDE.md`（与其他 Agent 并存时为 `@AGENTS.md` 薄壳） | `AGENTS.md` | `AGENTS.md` |
+| 项目记忆文件 | `CLAUDE.md`（恒为 `@AGENTS.md` 薄壳，正文在 `AGENTS.md`） | `AGENTS.md` | `AGENTS.md` |
 | SKILL 目录 | `.claude/skills/` | `.agents/skills/` | `.agents/skills/`（与 Codex 共用） |<!-- runtime-path-ignore: 适配位对照，必须逐字写出各 Agent 的目录 -->
 | AIDP 命令入口 | `/sprint-dev …`（`.claude/commands/`） | `$sprint-dev …`（`.codex/skills/aidp/`，仅显式调用） | `/sprint-dev …`（`.dsh/commands/`） |<!-- runtime-path-ignore: 适配位对照，必须逐字写出各 Agent 的目录 -->
 | 插件（`各 Agent 的运行根/plugins/`） | `.claude/plugins/<name>/` + settings 登记 marketplace 并启用 | 嵌套 SKILL 位于 `.agents/skills/<name>/skills/`，MCP 合并到 `.codex/config.toml` | 嵌套 SKILL 与 Codex 共用 `.agents/skills/<name>/skills/`，MCP 汇总到 `.dsh/mcp.json` |<!-- runtime-path-ignore: 适配位对照，必须逐字写出各 Agent 的目录 -->
@@ -19,6 +19,17 @@
 | UserPromptSubmit hook（消息级 `request_id` 注入，`hooks/request-id-inject.py`） | `.claude/settings.json`（`hooks.UserPromptSubmit`） | `.codex/hooks.json`（`hooks.UserPromptSubmit`；事件名与 stdout 注入以所用版本官方文档为准） | **未证实，不装配**——授权来源须显式给出 `request_id`，取不到仍 `UNAUTHORIZED`；详见 `{{AIDP_HOME}}/hooks/README.md` |
 
 模板仓库的 `.aidp` 仅供维护，下游根目录没有该源码目录；以下 `{{AIDP_HOME}}` 是安装后解析的运行目录。**生成入口**由 `python3 {{AIDP_HOME}}/scripts/agent_sync.py` 生成（不入库，登记在 `.gitignore` 托管块）；⛔ 与运行真源**同址**的那些不算生成入口——运行根降层后 Claude Code 的 `commands/` `skills/` `plugins/` 就是契约本体、必须入库，`agent_sync.py` 判定 identity 后整体跳过它们；命令只在 `{{AIDP_HOME}}/commands/`、公共 SKILL 只在 `{{AIDP_HOME}}/skills/`、插件只在 `{{AIDP_HOME}}/plugins/`。Codex 命令位于官方发现根 `.codex/skills/aidp/`，带 `disable-model-invocation: true` 与 `agents/openai.yaml` 的 `allow_implicit_invocation: false`。该入口**不内联命令正文**，只声明「第一动作 = Read `{{AIDP_HOME}}/commands/<命令>.md`」；正文明确串联 `/foo args` 时同法读取 `{{AIDP_HOME}}/commands/foo.md`，把 `args` 原样作为 `$ARGUMENTS` 内联执行；未知命令或无法唯一映射时 fail closed。`AIDP_AGENT=codex,claude` 环境变量可覆盖自动判定。
+
+### 记忆文件形态统一：正文恒在 `AGENTS.md`，`CLAUDE.md` 恒为 `@AGENTS.md` 薄壳
+
+无论启用哪些 Agent（含只有 Claude Code），都是同一形态，不提供形态配置键。取舍：
+
+- **单一落点**：正文只有一份，不存在「只有 Claude Code 时在 `CLAUDE.md`、并存时搬到 `AGENTS.md`」的条件分支，读写脚本经 `agent_env.py memory-file` 取路径时没有 Agent 组合的特例。
+- **切换 / 新增 Agent 无需迁移**：之后新增 `.codex/` 或 `.dsh/`，`AGENTS.md` 早已存在，Codex / DeepSeek Harness 直接读到正文；不依赖「新增 Agent 后记得重跑装配才把正文搬出 `CLAUDE.md`」。
+- **与模板仓库自身一致**：本模板仓库根即 `AGENTS.md` 正文 + `CLAUDE.md` 一行 `@AGENTS.md`，下游与之同形。
+- **Claude Code 读取无体验差异**：Claude Code 的 `CLAUDE.md` 支持 `@路径` 导入，被导入文件与 `CLAUDE.md` 一同在会话启动时载入上下文，相对路径相对于含导入语句的文件解析；官方文档给出的做法正是「`CLAUDE.md` 导入 `@AGENTS.md`」。本模板仓库自身即此形态，Claude Code 会话里可见 `CLAUDE.md` 与被导入的 `AGENTS.md` 正文同时载入。需注意：导入不在 Markdown 代码块 / 行内代码里生效；`@AGENTS.md` 必须独占一行写在正文行里。上述语义以所用 Claude Code 版本的官方文档为准。
+
+旧项目迁移（`upgrade` / `migrate` 自动完成，覆盖前备份到 `.aidp-backup-<时间戳>/`）：只有 `CLAUDE.md` 正文 → 迁入 `AGENTS.md`（非 AIDP 形态并入「项目自定义」段并进入语义改写队列）；只有 `AGENTS.md` 正文 → 保持，`CLAUDE.md` 缺失则补薄壳；两份并存且不同 → AIDP 形态那份为主，另一份非重复内容并入「项目自定义」段，`CLAUDE.md` 转薄壳。重复运行幂等，不重复并入。
 
 ### 执行策略
 

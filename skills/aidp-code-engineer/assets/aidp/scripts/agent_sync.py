@@ -498,22 +498,87 @@ def validate_memory_bodies(bodies: dict):
                          "或运行 aidp-code-engineer upgrade，由脚手架备份后把另一份的非重复内容并入「项目自定义」段")
 
 
+REWRITE_QUEUE_FILE = ".aidp-rewrite-queue.txt"
+
+
+def _queue_lines(root: Path):
+    """读语义改写队列；不存在 → None。不可读 / 非 UTF-8 不能当作无队列，必须拒绝。"""
+    path = root / REWRITE_QUEUE_FILE
+    if not os.path.lexists(path):
+        return None
+    try:
+        return path.read_text(encoding="utf-8").splitlines(keepends=True)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"[agent_sync] 无法读取 {REWRITE_QUEUE_FILE}，拒绝迁移记忆文件（改写队列状态不明）：{exc}；"
+                         "请运行 aidp-code-engineer upgrade") from exc
+
+
+def _retarget_queue(lines: list) -> list:
+    """队列里指向 CLAUDE.md 的待办改指 AGENTS.md：CLAUDE.md 成薄壳后，原目标不再承载正文。
+
+    入队时记的 sha256 是原正文的指纹，正文逐字节搬进 AGENTS.md 后指纹仍然成立，无需改动其余列；
+    已有 AGENTS.md 待办时丢弃 CLAUDE.md 那条，避免同一份正文两条待办。
+    """
+    def target(line):
+        return line.split("\t", 1)[0] if line.strip() and not line.lstrip().startswith("#") else None
+
+    has_agents = any(target(line) == "AGENTS.md" for line in lines)
+    out = []
+    for line in lines:
+        if target(line) == "CLAUDE.md":
+            if has_agents:
+                continue
+            line = "AGENTS.md" + line[len("CLAUDE.md"):]
+            has_agents = True
+        out.append(line)
+    return out
+
+
+def _backup_memory_files(plan: Plan, names: list):
+    """改写前把将被覆盖的记忆文件备份到 `.aidp-backup-<时间戳>/`（与 scaffold 同名同格式，保留策略一并生效）。"""
+    from datetime import datetime
+    todo = [n for n in names if (plan.root / n).is_file() and not (plan.root / n).is_symlink()]
+    if not todo:
+        return
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
+    backup = plan.root / f".aidp-backup-{stamp}"
+    for name in todo:
+        plan.actions.append({"op": "backup", "path": f"{backup.name}/{name}"})
+        if plan.apply:
+            backup.mkdir(exist_ok=True)
+            shutil.copy2(plan.root / name, backup / name)
+
+
 def sync_memory(plan: Plan, agents: list):
     """项目记忆正文恒在 AGENTS.md，CLAUDE.md 恒为 @AGENTS.md 薄壳——与启用哪些 Agent 无关。
 
     只有 CLAUDE.md 有正文（旧项目）→ 正文搬进 AGENTS.md，⛔ 不丢；AGENTS.md 有正文 → CLAUDE.md 写薄壳。
     两份都没有正文时不凭空造文件（薄壳指向一个不存在的正文没有意义）。
+    ★ 迁移会改写 CLAUDE.md（及可能存在的空 AGENTS.md）：先备份到 `.aidp-backup-<时间戳>/`；
+      语义改写队列里指向 CLAUDE.md 的待办同步改指 AGENTS.md，否则 CLAUDE.md 变薄壳后会被误判为「已改写」。
+      队列不可读时拒绝迁移并指向 upgrade。两份正文不同仍 fail closed（validate_memory_bodies）。
     """
     root = plan.root
     agents_md, claude_md = root / "AGENTS.md", root / "CLAUDE.md"
     bodies = memory_bodies(root)
     validate_memory_bodies(bodies)
     c_body, a_body = bodies.get("CLAUDE.md", ""), bodies.get("AGENTS.md", "")
+    queue = _queue_lines(root) if c_body else None
+    overwritten = []
+    if (a_body or c_body) and _read(claude_md) != SHELL_BODY:
+        overwritten.append("CLAUDE.md")
+    if not a_body and c_body and _read(agents_md).strip():
+        overwritten.append("AGENTS.md")
+    _backup_memory_files(plan, overwritten)
     if not a_body and c_body:
         plan.write_text(agents_md, c_body)
         a_body = c_body
     if a_body:
         plan.write_text(claude_md, SHELL_BODY)
+    if queue is not None:
+        moved = _retarget_queue(queue)
+        if moved != queue:
+            plan.write_text(root / REWRITE_QUEUE_FILE, "".join(moved))
 
 
 # ── 原生命令与 SKILL 入口 ────────────────────────────────────────────────────

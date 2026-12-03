@@ -1235,6 +1235,127 @@ def test_memory_shell_comments_do_not_hide_rules():
           not AS._is_shell("<!-- 独有规则\n@AGENTS.md\n"))
 
 
+def _backups(root):
+    return sorted(root.glob(".aidp-backup-*"))
+
+
+QUEUE_HEADER_LINES = "# AIDP 语义改写待办清单（测试夹具）\n\n"
+
+
+def test_memory_migration_backs_up_and_keeps_queue_consistent():
+    print("【agent_sync 单独迁移旧记忆形态：先备份、改写队列同步、三种旧形态幂等】")
+    # ① 只有 CLAUDE.md 正文：备份原文 → 搬入 AGENTS.md → CLAUDE.md 成薄壳；幂等
+    root = _mkrepo(markers=(".claude",))
+    try:
+        rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        saved = _backups(root)
+        check("① 只有 CLAUDE.md 正文：迁移前备份原文到 .aidp-backup-<时间戳>/CLAUDE.md",
+              rc == 0 and len(saved) == 1 and _read(saved[0] / "CLAUDE.md") == BODY)
+        check("① 正文已搬进 AGENTS.md、CLAUDE.md 成薄壳",
+              _read(root / "AGENTS.md") == BODY and _read(root / "CLAUDE.md") == AS.SHELL_BODY)
+        check("① 备份动作写进输出", any(a.get("op") == "backup" and "CLAUDE.md" in a.get("path", "")
+                                   for a in out.get("actions", [])))
+        rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        check("① 二次运行幂等：无新备份、无记忆文件动作",
+              rc == 0 and len(_backups(root)) == 1
+              and not [a for a in out.get("actions", []) if a.get("path") in ("CLAUDE.md", "AGENTS.md")])
+    finally:
+        _rm(root)
+
+    # ② 只有 AGENTS.md 正文：不改正文、不备份（只补薄壳）
+    root = _mkrepo(markers=(".claude",), claude_md=None, agents_md=BODY)
+    try:
+        rc, _, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        check("② 只有 AGENTS.md 正文：正文不变、补薄壳、无需备份",
+              rc == 0 and _read(root / "AGENTS.md") == BODY and _read(root / "CLAUDE.md") == AS.SHELL_BODY
+              and not _backups(root))
+        rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude", "--check")
+        check("② 幂等", rc == 0 and out.get("actions") == [])
+    finally:
+        _rm(root)
+
+    # ③ 两份并存且不同：拒绝，两份原文与备份目录均不出现
+    root = _mkrepo(markers=(".claude",), agents_md=BODY + "\n团队补充。\n")
+    try:
+        before = (_read(root / "AGENTS.md"), _read(root / "CLAUDE.md"))
+        for _ in range(2):
+            rc, out, _, err = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+            check("③ 两份并存且不同：拒绝（exit 2）、两份原文不变、不产生备份",
+                  rc == 2 and (_read(root / "AGENTS.md"), _read(root / "CLAUDE.md")) == before
+                  and not _backups(root))
+    finally:
+        _rm(root)
+
+    # ④ 并存且相同：CLAUDE.md 归一为薄壳，原文先备份；幂等
+    root = _mkrepo(markers=(".claude",), agents_md=BODY)
+    try:
+        rc, _, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        saved = _backups(root)
+        check("④ 两份相同：CLAUDE.md 先备份再归一为薄壳，AGENTS.md 不动",
+              rc == 0 and len(saved) == 1 and _read(saved[0] / "CLAUDE.md") == BODY
+              and not (saved[0] / "AGENTS.md").exists()
+              and _read(root / "AGENTS.md") == BODY and _read(root / "CLAUDE.md") == AS.SHELL_BODY)
+        _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        check("④ 幂等：无新备份", len(_backups(root)) == 1)
+    finally:
+        _rm(root)
+
+    # ⑤ --check 不落盘（不建备份、不改文件）
+    root = _mkrepo(markers=(".claude",))
+    try:
+        rc, out, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude", "--check")
+        check("⑤ --check：报告漂移但不备份、不改写",
+              rc == 1 and not _backups(root) and _read(root / "CLAUDE.md") == BODY
+              and not (root / "AGENTS.md").exists())
+    finally:
+        _rm(root)
+
+    # ⑥ 队列里指向 CLAUDE.md 的待办随迁移改指 AGENTS.md；指纹列不变；其余行与表头原样
+    root = _mkrepo(markers=(".claude",))
+    try:
+        sha = hashlib_sha256(BODY)
+        queue = (QUEUE_HEADER_LINES + f"CLAUDE.md\t.claude/skills/x/assets/AGENTS.md.tpl\t{sha}\t[]\n"
+                 + "docs/README.md\t.claude/skills/x/assets/docs/README.md\tabc\n")
+        (root / ".aidp-rewrite-queue.txt").write_text(queue, encoding="utf-8")
+        rc, _, _, _ = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        expect = queue.replace("CLAUDE.md\t", "AGENTS.md\t", 1)
+        check("⑥ 队列目标 CLAUDE.md → AGENTS.md，其余内容原样",
+              rc == 0 and _read(root / ".aidp-rewrite-queue.txt") == expect)
+        check("⑥ 队列里的指纹仍等于目标文件当前 sha256（未被误判为已改写）",
+              hashlib_sha256(_read(root / "AGENTS.md")) == sha)
+        _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        check("⑥ 幂等", _read(root / ".aidp-rewrite-queue.txt") == expect)
+    finally:
+        _rm(root)
+
+    # ⑦ 队列已有 AGENTS.md 待办：不重复入队
+    root = _mkrepo(markers=(".claude",))
+    try:
+        queue = (QUEUE_HEADER_LINES + "AGENTS.md\tt\tx\n" + "CLAUDE.md\tt\tx\n")
+        (root / ".aidp-rewrite-queue.txt").write_text(queue, encoding="utf-8")
+        _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        text = _read(root / ".aidp-rewrite-queue.txt")
+        check("⑦ 已有 AGENTS.md 待办时丢弃 CLAUDE.md 重复项", text.count("AGENTS.md\t") == 1 and "CLAUDE.md\t" not in text)
+    finally:
+        _rm(root)
+
+    # ⑧ 队列不可读：拒绝迁移并指向 upgrade，文件不动
+    root = _mkrepo(markers=(".claude",))
+    try:
+        (root / ".aidp-rewrite-queue.txt").write_bytes(b"\xff\xfe\x00bad")
+        rc, out, _, err = _run(SYNC_PY, "--root", str(root), "--agents", "claude")
+        check("⑧ 队列不可读 → 拒绝（exit 2）并指向 upgrade，CLAUDE.md 不动、无 AGENTS.md",
+              rc == 2 and "upgrade" in (out.get("error", "") + err)
+              and _read(root / "CLAUDE.md") == BODY and not (root / "AGENTS.md").exists() and not _backups(root))
+    finally:
+        _rm(root)
+
+
+def hashlib_sha256(text):
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def test_different_memory_bodies_fail_closed():
     for agents in ("claude,codex", "claude,dsh", "claude", "codex"):
         for extra in ((), ("--check",)):
@@ -2237,6 +2358,7 @@ def main():
     test_agent_env()
     test_sync_all_agents_managed_copy()
     test_memory_migration_shapes()
+    test_memory_migration_backs_up_and_keeps_queue_consistent()
     test_different_memory_bodies_fail_closed()
     test_memory_shell_comments_do_not_hide_rules()
     test_copy_mode_and_errors()

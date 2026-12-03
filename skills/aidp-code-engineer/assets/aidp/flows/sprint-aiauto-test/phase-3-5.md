@@ -73,9 +73,9 @@ if official=="1":
         if rc not in (0,3): print("#3 通知未送达，保留通知台账重试",file=sys.stderr)
     executed=read_payload(exec_dir / "data" / (b+".js"))
     if finalize_ready(p) and finalize_ready(executed):
-        subprocess.run([sys.executable,str(script/"baseline_edit.py"),"--version",v,"--build",b,
-            "set","status","closed","ai_report_finalized","true","ai_report_finalized_at","@now",
-            "finished_at","@now","pass_rate",json.dumps(p["summary"].get("passRate"))],check=True)
+        # ★ 唯一定稿入口：先把冻结事实随报告落盘（同一 emit 写入路径），读回校验后才置 baseline 冻结标记
+        subprocess.run([sys.executable,str(script/"report_finalize.py"),"--version",v,"--build",b,"--kind","exec",
+            "--pass-rate",json.dumps(p["summary"].get("passRate"))],check=True)
     else:
         print("报告已交付，但验证尚不完整：不 closed、不 ai_report_finalized、不冻结；按原预算/重试协议补核验")
 else:
@@ -156,8 +156,9 @@ BEV="python3 {{AIDP_HOME}}/scripts/baseline_edit.py --version ${TARGET_VERSION:?
 PASS_RATE=$(grep -oE '"passRate"[[:space:]]*:[[:space:]]*[0-9.]+' \
   "docs/reports/${TARGET_VERSION}/AI执行报告/data/${BUILD}.js" 2>/dev/null \
   | head -1 | grep -oE '[0-9.]+$')
-$BEV --build "${BUILD:?}" set status closed ai_report_finalized true \
-  ai_report_finalized_at @now finished_at @now pass_rate "${PASS_RATE:-0}"
+# ★ 唯一定稿入口：冻结事实先随报告落盘（不依赖 --force-amend），读回校验后再置 baseline 冻结标记；失败可重跑续完
+python3 {{AIDP_HOME}}/scripts/report_finalize.py --version "${TARGET_VERSION:?}" --build "${BUILD:?}" --kind exec \
+  --pass-rate "${PASS_RATE:-null}" || exit "$?"
 ```
 **`ai_report_finalized` / `ai_report_finalized_at` 是「报告不可变铁律」的冻结基准**：此后 `emit-report.py` 对本 build 再写 data 直接拒绝 exit 2（除非 `--force-amend` 留痕）、`autopilot-ceremony-gate.py --stage final` 校 data mtime 不得晚于 `ai_report_finalized_at`（详见两脚本 + 命令主体文首 ⛔「报告不可变铁律」）。
 

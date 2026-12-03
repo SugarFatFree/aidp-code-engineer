@@ -143,7 +143,10 @@ NO_JOINT_FREEZE
     echo "⚠️ 未收敛第 $STREAK 轮：#R 已尝试发送；不冻结，下一 tick 继续重测"
     exit 0
   fi
-  $BE --version "$V" --build "$B" set ai_report_finalized true ai_report_finalized_at @now
+  # 未收敛仅冻结报告，保留 build 状态；失败即停。
+  PR=$(grep -oE '"passRate"[[:space:]]*:[[:space:]]*[0-9.]+' "docs/reports/${V}/AI执行报告/data/${B}.js" 2>/dev/null | head -1 | grep -oE '[0-9.]+$')
+  python3 {{AIDP_HOME}}/scripts/report_finalize.py --version "$V" --build "$B" --kind exec --outcome unconverged \
+    --pass-rate "${PR:-null}" || exit "$?"
   VCS_MODE=$(python3 {{AIDP_HOME}}/scripts/vcs.py mode) || exit 1
   FROZEN_HEAD=""
   if [ "$VCS_MODE" = "git" ]; then

@@ -61,6 +61,10 @@
 | `test_release_baseline_policy.py` | 发布基线策略：`project.visibility` 读取 API / CLI、`release_baseline_check.py` 的凭据降级（internal → INFO）与引导层口令同形、首个版本缺增量轨 INFO 跳过、约定 37 新增判据（部署 SQL 不得手改 / 结构性数据行 / 值来源分类 / 部署资产边界）的规则正文 | `python3 .aidp/scripts/tests/test_release_baseline_policy.py` | Python 标准库 |
 | `test_collector_readonly.py` | 基线采集器只读断言（`check_collector_readonly.py`：数据库仅 SELECT / 配置中心仅 GET、注释与 `out/` 不计、硬编码口令与缺打码告警、规约文档引用校验） | `python3 .aidp/scripts/tests/test_collector_readonly.py` | Python 标准库 |
 | `test_release_gates.py` | 发布期硬门（`check_release_residual_gate.py` 等的双侧对照 + 各脚本 `--self-check`） | `python3 .aidp/scripts/tests/test_release_gates.py` | Python 标准库 |
+| `test_report_finalize.py` | 报告内冻结事实、定稿重试保持结论、未收敛状态及自定义 baseline | `python3 .aidp/scripts/tests/test_report_finalize.py` | Python 标准库 |
+| `test_test_only_deploy_gate.py` | 真实 test-only 围栏无部署阻塞、坏状态拒绝、已有部署复用 | `python3 .aidp/scripts/tests/test_test_only_deploy_gate.py` | Python 标准库 + Bash |
+| `test_selftest_supplement_chain.py` | fresh 与补充分路、增量续编、索引追加与只读基线保护 | `python3 .aidp/scripts/tests/test_selftest_supplement_chain.py` | Python 标准库 + Bash |
+| `test_flow_baseline_writers.py` | 真实 Python subprocess 写入与注释、无关程序反例 | `python3 .aidp/scripts/tests/test_flow_baseline_writers.py` | Python 标准库 |
 | `test_report_immutability.py` | 报告不可变门（已 finalize build 的篡改检出 + skeleton 期前移）+ driver 如实性窗口 + `renderMode` 取证来源 | `python3 .aidp/scripts/tests/test_report_immutability.py` | Python 标准库 |
 | `test_unattended_recovery.py` | 无人值守失败处置与自动恢复：`autopilot_fail_handle.py --command` 按链路取唤醒源、同 reason 冻结幂等、未达阈不发通知、冻结写本地告警台账 `memory/.aidp/alerts.jsonl`；`autopilot_unfreeze.py` 环境类复探（退避 + 上限）/ `--clear` / `--manual`；推送围栏「合并到部署源」失败即中止并切回开发分支、`DEV_BRANCH` 登记；`autopilot_tech_boundary.py` 技术边界预确认判定 | `python3 .aidp/scripts/tests/test_unattended_recovery.py` | Python 标准库 |
 | `test_stop_guard.py` | 缺build与handback失败的Stop阻止上限、告警去重及成功清计数 | `python3 .aidp/scripts/tests/test_stop_guard.py` | Python标准库、真实hook进程 |

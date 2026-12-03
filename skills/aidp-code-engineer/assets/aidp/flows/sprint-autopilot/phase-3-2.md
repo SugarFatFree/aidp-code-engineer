@@ -28,8 +28,8 @@
 > **staged gate（消时序死结）**：委派前 + 发 #F 前跑 `--stage skeleton`（交付台账尚未产生、不校它）；**唯一 `--stage final` 门 = 测试链路 Phase 3.7**（两份报告都 finalize 落盘后才校交付台账）。静态-only 路径（`deployment.mode=none`）无浏览器测试，autopilot Phase 3.4 自己跑一次 `--stage final`。下方 Phase 3.0~3.4 是详细展开（单一信源仍在各 Phase）。
 
 > ⛔ **流程裁剪唯一授权原则（P0-0 总纲 · exit-1 级铁律）**：`/sprint-autopilot` 的**默认路径恒为全流程**——**版本规划(`/version`) → 全量开发(`/sprint-batch`) → 部署 → AI自动化测试**。任何流程的跳过，**唯一合法来源 = 用户显式声明**：① 显式 flag（`--skip-dev` / `--skip-deploy` / `--skip-pre-release` / `--no-planning` / `--skip-aiauto-test`）；② 交互式 `AskUserQuestion` 中用户主动选择。**禁止**由关键词 grep、需求语义判定、产物存在性推断等**任何隐式方式**触发跳过。
-> - **模型对需求类型的判断（新功能 / bug修复 / 优化增量）只允许影响【在某个流程内部做什么工作】，绝不允许影响【是否执行该流程】**——即：允许 `incremental` 影响"开发阶段跑 `/sprint-dev` 累进而非全量 Sprint"，**不允许**它影响"要不要跑 `/version`"（那由 3.1.0 的 `PLANNING_DONE` 硬判据决定，见 P0-1）。
-> - **按上下文分流问不问**（纠正旧"任何情况都不许问 ENTRY_MODE"的过宽禁令）：**`/loop` 无人值守（`LOOP_UNATTENDED=1`）→ 走保守默认（= 全流程、不裁剪、不弹窗）**；**交互式（用户在场）+ 裁剪意图不明 → 必须 `AskUserQuestion` 让用户定**。旧"防无人值守挂死"的初衷靠"无人值守走保守默认"达成，不再靠"一律禁问"。
+> - 需求类型只决定阶段内的工作，不决定跳过阶段；`incremental` 是否跳过 `/version` 仍由 3.1.0 的 `PLANNING_DONE` 硬判据决定（P0-1）。
+> - `/loop` 无人值守（`LOOP_UNATTENDED=1`）默认全流程，不裁剪、不弹窗；交互式裁剪意图不明时 `AskUserQuestion`。
 > - 回检 = Phase 3.4 收尾门 `autopilot-ceremony-gate.py` 的**规划产物存在性检查**（P0-2：`full`/`incremental` 缺六类规划产物且无 `--no-planning` 台账 → `exit 1`）。
 
 1. **识别入口模式 `ENTRY_MODE`**（决定 Phase 3 走法 + build 号铸造/复用）：
@@ -37,17 +37,17 @@
    # ★ 本 tick 参数由 0.0.0 解析并落盘，此处读回（分片间 shell state 不跨 Bash 调用持久）
    eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"
    ENTRY_MODE="full"    # ★ 默认恒为 full 全流程（版本规划→全量开发→部署→AI测试）；任何流程裁剪只能来自【用户显式声明】，绝不由语义/关键词隐式触发（P0-0 唯一授权原则）
-   # ── test-only（跳过开发、只部署+测）：唯一无条件来源 = 显式 flag --skip-dev ──
+   # ── test-only（跳过开发、复用已有部署+测）：唯一无条件来源 = 显式 flag --skip-dev；授权不含 deploy/commit/push，无 last_deployed_at 即明确阻塞、不新部署 ──
    [ "$SKIP_DEV" = 1 ] && ENTRY_MODE="test-only"
    # ★ test-intent 关键词【不再隐式置 test-only】（隐式裁剪会架空显式 flag，P0-0 根因）：
-   #   交互式（LOOP_UNATTENDED=0）+ 命中 test-intent 且未带 --skip-dev → AskUserQuestion 问用户「全流程 / 仅部署+测试」，选「仅测试」才裁剪；
+   #   交互式（LOOP_UNATTENDED=0）+ 命中 test-intent 且未带 --skip-dev → AskUserQuestion 问用户「全流程 / 仅复用已有部署+测试」，选「仅测试」才裁剪；
    #   /loop 无人值守（LOOP_UNATTENDED=1）→ 保守默认 full（不裁剪、不弹窗），仅 --skip-dev 才 test-only。
-   # ⛔⛔ 本 AskUserQuestion 的维度【唯一且仅有：开发范围】——严格二选一「① 全流程（默认） ② 仅部署+测试(test-only)」，绝不多拆第三维（铁律，堵本次反馈根因）：
+   # ⛔⛔ 本 AskUserQuestion 的维度【唯一且仅有：开发范围】——严格二选一「① 全流程（默认） ② 仅复用已有部署+测试(test-only)」，绝不多拆第三维（铁律，堵本次反馈根因）：
    #   ★ 严禁把「测试失败自动修复复测闭环」拆成第三个选项、也严禁把不含它的变体标「推荐」
    #     （它是每 tick 默认仪式、三模式恒开，不是用户决策点；论证见 rationale.md「维度唯一」）
    if [ "$ENTRY_MODE" = "full" ] && [ "$SKIP_DEV" != 1 ] && echo "$USER_INTENT" | grep -qE "已完成|已就绪|只.*测|后续.*(测试|自动化)|执行.*自动化测试"; then
      if [ "$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py get autopilot.loop_unattended_this_tick --default 0)" = "0" ]; then
-       : # 交互式：<AskUserQuestion 严格二选一「① 全流程（默认） ② 仅部署+测试(test-only)」——用户选②才置 ENTRY_MODE=test-only；不选则保持 full。两选项都恒含自动修复复测闭环，不得增设"含/不含自动修复"维度>
+       : # 交互式：<AskUserQuestion 严格二选一「① 全流程（默认） ② 仅复用已有部署+测试(test-only)」——用户选②才置 ENTRY_MODE=test-only；不选则保持 full。两选项都恒含自动修复复测闭环，不得增设"含/不含自动修复"维度>
      else
        echo "🔒 无人值守命中 test-intent 但未带 --skip-dev → 保守默认 full（不隐式裁剪开发）"
      fi
@@ -57,11 +57,14 @@
    #     ① 需求语义为对已交付功能的增量（bug修复/功能优化/字段对齐）  ② 目标版本 PLANNING_DONE=1（四类规划产物齐，3.1.0 判定）
    #   本步只据①置【暂定 incremental】；②由 3.1.0 计算 PLANNING_DONE 后【最终裁定】——PLANNING_DONE=0 即强制回 full、照跑 /version（全新版本号本身即意味一个版本、版本就该有规划）。
    #   语义判不准时从严按 full。关键词仅辅助：修复/修一下/bug/缺陷/优化/调整/对齐/微调/改一下。
-   # ⛔ 语义判定不能写进 && 链：`<…>` 不是 shell 语法，bash 在**解析期**就整块拒绝，
-   #    同块的 ENTRY_MODE 判定与落盘会一行都不执行（`check_flow_bash_syntax` 先把 `<…>` 中和成
-   #    PLACEHOLDER 再 `bash -n`，故它照样 PASS）。改为：执行体先就地把下一行的 0/1 定死，再参与判定。
+   # 语义判定先填下一行的 0/1，不将 <…> 占位符写进 && 链（会使整个围栏解析失败）。
    INTENT_IS_INCREMENTAL=0   # ← 执行体据需求意图语义判定「已交付功能的增量修复或优化」时就地改 1
    [ "$ENTRY_MODE" = "full" ] && [ -n "$USER_INTENT" ] && [ "$INTENT_IS_INCREMENTAL" = "1" ] && ENTRY_MODE="incremental"   # 暂定，待 3.1.0 硬判据②裁定
+   # ★ 显式 flag 与交互选择均经过此门：非零立即结束本 tick，不产骨架、不部署、不委派。
+   # rc3 = 无已有部署，等待全流程或另行授权的部署完成后重试；rc2 = 状态故障，修复后重试。
+   if [ "$ENTRY_MODE" = test-only ]; then
+     python3 {{AIDP_HOME}}/scripts/test_only_deploy_gate.py --version "${TARGET_VERSION:?}" || exit "$?"
+   fi
    echo "🚪 入口模式：$ENTRY_MODE（incremental 为暂定，最终由 3.1.0 PLANNING_DONE 裁定）"
    # ★ 立即落盘（勿删）：baseline 真源 autopilot_entry_mode 由 3.1.0 写，而 test-only 恰恰整段跳过 3.1
    #   → 不在此落盘则后续 tick 恒回落 full：test-only 被送进开发循环、收尾门索要不该发的卡、3 tick 冻结。
@@ -84,7 +87,7 @@
 
 3. **【前置门 · 不可跳过】委派 `/sprint-aiauto-test` 之前必须先完整跑完子流程 R**：
    - `ENTRY_MODE=full`：按 Phase 3.1 → 3.1.5 → 3.2（开发 + 部署）→ 3.3 → 3.4 正常往下，子流程 R 在主路径内自然完成；浏览器实测由用户挂的 `/loop 5m /sprint-aiauto-test --unattended --no-loop` 异步承担。
-   - `ENTRY_MODE=test-only`：**跳过 Phase 1「无变化即退出」门 + 跳过 Phase 3.2 开发循环**，但**必须按顺序执行子流程 R 的骨架部分（R-1 → R-2 如需 → R-3 骨架）**；**仅当 R-3 骨架产物硬核自检通过后**，才 invoke `/sprint-aiauto-test --unattended [--no-loop]` 跑浏览器实测（⛔ **`LOOP_UNATTENDED=1` 时 `--unattended` 必带**，`--no-loop` 仅在 `HAS_WAKE_SOURCE=1` 时追加；裸委派会让被调侧判出 `LOOP_UNATTENDED=0`、在 tick 内退化成交互式挂死；铁律单一信源 = `phase-0-1.md` 「无人值守信号下传」）。**R-4（finalize testSummary + 发 #3）不在委派前跑** —— 它由 `/sprint-aiauto-test` 在 **#F 之后**作为收尾执行（见其 Phase 3.7），#3 此时才带真实测试结论发出。
+   - `ENTRY_MODE=test-only`：**跳过 Phase 1「无变化即退出」门 + 跳过 Phase 3.2 开发循环**，但**必须按顺序执行子流程 R 的骨架部分（R-1 → R-2 仅复用已有部署、不执行部署 → R-3 骨架）**；**仅当 R-3 骨架产物硬核自检通过后**，才 invoke `/sprint-aiauto-test --unattended [--no-loop]` 跑浏览器实测（⛔ **`LOOP_UNATTENDED=1` 时 `--unattended` 必带**，`--no-loop` 仅在 `HAS_WAKE_SOURCE=1` 时追加；裸委派会让被调侧判出 `LOOP_UNATTENDED=0`、在 tick 内退化成交互式挂死；铁律单一信源 = `phase-0-1.md` 「无人值守信号下传」）。**R-4（finalize testSummary + 发 #3）不在委派前跑** —— 它由 `/sprint-aiauto-test` 在 **#F 之后**作为收尾执行（见其 Phase 3.7），#3 此时才带真实测试结论发出。
    - `ENTRY_MODE=incremental`（bug 修复 / 功能优化增量经 autopilot 入口）：**能走到这里的 incremental 已经过 3.1.0 硬判据②确认 `PLANNING_DONE=1`（目标版本四类规划产物齐、已规划）**——否则已在 3.1.0 被强制降级为 `full` 照跑 `/version`（P0-1）。故此处 `/version` **天然跳过**（是"目标版本已规划"、**不是"用增量名义免除规划"**）；**确需新设计/接口才补跑 `/version` 增量补充，不推翻已有设计**。**incremental 影响的【仅是 Phase 3.2 做什么工作】**：经 `/sprint-bugfix`（缺陷）或 `/sprint-dev` 累进（功能优化/字段对齐）落地实际代码，**而非全量 `/sprint-batch` 跑所有 Sprint**——**它绝不影响"是否跑 /version"这一流程存废（那是 3.1.0 PLANNING_DONE 的职责，P0-0）**。**子流程 R 全程照跑**：R-1 铸本轮 build 号、R-3 finalize AI执行报告骨架、按 `deployment.mode` 部署、发 #1c/#1d 等通知、R-4 收尾（有浏览器测试委派 `/sprint-aiauto-test`、否则 autopilot 自 finalize）。**即 incremental 与 full 的唯一区别是 Phase 3.2 的工作内容（增量改动 vs 全量 Sprint）+ Phase 3.1 是否轻量；build/报告/通知/测试委派全部照常产出**，绝不因"是个小修复"省任何仪式。
    - ⛔ **严禁**：识别到"只跑测试 / dev 已完成"就**直接 invoke `/sprint-aiauto-test`**、跳过子流程 R 骨架。AI执行报告**骨架**（写 `data` 计划态 + 注册 index.html/plan.html 两页）必须由本命令在委派前产出；委派出去的是**浏览器实测 + R-4 收尾**（aiauto-test 在 #F 后 finalize `data` 的 testSummary + 发 #3）。
    - **★ 委派前脚本化硬门（不可靠自律，落为可执行 bash；缺失 `exit 1` 阻断委派）**：在 `invoke /sprint-aiauto-test` 这一步**之前**必须跑通下面这段（**只校骨架，不校 #3 是否已发** —— #3 延后到 #F 后）；非零退出 = 禁止委派，强制回 Phase 3.1.5/3.4 补建（模板缺失则先重跑脚手架，见 3.1.5 step 2 模板硬门）：

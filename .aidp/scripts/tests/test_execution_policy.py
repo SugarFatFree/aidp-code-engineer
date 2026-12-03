@@ -123,46 +123,79 @@ class ExecutionPolicyTests(unittest.TestCase):
                 self.assertIn("同一 request_id", str(raised.exception))
         self.assertNotIn("review", entry.load_context(self.root, first["execution_context"])["allowed_actions"])
 
-    def test_request_id_comes_from_hook_file_or_env_and_never_invents_authorization(self):
+    def _write_request(self, session_id, request_id):
+        path = self.root / "memory/.aidp/requests" / (session_id + ".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"request_id": request_id, "session_id": session_id}), encoding="utf-8")
+
+    def test_request_id_is_bound_to_trusted_session_and_never_the_latest(self):
         import execution_policy as policy
         import os
         bare = {"kind": "user-text", "text": "跑相关测试"}
-        with self.assertRaises(policy.PolicyError) as denied:
-            policy.validate_source(policy.with_request_id(self.root, bare))
-        self.assertIn("UserPromptSubmit", str(denied.exception))
-        state = self.root / "memory/.aidp/current-request.json"
-        state.parent.mkdir(parents=True, exist_ok=True)
-        state.write_text(json.dumps({"request_id": "req-hook-1"}))
-        filled = policy.with_request_id(self.root, bare)
-        self.assertEqual(filled["request_id"], "req-hook-1")
-        self.assertEqual(bare, {"kind": "user-text", "text": "跑相关测试"}, "不改写入参")
-        os.environ["AIDP_REQUEST_ID"] = "req-env-2"
+        saved = {k: os.environ.pop(k, None) for k in ("AIDP_REQUEST_ID", "CLAUDE_CODE_SESSION_ID")}
         try:
-            self.assertEqual(policy.with_request_id(self.root, bare)["request_id"], "req-env-2")
-        finally:
+            with self.assertRaises(policy.PolicyError) as denied:       # 无绑定：要求显式，不取「最新一条」
+                self._write_request("sess-a", "req-a-1")
+                policy.validate_source(policy.with_request_id(self.root, bare))
+            self.assertIn("UserPromptSubmit", str(denied.exception))
+            # A/B 交错：B 最后一条落盘后，A 仍只拿到 A 的 id
+            self._write_request("sess-b", "req-b-9")
+            os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-a"
+            self.assertEqual(policy.with_request_id(self.root, bare)["request_id"], "req-a-1")
+            os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-b"
+            self.assertEqual(policy.with_request_id(self.root, bare)["request_id"], "req-b-9")
+            self.assertEqual(bare, {"kind": "user-text", "text": "跑相关测试"}, "不改写入参")
+            os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-c"           # 无该会话记录：不借用他人的
+            self.assertEqual(policy.current_request_id(self.root), "")
+            os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-a"
+            path = self.root / "memory/.aidp/requests/sess-a.json"
+            path.write_text(json.dumps({"request_id": "req-a-1", "session_id": "sess-x"}), encoding="utf-8")
+            self.assertEqual(policy.current_request_id(self.root), "", "记录内会话不符即拒绝")
+            path.write_text("not json", encoding="utf-8")
+            self.assertEqual(policy.current_request_id(self.root), "")
+            os.environ["AIDP_REQUEST_ID"] = "req-env-2"
+            self.assertEqual(policy.with_request_id(self.root, bare)["request_id"], "req-env-2", "环境变量显式兼容")
             del os.environ["AIDP_REQUEST_ID"]
-        explicit = dict(bare, request_id="mine")
-        self.assertEqual(policy.with_request_id(self.root, explicit)["request_id"], "mine", "显式 id 优先、不覆盖")
-        with self.assertRaises(policy.PolicyError):          # kind/text 不会被代填
-            policy.validate_source(policy.with_request_id(self.root, {"kind": "user-text"}))
-        state.write_text("not json")
-        self.assertEqual(policy.current_request_id(self.root), "")
+            explicit = dict(bare, request_id="mine")
+            self.assertEqual(policy.with_request_id(self.root, explicit)["request_id"], "mine", "显式 id 优先、不覆盖")
+            with self.assertRaises(policy.PolicyError):          # kind/text 不会被代填
+                policy.validate_source(policy.with_request_id(self.root, {"kind": "user-text"}))
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
-    def test_cli_fills_missing_request_id_from_hook_state(self):
-        state = self.root / "memory/.aidp/current-request.json"
-        state.parent.mkdir(parents=True, exist_ok=True)
-        state.write_text(json.dumps({"request_id": "req-cli-9"}))
-        argv = [sys.executable, str(SCRIPTS / "entry_context.py"), "resolve", "--root", str(self.root),
-                "--entry", "sprint-dev", "--version", "V1", "--write-set", "app.py", "--acceptance", "ok",
-                "--authorization-source", json.dumps({"kind": "user-text", "text": "跑相关测试"}), "--json"]
-        done = subprocess.run(argv, capture_output=True, text=True, cwd=str(self.root))
+    def test_cli_and_revise_bind_request_id_to_own_session(self):
+        import os
+        base = [sys.executable, str(SCRIPTS / "entry_context.py")]
+        source = json.dumps({"kind": "user-text", "text": "跑相关测试"})
+        resolve = base + ["resolve", "--root", str(self.root), "--entry", "sprint-dev", "--version", "V1",
+                          "--write-set", "app.py", "--acceptance", "ok", "--authorization-source", source, "--json"]
+        clean = {k: v for k, v in os.environ.items() if k not in ("AIDP_REQUEST_ID", "CLAUDE_CODE_SESSION_ID")}
+        self._write_request("sess-a", "req-cli-a")
+        self._write_request("sess-b", "req-cli-b")
+        env_a = dict(clean, CLAUDE_CODE_SESSION_ID="sess-a")
+        done = subprocess.run(resolve, capture_output=True, text=True, cwd=str(self.root), env=env_a)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        task = entry.load_context(self.root, json.loads(done.stdout.strip().splitlines()[-1])["execution_context"])
-        self.assertEqual(task["authorization_source"][0]["request_id"], "req-cli-9")
-        state.unlink()
-        refused = subprocess.run(argv[:-1] + ["--json"], capture_output=True, text=True, cwd=str(self.root),
-                                 env={**__import__("os").environ, "AIDP_REQUEST_ID": ""})
-        self.assertNotEqual(refused.returncode, 0, "取不到 request_id 时授权照旧拒绝")
+        ctx = json.loads(done.stdout.strip().splitlines()[-1])["execution_context"]
+        self.assertEqual(entry.load_context(self.root, ctx)["authorization_source"][0]["request_id"], "req-cli-a")
+        # revision 消费者：追加授权取调用方自己会话的 id（A 沿用 A；B 的追加只带 B 的 id，绝不借用 A 的）
+        revise = base + ["revise", "--root", str(self.root), "--execution-context", ctx,
+                         "--authorization-source", source, "--json"]
+        same = subprocess.run(revise, capture_output=True, text=True, cwd=str(self.root), env=env_a)
+        self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
+        b_source = json.dumps({"kind": "user-text", "text": "只跑单测"})
+        other = subprocess.run(base + ["revise", "--root", str(self.root), "--execution-context", ctx,
+                                       "--grant", "review", "--authorization-source", b_source, "--json"],
+                               capture_output=True, text=True, cwd=str(self.root),
+                               env=dict(clean, CLAUDE_CODE_SESSION_ID="sess-b"))
+        self.assertEqual(other.returncode, 0, other.stdout + other.stderr)
+        ids = [s["request_id"] for s in entry.load_context(self.root, ctx)["authorization_source"]]
+        self.assertEqual(ids, ["req-cli-a", "req-cli-b"], "每条授权各自带本会话 id，不串号")
+        unbound = subprocess.run(resolve, capture_output=True, text=True, cwd=str(self.root), env=clean)
+        self.assertNotEqual(unbound.returncode, 0, "无会话绑定且无显式 id 时授权照旧拒绝")
 
     def test_natural_request_implements_static_and_related_tests_for_every_identity(self):
         for options in ({}, {"sprint": "007"}, {"entry": "sprint-full"}, {"entry": "sprint-bugfix"}):
@@ -1603,6 +1636,21 @@ class ExecutionPolicyTests(unittest.TestCase):
         test_only = self.resolve(entry="sprint-autopilot", authorization_source=dict(source, options=["--skip-dev"]))
         self.assertNotIn("implement", test_only["context"]["allowed_actions"])
         self.assertNotIn("install", full["context"]["allowed_actions"])
+
+    def test_skip_dev_reuses_existing_deploy_and_never_grants_a_new_one(self):
+        """--skip-dev（test-only）授权不含 deploy/commit/push：新部署即使调用也被 require_action 拒绝；
+        只有不带 --skip-dev 的全流程显式授权才含 deploy（文案承诺以授权为准，不放宽）。"""
+        import execution_policy as policy
+        source = {"kind": "explicit-command", "request_id": "skipdev-deploy", "command": "/sprint-autopilot"}
+        test_only = self.resolve(entry="sprint-autopilot", authorization_source=dict(source, options=["--skip-dev"]))
+        allowed = set(test_only["context"]["allowed_actions"])
+        self.assertFalse({"commit", "push", "deploy", "implement"} & allowed)
+        self.assertIn("live-tests", allowed, "test-only 仍可实测已有部署")
+        with self.assertRaises(policy.PolicyError):
+            policy.require_action(test_only["context"], "deploy")
+        full = self.resolve(entry="sprint-autopilot", authorization_source=dict(source, request_id="full-deploy"))
+        self.assertIn("deploy", full["context"]["allowed_actions"])
+        policy.require_action(full["context"], "deploy")
 
     def test_explicit_command_budgets_support_public_workers_without_changing_natural_defaults(self):
         plain = self.resolve(entry="sprint-full")

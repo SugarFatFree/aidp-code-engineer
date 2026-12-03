@@ -24,8 +24,20 @@ selftest_move() {
     [ ! -e "$1" ] || { printf '❌ 移动未完成：%s → %s\n' "$1" "$2" >&2; return 1; }
   fi
 }
-V_TEST=docs/testing/{version}
-DST_DIR="$V_TEST/研发自测"
+# SKILL 产物根 = {测试文档目录}/{项目名}/，其中 {测试文档目录}=docs/testing/{version}/（step-1-1 显式传入），{项目名} 由 SKILL 自定（无参数）。
+# 定位 = 调用前时间锚 memory/.aidp/selftest-run-{version}.start 之后新写入的 .md 所在子目录，且必须恰好 1 个：
+#   0 个 = 未产出；>1 个 = 同版本并发产物，无法判定归属 → 硬停，不猜测（隔离并发版本）。
+START="memory/.aidp/selftest-run-{version}.start"
+[ -f "$START" ] || { echo "❌ 缺调用前时间锚 $START（step-1-1 须先落锚再调 SKILL）"; exit 1; }
+CANDS=$(find "docs/testing/{version}" -mindepth 2 -maxdepth 2 -type f -name '*.md' -newer "$START" \
+  -not -path 'docs/testing/{version}/研发自测/*' -print 2>/dev/null | while IFS= read -r f; do dirname "$f"; done | sort -u)
+N=$(printf '%s\n' "$CANDS" | sed '/^$/d' | wc -l | tr -d ' ')
+if [ "$N" -ne 1 ]; then
+  echo "❌ SKILL 产物定位失败：锚后新产物子目录 $N 个（须恰好 1；0=未产出，>1=并发版本，硬停）"
+  printf '%s\n' "$CANDS"; exit 1
+fi
+V_TEST=$(printf '%s\n' "$CANDS" | sed '/^$/d')
+DST_DIR="docs/testing/{version}/研发自测"
 PLAN_DST="$DST_DIR/01_研发自测方案.md"   # 索引态方案在 01_（旧锚 00_研发自测方案.md grandfather 兼容）
 
 # ① 用例落盘核验（索引态用例从 02_ 起；grandfather 旧布局用例在 01_/无前缀；归一前先广搜确认 SKILL 确有用例产出）
@@ -51,7 +63,7 @@ if [ -n "$PLAN_SRC" ]; then
       [ -f "$f" ] || continue
       selftest_move "$f" "$DST_DIR/$(basename "$f")" || exit 1
     done
-    [ "$SRC_DIR" != "$V_TEST" ] && [ -z "$(ls -A "$SRC_DIR" 2>/dev/null)" ] && rmdir "$SRC_DIR"
+    [ -z "$(ls -A "$SRC_DIR" 2>/dev/null)" ] && rmdir "$SRC_DIR"   # 搬空后移除 SKILL 产物根（{项目名}/）
     echo "✅ 研发自测索引 + 方案 + 用例已整体归一到 $DST_DIR/（去 {项目名} 子目录、保留 NN_ 前缀）"
   fi
   # 归一到 SKILL 命名总则规范名：① 旧 SKILL 无前缀/带 {项目名}-v{版本} 后缀散文件 → 规范 NN_ 名（用例在 02_）；② 总览/单文件用例保留 SKILL 原名；③ stale 旧锚 00_方案归一到 01_（若已存在则冲突硬停）
@@ -141,4 +153,57 @@ skill 工作要求：只针对本次变更涉及的功能点输出新增 / 修�
 
 回写：在研发自测**专职索引** `00_索引.md` 登记该增量行（类型=补充 + 生成时间；主文档行 = 方案 `01_研发自测方案.md` + 用例总览 `02_自测用例-总览.md`（多文件）/ `02_全量自测用例.md`（单文件）/ 历史 `00_研发自测.md`·`01_全量自测用例.md`（旧布局兜底）——★ 研发自测目录已对齐通用范式，导航锚 = `00_索引.md`（SKILL 第八步收尾产出，见本命令 Step 1）；`01_研发自测方案.md` §8「用例索引」段是方案↔用例的套件级业务导航，由 SKILL 维护，与 `00_索引.md` 文档族清单职责不同、并存不冲突。旧锚 `00_研发自测方案.md` grandfather 兼容识别）
 新增用例 ID 全局唯一（继承原主文档的编号空间，往后递增）
+```
+
+**★ 分路：fresh 与补充模式互斥，各走各的归一块（⛔ 补充轮绝不执行上面的 fresh 归一块，它会整体搬迁并覆盖 00/01/02）**
+- 无 `--supplement`（fresh）：执行上方「Step 1 落盘核验」+ 主归一块。
+- 有 `--supplement={NN}`：只执行下方「补充模式归一块」。前置条件：fresh 基线 `研发自测/01_研发自测方案.md` 与 `00_索引.md` 已存在。
+
+```bash
+# [补充模式归一块] 仅 --supplement 调用；增量平铺续编进既有 研发自测/，不触碰已有 00/01/02 与已归一用例
+selftest_move() {
+  if [ -e "$2" ] || [ -L "$2" ]; then printf '❌ 目标已存在，拒绝覆盖：%s\n' "$2" >&2; return 1; fi
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git ls-files --error-unmatch -- "$1" >/dev/null 2>&1; then
+    git mv -- "$1" "$2" || return 1
+  else
+    mv -n -- "$1" "$2" || return 1
+    [ ! -e "$1" ] || { printf '❌ 移动未完成：%s → %s\n' "$1" "$2" >&2; return 1; }
+  fi
+}
+V_ROOT=docs/testing/{version}
+DST_DIR="$V_ROOT/研发自测"
+IDX="$DST_DIR/00_索引.md"
+PLAN_DST="$DST_DIR/01_研发自测方案.md"
+START="memory/.aidp/selftest-run-{version}.start"
+# 有效 QR 档位由 step-1-1 落盘（与时间锚同机制），本分片从该文件取回并校验，缺失/非法即停
+QR_LEVEL_FILE="memory/.aidp/selftest-qr-{version}.level"
+QR_LEVEL=$(cat "$QR_LEVEL_FILE" 2>/dev/null) || { echo "❌ 缺有效 QR 档位文件 $QR_LEVEL_FILE（step-1-1 须先落盘）"; exit 1; }
+case "$QR_LEVEL" in scripts|critical|full) ;; *) echo "❌ QR 档位非法：'$QR_LEVEL'（须为 scripts|critical|full）"; exit 1 ;; esac
+[ -f "$PLAN_DST" ] && [ -f "$IDX" ] || { echo "❌ 补充模式须先有 fresh 基线（$PLAN_DST / $IDX 缺失）"; exit 1; }
+[ -f "$START" ] || { echo "❌ 缺调用前时间锚 $START（step-1-1 须先落锚再调 SKILL）"; exit 1; }
+# 本次增量产物 = 锚后新写入、且位于版本目录下一层子目录（SKILL 自定名）中的 .md；须恰好 1 个子目录
+CANDS=$(find "$V_ROOT" -mindepth 2 -maxdepth 2 -type f -name '*.md' -newer "$START" \
+  -not -path "$DST_DIR/*" -print 2>/dev/null | while IFS= read -r f; do dirname "$f"; done | sort -u)
+N=$(printf '%s\n' "$CANDS" | sed '/^$/d' | wc -l | tr -d ' ')
+if [ "$N" -ne 1 ]; then echo "❌ 补充产物定位失败：锚后新产物子目录 $N 个（须恰好 1，硬停）"; printf '%s\n' "$CANDS"; exit 1; fi
+SRC_DIR=$(printf '%s\n' "$CANDS" | sed '/^$/d')
+# 增量用例 = 本次产物中排除索引 00_ 与方案 01_ 的文件（SKILL 产出的索引/方案不覆盖基线，只用于比对，不搬迁）
+INCR=$(find "$SRC_DIR" -maxdepth 1 -type f -name '*.md' ! -name '00_*' ! -name '01_*' | sort)
+[ -n "$INCR" ] || { echo "❌ 补充产物无增量用例文件（仅见索引/方案，不能作为增量）"; exit 1; }
+# 续编序号 = 现存最大 NN + 1，且只增不覆盖
+MAX=$(ls "$DST_DIR" | sed -nE 's/^([0-9]{2})_.*/\1/p' | sort -n | tail -1)
+NEXT=$(( 10#${MAX:-01} + 1 ))
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  rest=$(basename "$f" | sed -E 's/^[0-9]{2}_//')
+  NN=$(printf '%02d' "$NEXT")
+  selftest_move "$f" "$DST_DIR/${NN}_${rest}" || exit 1
+  # 索引仅追加登记行（append-only，不改已有行与交付清单块）
+  printf -- '- 补充增量：%s_%s（类型=补充，生成时间=%s）\n' "$NN" "$rest" "$(date +"%Y-%m-%d %H:%M")" >> "$IDX"
+  NEXT=$((NEXT + 1))
+done <<< "$INCR"
+rmdir "$SRC_DIR" 2>/dev/null || true
+# 归一后校验：索引交付移交块仍可解析（与 fresh 同档）
+python3 {{AIDP_HOME}}/skills/dev-manual-testcase/scripts/qr_orchestration.py parse-handoff "$IDX" --expect-level "$QR_LEVEL" || exit 1
+echo "✅ 补充增量已续编进 $DST_DIR/（既有方案/用例/索引仅追加登记）"
 ```

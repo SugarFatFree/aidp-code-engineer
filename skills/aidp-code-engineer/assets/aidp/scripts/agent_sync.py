@@ -61,6 +61,12 @@ PROMPT_HOOK_AGENTS = ("claude", "codex")
 PROMPT_UNSUPPORTED_NOTE = {
     "dsh": ("DeepSeek Harness 的 UserPromptSubmit hooks 契约未证实，未写入 .dsh/hooks.json；"
             "该端没有消息级 request_id 注入，授权来源须显式给出 request_id（取不到仍按 UNAUTHORIZED 拒绝，不放宽）")}
+# 激活状态（machine-readable，随 agent_sync 结果输出；文件生成 ≠ hook 已启用）。
+HOOK_ACTIVATION = {
+    "claude": "files-written:loaded-by-host-when-project-trusted",
+    "codex": "files-written:requires-codex_hooks-feature-and-trusted-project",
+    "dsh": "files-written:NOT-ACTIVATED-unverified(requires-user-profile-mount-of-@deepseek-ai/dsh-hooks-claude-code-with-configPath)",
+}
 # PreToolUse 装配范围（依官方文档查证，见 reference/agent-tools.md 第五节）：
 #   Claude Code：Bash 与文件编辑类工具；Codex：Bash 与 apply_patch（matcher 别名 Edit / Write）；
 #   DeepSeek Harness：官方文档未证实 hooks.json 的 PreToolUse 契约 → 不写入，只在 notes 说明。
@@ -1811,6 +1817,8 @@ def run(root: Path, agents: list, mode: str, apply: bool) -> dict:
               if a in PROMPT_UNSUPPORTED_NOTE and PROMPT_HOOK_SOURCE.is_file()]
     if notes:
         result["notes"] = notes
+    # ★ 机器可见：文件生成 ≠ hook 已启用。激活状态按宿主官方能力分级，DSH 未证实的一律不写「已生效」。
+    result["hook_activation"] = [{"agent": a, "status": HOOK_ACTIVATION[a]} for a in agents if a in HOOK_ACTIVATION]
     return result
 
 

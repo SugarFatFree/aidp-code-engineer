@@ -126,7 +126,7 @@ python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py status    # 定时任务在位 +
 | `--target <V>` ★ | 自动发现 | 强制下版 = 指定版本（跳过自动 SemVer 排序探测）|
 | `--skip-pre-release` ★ | 关 | 跳过 Phase 2 上版准发布，仅跑 Phase 3 下版全流程 |
 | `--skip-aiauto-test` ★ | 关 | **用户显式裁剪 AI 自动化测试**（P0-0「唯一合法跳过」的授权来源）：置 `WILL_BROWSER_TEST=0`，本轮不委派浏览器实测、不因「测试链路未挂载」冻结、收尾门按静态-only 档核验 |
-| `--skip-dev` ★ | 关 | **置 `ENTRY_MODE=test-only`**（`phase-3-2.md` 步骤 1 的唯一无条件来源）：跳过 Phase 3.2 整个开发循环，直接用现有代码走部署 + 触发测试（「代码已就绪只想部署/测」场景）。⛔ **开发链路里程碑通知 #0/#1/#1b/#1c/#1d/#2/#pre-\* 一律不发**（通知集矩阵 `phase-0-5.md` 0.1bis 的 `test-only` 行），只发测试链路通知 #D/#R/#F/#G/#3 + #4；收尾门的 `EXPECT_CARDS` 亦相应留空 |
+| `--skip-dev` ★ | 关 | **置 `ENTRY_MODE=test-only`**（`phase-3-2.md` 步骤 1 的唯一无条件来源）：跳过 Phase 3.2 整个开发循环，直接复用最近一次已有部署触发测试（「代码已就绪只想测」场景）。授权不含 deploy/commit/push：没有已有部署（`last_deployed_at` 为空）即明确阻塞并提示；需要新部署须去掉 `--skip-dev` 走全流程，或另有用户明确的部署授权。⛔ **开发链路里程碑通知 #0/#1/#1b/#1c/#1d/#2/#pre-\* 一律不发**（通知集矩阵 `phase-0-5.md` 0.1bis 的 `test-only` 行），只发测试链路通知 #D/#R/#F/#G/#3 + #4；收尾门的 `EXPECT_CARDS` 亦相应留空 |
 | `--skip-deploy` ★ | 关 | 跳过 Phase 3.2 的部署动作，仅开发 + 静态自测，不部署、不发 #1d 部署通知（用户「提交推送+部署阶段可跳过」场景；本轮等效 `deployment.mode=none` 行为，不写 `last_deployed_at`）|
 | `--full-auto` | **默认开启** | 跳过 Phase 2/3 中途 AskUserQuestion；Phase 0 的一次性决策收集**不受影响** |
 | `--strict-prd` ★ | 关 | 下版 PRD 头部 `autopilot_decisions` 缺字段时**不收集**，直接退出（强制预先填好）|

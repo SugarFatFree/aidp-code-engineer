@@ -10,9 +10,11 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import textwrap
 from pathlib import Path
 from flow_test_helpers import sprint_dev_text
@@ -195,10 +197,19 @@ def test_autopilot_local_archive_contract():
     check("无 Git 正式发布仍不支持", "unsupported:vcs-disabled" in flow and "正式发布" in flow)
 
 
+def _anchor_selftest(root, version="V1.0.0"):
+    """调用前时间锚（step-1-2 据此在版本目录内定位本次 SKILL 产物）：早于后续夹具产物的 mtime。"""
+    path = root / f"memory/.aidp/selftest-run-{version}.start"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+    os.utime(path, (time.time() - 60, time.time() - 60))
+
+
 def test_selftest_move_contract():
     print("\n[sprint-selftest 无 Git / 未跟踪 / 已跟踪迁移与失败保护]")
     text = (REPO / ".aidp/flows/sprint-selftest/step-1-2.md").read_text(encoding="utf-8")
-    blocks = re.findall(r"```bash\n(.*?)\n```", text, re.S)
+    blocks = [block for block in re.findall(r"```bash\n(.*?)\n```", text, re.S)
+              if "# Step 1 调用结束后的" in block]
     supplement = re.search(r"(?m)^  selftest_move\(\) \{\n(.*?)\n\n落盘：", text, re.S)
     check("归一与补充脚本均可提取", len(blocks) == 1 and bool(supplement))
     if len(blocks) != 1 or not supplement:
@@ -209,8 +220,9 @@ def test_selftest_move_contract():
         for mode in ("none", "untracked", "tracked", "collision", "mv-error"):
             with tempfile.TemporaryDirectory() as td:
                 root = Path(td)
+                _anchor_selftest(root)
                 base = root / "docs/testing/V1.0.0"
-                source = base / ("项目名/01_研发自测方案.md" if index == 0 else "研发自测用例.md")
+                source = (root / "docs/testing/V1.0.0/demo-proj/01_研发自测方案.md" if index == 0 else base / "研发自测用例.md")
                 destination = base / ("研发自测/01_研发自测方案.md" if index == 0 else "研发自测/02_全量自测用例.md")
                 source.parent.mkdir(parents=True)
                 if index == 0:
@@ -234,7 +246,7 @@ def test_selftest_move_contract():
                     stub.write_text("#!/bin/sh\nexit 42\n", encoding="utf-8")
                     stub.chmod(0o755)
                     env["PATH"] = str(bin_dir) + os.pathsep + env["PATH"]
-                script = scripts[index].replace("{version}", "V1.0.0")
+                script = scripts[index].replace("{version}", "V1.0.0").replace("{项目名}", "demo-proj")
                 result = subprocess.run(["bash", "-c", script], cwd=root,
                                         capture_output=True, text=True, env=env)
                 if mode in ("none", "untracked", "tracked"):
@@ -255,30 +267,33 @@ def test_selftest_move_contract():
                      ("02_旧总览.md", "02_自测用例-总览.md")):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _anchor_selftest(root)
             dst = root / "docs/testing/V1.0.0/研发自测"
-            dst.mkdir(parents=True)
-            (dst / old).write_text("旧产物", encoding="utf-8")
+            src = root / "docs/testing/V1.0.0/demo-proj"   # 旧版 SKILL 产物根（{测试文档目录}/{项目名}/）
+            src.mkdir(parents=True)
+            (src / old).write_text("旧产物", encoding="utf-8")
             if old != "00_研发自测方案.md":
-                (dst / "01_研发自测方案.md").write_text("方案", encoding="utf-8")
-                (dst / "02_全量自测用例.md" if old == "02_旧总览.md" else dst / "02_自测用例-总览.md").write_text("用例", encoding="utf-8")
+                (src / "01_研发自测方案.md").write_text("方案", encoding="utf-8")
+                (src / "02_全量自测用例.md" if old == "02_旧总览.md" else src / "02_自测用例-总览.md").write_text("用例", encoding="utf-8")
             else:
-                (dst / "02_全量自测用例.md").write_text("用例", encoding="utf-8")
-            result = subprocess.run(["bash", "-c", scripts[0].replace("{version}", "V1.0.0")],
+                (src / "02_全量自测用例.md").write_text("用例", encoding="utf-8")
+            result = subprocess.run(["bash", "-c", scripts[0].replace("{version}", "V1.0.0").replace("{项目名}", "demo-proj")],
                                     cwd=root, capture_output=True, text=True)
             check(f"归一别名 {old} 迁移到 {new}", result.returncode == 0 and
                   (dst / new).read_text(encoding="utf-8") == "旧产物" and not (dst / old).exists())
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
         dst = root / "docs/testing/V1.0.0/研发自测"
-        dst.mkdir(parents=True)
-        legacy = dst / "00_研发自测方案.md"
-        current = dst / "01_研发自测方案.md"
-        legacy.write_text("旧方案", encoding="utf-8")
-        current.write_text("现有方案", encoding="utf-8")
-        (dst / "02_全量自测用例.md").write_text("用例", encoding="utf-8")
-        result = subprocess.run(["bash", "-c", scripts[0].replace("{version}", "V1.0.0")],
+        src = root / "docs/testing/V1.0.0/demo-proj"
+        src.mkdir(parents=True)
+        (src / "00_研发自测方案.md").write_text("旧方案", encoding="utf-8")
+        (src / "01_研发自测方案.md").write_text("现有方案", encoding="utf-8")
+        (src / "02_全量自测用例.md").write_text("用例", encoding="utf-8")
+        result = subprocess.run(["bash", "-c", scripts[0].replace("{version}", "V1.0.0").replace("{项目名}", "demo-proj")],
                                 cwd=root, capture_output=True, text=True)
+        legacy, current = dst / "00_研发自测方案.md", dst / "01_研发自测方案.md"
         check("归一旧方案与新方案并存时硬停且两文件保持原样",
               result.returncode != 0 and legacy.read_text(encoding="utf-8") == "旧方案" and
               current.read_text(encoding="utf-8") == "现有方案")
@@ -286,6 +301,7 @@ def test_selftest_move_contract():
     for old in ("研发自测用例", "研发自测用例-补充-01.md", "研发自测-补充-01.md"):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _anchor_selftest(root)
             base = root / "docs/testing/V1.0.0"
             base.mkdir(parents=True)
             source = base / old
@@ -509,6 +525,7 @@ def test_local_file_change_evidence():
     import entry_context
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
         (root / "code").mkdir()
         (root / "code/changed.py").write_text("before", encoding="utf-8")
         (root / "code/removed.py").write_text("remove", encoding="utf-8")
@@ -598,6 +615,7 @@ def test_skill_ref_freshness_delegation():
     M = importlib.import_module("check_skill_ref_freshness")
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
         sk = root / ".aidp/skills/demo-skill"
         (sk / "scripts").mkdir(parents=True)
         (sk / "references").mkdir()
@@ -639,6 +657,7 @@ def test_aiauto_screenshot_collection():
     code = _collection_script()
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
         shot = root / "report with spaces/screenshots/B1"
         shot.mkdir(parents=True)
 
@@ -679,6 +698,7 @@ def test_aiauto_screenshot_collection():
     # 集成：真实 check_result.py 的 --json 输出（含合法 PNG）喂给同一段归集代码
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
         for rnd, tag in ((2, 20), (10, 100)):
             evidence = root / f"build-B1/round-{rnd}/evidence"
             results = root / f"build-B1/round-{rnd}/results"
@@ -735,6 +755,7 @@ def test_aiauto_convergence_aggregation():
     for label, rows, broken, expected in cases:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _anchor_selftest(root)
             rd = root / "docs/reports/V1.0.0/AI测试报告/build-B1/round-1/results"
             rd.mkdir(parents=True)
             for i, row in enumerate(rows):
@@ -770,6 +791,7 @@ def test_aiauto_client_mcp_flag():
     for label, declaration, expected in fixtures:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _anchor_selftest(root)
             prd = root / "docs/requirements/V1.0.0/产品提供/PRD.md"
             prd.parent.mkdir(parents=True)
             prd.write_text("---\nautopilot_decisions:\n" + declaration + "---\n", encoding="utf-8")
@@ -796,6 +818,7 @@ def test_aiauto_report_summary_mapping():
                'data["summary"]=summary\npath.write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")\n')
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
         results = root / "round-1/results"
         results.mkdir(parents=True)
         for i, status in enumerate(("pass", "fail", "block", "na")):
@@ -931,6 +954,7 @@ def test_incremental_contract_resume():
         .replace('{version}', 'V1.0.0').replace('{NNN}', '001')
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
         ctx = root / 'memory/V1.0.0/alice/activeContext.md'
         ctx.parent.mkdir(parents=True)
         ctx.write_text('- 当前 Sprint：Sprint-001\n- contract_revision: 1\n'
@@ -1004,6 +1028,7 @@ def test_acceptance_ledger_command_examples():
     import entry_context
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
 
         def git(*args):
             return subprocess.run(['git', '-C', str(root), *args], check=True,
@@ -1140,6 +1165,7 @@ def test_mcp_enabled_skill_contract():
     for label, declaration, enabled, state in fixtures:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _anchor_selftest(root)
             _mcp_prd(root, 'V1.0.0', declaration)
             result, payload = _mcp_cli(root, 'check_client_mcp.py', '--detect')
             check(f'{label}: enabled 与 declared 同值，可直传 SKILL', result.returncode == 0 and
@@ -1154,6 +1180,7 @@ def test_mcp_version_scope():
     print('\n[MCP 版本作用域：当前覆盖、历史继承与未来隔离]')
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
         _mcp_prd(root, 'V0.9.0', '  webmcp:\n    enabled: false\n')
         _mcp_prd(root, 'V0.10.0', '  webmcp:\n    enabled: true\n    entry_symbols: [window.CurrentTool]\n')
         _mcp_prd(root, 'V0.11.0', '')
@@ -1185,6 +1212,7 @@ def test_mcp_environment_scope():
     print('\n[MCP 启动命令、origin 与环境回检同作用域]')
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _anchor_selftest(root)
         _mcp_prd(root, 'V0.9.0', '  webmcp:\n    enabled: true\n')
         for version, host in (('V0.9.0', 'old.example'), ('V0.10.0', 'current.example'), ('V0.12.0', 'future.example')):
             path = root / f'docs/testing/{version}/研发自测/01_测试环境与账号.md'
@@ -1263,6 +1291,164 @@ def test_version_reverse_contract():
                   for f in (REPO / ".aidp/flows/version").glob("*.md") if f.name != "reverse.md"))
 
 
+def test_prd_input_collection_real_block():
+    """sprint-requirements Step 0.1：真实执行 flow 里的代码块，核对输入集合（顶层/多层/空格名/旧目录回退）。"""
+    print("【sprint-requirements Step 0.1：产品 PRD 输入集合（不依赖 globstar）】")
+    flow = (REPO / ".aidp/flows/sprint-requirements/execution-steps.md").read_text(encoding="utf-8")
+    block = re.search(r"\*\*Step 0\.1[^\n]*\n+```bash\n(.*?)```", flow, re.S)
+    check("flow 中存在 Step 0.1 可执行代码块", block is not None)
+    script = block.group(1).replace("{version}", "V1")
+
+    def run(root):
+        done = subprocess.run(["bash", "-c", script], cwd=str(root), capture_output=True, text=True, timeout=30)
+        return done.returncode, [line for line in done.stdout.splitlines() if line]
+
+    root = Path(tempfile.mkdtemp())
+    try:
+        prd = root / "docs/requirements/V1/产品提供"
+        (prd / "子目录/二级").mkdir(parents=True)
+        (prd / "顶层 PRD.md").write_text("x", encoding="utf-8")
+        (prd / "子目录/二级/带 空格 说明.md").write_text("x", encoding="utf-8")
+        (prd / "子目录/非md.txt").write_text("x", encoding="utf-8")
+        (root / "docs/requirements/PRD-旧.md").write_text("x", encoding="utf-8")
+        rc, got = run(root)
+        expected = sorted(["docs/requirements/V1/产品提供/顶层 PRD.md",
+                           "docs/requirements/V1/产品提供/子目录/二级/带 空格 说明.md"], key=lambda p: p.encode())
+        check("顶层与多层 .md 全部入选，带空格文件名完整保留，非 md 不入选", rc == 0 and got == expected)
+        check("集合非空时不回退旧目录 PRD-*.md", "docs/requirements/PRD-旧.md" not in got)
+        for item in (prd / "顶层 PRD.md", prd / "子目录/二级/带 空格 说明.md"):
+            item.unlink()
+        rc, got = run(root)
+        check("产品提供/ 无 .md 时才回退旧目录", rc == 0 and got == ["docs/requirements/PRD-旧.md"])
+        (root / "docs/requirements/PRD-旧.md").unlink()
+        rc, got = run(root)
+        check("两处都空：输出为空（由命令提示用户提供 PRD）", rc == 0 and got == [])
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_selftest_output_root_chain():
+    """sprint-selftest 真实契约：SKILL 只接受 {测试文档目录}=docs/testing/{version}/（无项目名参数，子目录自定）。
+    step-1-2 按调用前时间锚在版本目录内定位本次产物（须恰好 1 个）→ 归一 → parse-handoff；并发/旧位置/补充轮均隔离。"""
+    print("【sprint-selftest：版本根传参 + 时间锚定位 ↔ 归一 ↔ parse-handoff（fresh / 并发 / 补充轮）】")
+    flow = (REPO / ".aidp/flows/sprint-selftest/step-1-2.md").read_text(encoding="utf-8")
+    fences = re.findall(r"```bash\n(.*?)\n```", flow, re.S)
+    body = next((f for f in fences if "selftest_move() {" in f and "DST_DIR=" in f), None)
+    check("step-1-2 存在归一代码块", body is not None)
+    qo = str(REPO / ".aidp/skills/dev-manual-testcase/scripts/qr_orchestration.py")
+    version = "V1.2.3"
+
+    def anchor(root, age=0):
+        path = root / f"memory/.aidp/selftest-run-{version}.start"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+        t = time.time() - age
+        os.utime(path, (t, t))
+        return path
+
+    def normalize(root):
+        script = body.replace("{version}", version)
+        return subprocess.run(["bash", "-c", script], cwd=str(root), capture_output=True, text=True, timeout=60)
+
+    def produce(root, sub, stamp_after=True):
+        d = root / "docs/testing" / version / sub
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "01_研发自测方案.md").write_text("# 方案\n", encoding="utf-8")
+        (d / "02_全量自测用例.md").write_text("# 用例\n", encoding="utf-8")
+        index = d / "00_索引.md"
+        index.write_text("# 索引\n", encoding="utf-8")
+        gen = subprocess.run([sys.executable, qo, "handoff", "--qr-level", "scripts", "--write", str(index)],
+                             capture_output=True, text=True, timeout=60)
+        check(f"[{sub}] 按调用参数落盘的 SKILL 产物可生成移交块", gen.returncode == 0 and "移交" in index.read_text(encoding="utf-8"))
+        return d
+
+    root = Path(tempfile.mkdtemp())
+    try:
+        anchor(root, age=60)                            # 调用前落锚
+        produce(root, "demo-proj")                      # SKILL 自定子目录名
+        done = normalize(root)
+        dst = root / "docs/testing" / version / "研发自测"
+        check("fresh 归一：锚后唯一产物子目录 → 整体搬到 研发自测/，产物子目录移除",
+              done.returncode == 0 and sorted(p.name for p in dst.glob("*.md")) ==
+              ["00_索引.md", "01_研发自测方案.md", "02_全量自测用例.md"] and not (root / "docs/testing" / version / "demo-proj").exists())
+        parsed = subprocess.run([sys.executable, qo, "parse-handoff", str(dst / "00_索引.md"), "--expect-level", "scripts"],
+                                capture_output=True, text=True, timeout=60)
+        check("fresh 归一后 00_索引.md 由 parse-handoff 按同档校验通过", parsed.returncode == 0)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    root = Path(tempfile.mkdtemp())
+    try:
+        produce(root, "stale-proj")
+        anchor(root, age=0)                             # 锚在产物之后：产物不属于本次调用
+        done = normalize(root)
+        check("负例：锚前已存在的旧产物不被认领（0 个候选 → exit 1，不搬迁）",
+              done.returncode == 1 and (root / "docs/testing" / version / "stale-proj").is_dir())
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    root = Path(tempfile.mkdtemp())
+    try:
+        anchor(root, age=60)
+        produce(root, "concurrent-a")
+        produce(root, "concurrent-b")
+        done = normalize(root)
+        check("负例：同版本并发两份产物 → 恰好 1 的约束不满足，硬停 exit 1 且两份都不动",
+              done.returncode == 1 and (root / "docs/testing" / version / "concurrent-a").is_dir()
+              and (root / "docs/testing" / version / "concurrent-b").is_dir())
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    root = Path(tempfile.mkdtemp())
+    try:
+        anchor(root, age=60)
+        produce(root, "demo-proj")
+        normalize(root)                                 # fresh 已归一
+        anchor(root, age=0)                             # 补充轮：新锚 + 新产物（同名文件与已归一产物冲突）
+        produce(root, "supplement-proj")
+        supp = normalize(root)
+        dst = root / "docs/testing" / version / "研发自测"
+        check("补充轮冲突：已归一的 00/01/02 不被新产物静默覆盖（exit 1，原件保持）",
+              supp.returncode == 1 and (dst / "01_研发自测方案.md").read_text(encoding="utf-8") == "# 方案\n"
+              and (root / "docs/testing" / version / "supplement-proj").is_dir())
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_test_only_deploy_gate():
+    """--skip-dev（test-only）无已有部署 → 明确阻塞（rc3），不新部署；有已有部署 → 复用（rc0）；接入 phase-3-2 分支。"""
+    print("【test-only 部署前置门：无已有部署明确阻塞，恢复路径可用】")
+    gate = str(REPO / ".aidp/scripts/test_only_deploy_gate.py")
+    root = Path(tempfile.mkdtemp())
+    try:
+        base = root / "memory/.sprint-autopilot-baseline.json"
+        def run(data=None, raw=None):
+            if raw is not None:
+                base.parent.mkdir(parents=True, exist_ok=True)
+                base.write_text(raw, encoding="utf-8")
+            elif data is not None:
+                base.parent.mkdir(parents=True, exist_ok=True)
+                base.write_text(json.dumps(data), encoding="utf-8")
+            return subprocess.run([sys.executable, gate, "--version", "V1", "--baseline", str(base)],
+                                  capture_output=True, text=True, timeout=30)
+        r = run()
+        check("无 baseline（从未部署）→ rc3 明确阻塞且给出恢复路径", r.returncode == 3 and "recovery" in r.stdout)
+        r = run({"versions": {"V1": {"builds": []}}})
+        check("版本存在但 last_deployed_at 为空 → rc3 阻塞（不新部署）", r.returncode == 3 and '"BLOCKED"' in r.stdout)
+        r = run({"versions": {"V1": {"last_deployed_at": ""}}})
+        check("空字符串部署时间也视为无部署 → rc3", r.returncode == 3)
+        r = run({"versions": {"V1": {"last_deployed_at": "2026-12-01T10:00:00+08:00"}}})
+        check("有已有部署 → rc0 复用，输出 deploy_reuse_of", r.returncode == 0 and "2026-12-01T10:00:00+08:00" in r.stdout)
+        r = run(raw="{broken")
+        check("baseline 损坏 → rc2 故障（不当作阻塞放行）", r.returncode == 2)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    flow = (REPO / ".aidp/flows/sprint-autopilot/phase-3-2.md").read_text(encoding="utf-8")
+    check("phase-3-2 test-only 分支非零即退出，不写未被消费的入口模式",
+          "test_only_deploy_gate.py" in flow and '|| exit "$?"' in flow
+          and "blocked-no-deployment" not in flow)
+
+
 def main():
     test_command_navigation_guards()
     test_batch_cascade_and_bugfix_scope_contracts()
@@ -1293,6 +1479,9 @@ def main():
     test_sql_isolation_two_track()
     test_skill_ref_freshness_delegation()
     test_version_reverse_contract()
+    test_prd_input_collection_real_block()
+    test_selftest_output_root_chain()
+    test_test_only_deploy_gate()
     print(f"\n══ 结果：{_passed} passed / {_failed} failed ══")
     return 1 if _failed else 0
 

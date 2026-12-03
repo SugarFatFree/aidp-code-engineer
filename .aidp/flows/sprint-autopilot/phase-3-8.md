@@ -125,15 +125,16 @@
    - 本地/上传/通知独立记账；保留下游已授权上传扩展，结果经 `delivery-repair` 登记。#3 的 `--report-kind exec` 自动选 URL/仓库路径并说明权限及上传失败原因。完整 shell 与准确措辞见 `{{AIDP_HOME}}/templates/reports/README.md`「只补交付」；补交付不重测、不改 finalized 事实、不 force-amend、不 ZIP/附件外发。
    - **`WILL_BROWSER_TEST=1` 时本步整段跳过**（exec 报告的定稿 + 交付台账由测试链路在 #F 后经同一 `emit-report.py --kind exec` 执行，见 aiauto-test Phase 3.7）。
 
-2bis. **★【R-4 收尾·必做】把本 build 标为「报告已定稿」**：
+2bis. **★【R-4 收尾·必做】经统一定稿入口标为「报告已定稿」（终态 `closed`）**：
 
    ```bash
    eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"
-   python3 {{AIDP_HOME}}/scripts/baseline_edit.py --version "${TARGET_VERSION:?}" --build "${BUILD:?}" \
-     set ai_report_finalized true ai_report_finalized_at @now
+   PR=$(grep -oE '"passRate"[[:space:]]*:[[:space:]]*[0-9.]+' "docs/reports/${TARGET_VERSION:?}/AI执行报告/data/${BUILD:?}.js" 2>/dev/null | head -1 | grep -oE '[0-9.]+$')
+   python3 {{AIDP_HOME}}/scripts/report_finalize.py --version "$TARGET_VERSION" --build "$BUILD" --kind exec \
+     --pass-rate "${PR:-null}" --baseline memory/.sprint-autopilot-baseline.json
    ```
 
-   ⛔ 静态-only 由 autopilot 关闭 build，必须写 `ai_report_finalized`；Stop hook 和准发布门均消费该字段。三条终局写入路径的根因见 `rationale.md`。
+   ⛔ 不直接 `baseline_edit set ai_report_finalized`：冻结事实须先随报告落盘，否则报告可被覆盖。通过率未知写 `null`、不写 0。
 
 3. **★【R-4 收尾·仅 `WILL_BROWSER_TEST=0` 时由 autopilot 执行】里程碑通知 #3（AI 执行报告里程碑，绿色 header；完整模板见 0.1bis「#3 AI执行报告通知完整模板」）**——经 `python3 {{AIDP_HOME}}/scripts/notify.py --node '#3' --auto --version "$V" --build "$BUILD" --report-kind exec …` 发出——⛔ 不要手工拼发送命令：渠道选择与台账登记已收编进 `--auto`（按 `notify.channels` 依次尝试，见 0.1bis）。退出码 3（未配置任何渠道）= 静默跳过本节点、不算失败。通知正文按该模板填充：执行情况 / 需求功能执行清单 / **测试结论（纯静态：「静态自测、无浏览器测试」+ code-verification-loop 通过率）** / 缺陷统计 / 风险建议 / 下一步导航；「查看完整报告」= `$AI_REPORT_URL`（报告相对路径 / 静态托管链接，直达本次 build 结果页）。**`WILL_BROWSER_TEST=1` 时本步整段跳过** —— #3 改由测试链路在 **#F 之后**发出、且携带**真实浏览器测试结论**（见 aiauto-test Phase 3.7）。
 

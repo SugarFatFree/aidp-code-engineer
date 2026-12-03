@@ -97,8 +97,8 @@ def test_render():
               all('Environment="AIDP_AGENT=codex"' in v and 'Environment="PATH=' in v
                   for k, v in svc.items() if "-watchdog." not in k))
         check("systemd：默认周期 10min / 5min",
-              any("OnUnitInactiveSec=10min" in v for v in tmr.values())
-              and any("OnUnitInactiveSec=5min" in v for v in tmr.values()))
+              any("OnUnitInactiveSec=600s" in v for v in tmr.values())
+              and any("OnUnitInactiveSec=300s" in v for v in tmr.values()))
         check("systemd：文件落在 HOME/.config/systemd/user", all(k.startswith(home) for k in res["files"]))
         check("dry-run 不落文件", not os.path.exists(os.path.join(home, ".config")))
 
@@ -129,11 +129,16 @@ def test_render():
         r = _sched(["install", "--platform", "cron", "--dry-run", "--dev-interval", "30s"], root, home)
         check("周期 < 1 分钟 → rc=2", r.returncode == 2)
 
-        cfg_root = _mkproj("scheduler:\n  dev_interval: 20m\n  test_interval: 7m\n")
+        cfg_root = _mkproj("scheduler:\n  dev_interval: 20m\n  test_interval: 15m\n")
         r = _sched(["install", "--platform", "cron", "--dry-run", "--json"], cfg_root, home)
         lines = json.loads(r.stdout)["cron_lines"]
-        check("scheduler 段周期生效", lines[0].startswith("*/20 ") and lines[1].startswith("*/7 "))
+        check("scheduler 段周期生效（20m/15m 可精确表达）", lines[0].startswith("*/20 ") and lines[1].startswith("*/15 "))
         shutil.rmtree(cfg_root, ignore_errors=True)
+        bad_root = _mkproj("scheduler:\n  dev_interval: 20m\n  test_interval: 7m\n")
+        r = _sched(["install", "--platform", "cron", "--dry-run", "--json"], bad_root, home)
+        check("scheduler 段 7m：cron 无法精确表达 → rc=2 且不截断成别的频率", r.returncode == 2
+              and "无法精确表达" in json.loads(r.stdout).get("error", ""))
+        shutil.rmtree(bad_root, ignore_errors=True)
 
         r = _sched(["uninstall", "--platform", "systemd", "--dry-run", "--json"], root, home)
         res = json.loads(r.stdout)
@@ -143,6 +148,87 @@ def test_render():
     finally:
         shutil.rmtree(root, ignore_errors=True)
         shutil.rmtree(home, ignore_errors=True)
+
+
+def test_interval_precision_and_cron_limits():
+    print("【周期精确性：不能精确恒定表达的周期安装前 rc2，零副作用；不截断、不改频率】")
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    check("parse_interval 通用格式保留：90s / 90m / 45m 解析为秒，30s 非法",
+          S.parse_interval("90s") == 90 and S.parse_interval("90m") == 5400
+          and S.parse_interval("45m") == 2700 and S.parse_interval("30s") is None)
+    cron_bad = [90, 5400, 2700, 420, 18000, 90000, 172800]   # 90s 90m 45m 7m 5h 25h 48h
+    cron_ok = [300, 600, 1200, 3600, 7200, 10800, 86400]     # 5m 10m 20m 1h 2h 3h 24h
+    check("cron：90s/90m/45m/7m/5h/25h/48h 拒绝，5m/10m/20m/1h/2h/3h/24h 放行",
+          all(S.exact_period_error("cron", v) for v in cron_bad) and all(S.exact_period_error("cron", v) is None for v in cron_ok))
+    check("schtasks：非整分钟（90s）与超 1439 分钟拒绝，90m 原生 MINUTE 精确放行",
+          S.exact_period_error("schtasks", 90) and S.exact_period_error("schtasks", 1440 * 60)
+          and S.exact_period_error("schtasks", 5400) is None)
+    check("systemd / launchd 按秒原生精确：90s、90m 均放行",
+          S.exact_period_error("systemd", 90) is None and S.exact_period_error("launchd", 5400) is None)
+    check("cron 渲染：5m→*/5，1h→0 */1，2h→0 */2（整除表达，恒定）",
+          S._cron_schedule(300) == "*/5 * * * *" and S._cron_schedule(3600) == "0 */1 * * *"
+          and S._cron_schedule(7200) == "0 */2 * * *")
+    iv = {"dev": 90, "test": 5400}
+    with patch.dict(os.environ, {"HOME": tempfile.mkdtemp()}):
+        root = _mkproj()
+        timers = [v for k, v in S.render_systemd(root, "codex", iv).items()
+                  if k.endswith(".timer") and "-watchdog." not in k]
+        check("systemd 渲染 OnUnitInactiveSec=90s / 5400s（秒精确）",
+              any("OnUnitInactiveSec=90s\n" in v for v in timers) and any("OnUnitInactiveSec=5400s\n" in v for v in timers))
+
+    # 副作用前拒绝：cron / schtasks 的不可表达周期 → rc2，且无任何文件、crontab、计划任务、安装态
+    for platform, bad in (("cron", {"dev_interval": "90s", "test_interval": "1h"}),
+                          ("cron", {"dev_interval": "10m", "test_interval": "90m"}),
+                          ("cron", {"dev_interval": "45m", "test_interval": "1h"}),
+                          ("cron", {"dev_interval": "25h", "test_interval": "1h"}),
+                          ("schtasks", {"dev_interval": "90s", "test_interval": "1h"})):
+        root, home = _mkproj(), tempfile.mkdtemp()
+        state = Path(root, "memory", ".aidp", "scheduler-installation.json")
+        ns = SimpleNamespace(platform=platform, agent="codex", dry_run=False, scheduled=True, **bad)
+        def tree(*roots):
+            return sorted((str(p), p.read_bytes() if p.is_file() else None)
+                          for r in roots for p in Path(r).rglob("*"))
+        before = tree(root, home)
+        with patch.dict(os.environ, {"HOME": home}), patch.object(S, "install_preflight", return_value=([], [])), \
+                patch.object(S, "_run", return_value=(0, "")) as run, patch.object(S, "_read_crontab", return_value=[]), \
+                patch.object(S, "_write_crontab", return_value=(0, "")) as write_tab:
+            rc, res = S.do_install(root, ns)
+            check(f"{platform} {bad} rc2 且说明无法精确表达", rc == 2 and "无法精确表达" in res.get("error", ""))
+            check(f"{platform} {bad} 零副作用：无 crontab/计划任务调用、文件树不变",
+                  not write_tab.called and not run.called and tree(root, home) == before and not state.exists())
+    # 负例在旧实现上必须失败：旧版会截断 90s→1m、90m→每小时并返回 rc=0
+    root, home = _mkproj(), tempfile.mkdtemp()
+    ns = SimpleNamespace(platform="cron", agent="codex", dev_interval="90s", test_interval="1h", dry_run=True, scheduled=True)
+    with patch.dict(os.environ, {"HOME": home}), patch.object(S, "install_preflight", return_value=([], [])):
+        rc, res = S.do_install(root, ns)
+        check("负例：cron 90s 不得被截断成 1m 放行（rc 必须为 2）", rc == 2)
+
+    # 精确周期：装配成功，快照与心跳阈值即请求周期（无截断偏差）
+    root, home = _mkproj(), tempfile.mkdtemp()
+    state = Path(root, "memory", ".aidp", "scheduler-installation.json")
+    ns = SimpleNamespace(platform="cron", agent="codex", dev_interval="5m", test_interval="1h", dry_run=False, scheduled=True)
+    with patch.dict(os.environ, {"HOME": home}), patch.object(S, "install_preflight", return_value=([], [])), \
+            patch.object(S, "_run", return_value=(0, "")), patch.object(S, "_read_crontab", return_value=[]), \
+            patch.object(S, "_write_crontab", return_value=(0, "")) as write_tab:
+        rc, res = S.do_install(root, ns)
+        check("cron 5m/1h 精确装配成功并写 crontab", rc == 0 and write_tab.called)
+        check("快照记录精确周期 {dev:300, test:3600}", json.loads(state.read_text()).get("intervals")
+              == {"dev": 300, "test": 3600})
+        rep = S.heartbeat_report(root)
+        check("心跳阈值按精确周期（3×周期+宽限）",
+              rep["dev"]["threshold_seconds"] == 3 * 300 + S.GRACE_SECONDS
+              and rep["test"]["threshold_seconds"] == 3 * 3600 + S.GRACE_SECONDS)
+    # systemd 90s 精确装配 + schtasks 90m 原生分钟参数
+    root, home = _mkproj(), tempfile.mkdtemp()
+    with patch.dict(os.environ, {"HOME": home}), patch.object(S, "install_preflight", return_value=([], [])):
+        rc, res = S.do_install(root, SimpleNamespace(platform="systemd", agent="codex", dev_interval="90s",
+                                                     test_interval="90m", dry_run=True, scheduled=True))
+        check("systemd 90s/90m 精确预览 rc0", rc == 0)
+        rc, res = S.do_install(root, SimpleNamespace(platform="schtasks", agent="codex", dev_interval="5m",
+                                                     test_interval="90m", dry_run=True, scheduled=True))
+        check("schtasks 90m 原生 /MO 90（不截断）", rc == 0 and any("/MO 90 " in c for c in res["commands"]))
 
 
 def test_installed_intervals():
@@ -1494,6 +1580,7 @@ def test_watchdog_env_concurrency_and_grace():
 
 if __name__ == "__main__":
     test_installed_intervals()
+    test_interval_precision_and_cron_limits()
     test_installation_state_edges()
     test_all_failures_and_backoff()
     test_real_failure_backoff()

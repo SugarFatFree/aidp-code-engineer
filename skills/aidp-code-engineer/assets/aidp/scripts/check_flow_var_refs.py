@@ -531,6 +531,38 @@ def _all_text(root):
     return "\n".join(buf)
 
 
+def _python_baseline_set_fields(text):
+    """识别 subprocess 的真实 baseline_edit set argv，支持跨行及字段对展开。"""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    fields = set()
+    for call in ast.walk(tree):
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                and isinstance(call.func.value, ast.Name) and call.func.value.id == "subprocess"
+                and call.func.attr in ("run", "call", "check_call", "check_output", "Popen")
+                and call.args and isinstance(call.args[0], (ast.List, ast.Tuple))):
+            continue
+        argv = call.args[0].elts
+        if not any(isinstance(n, ast.Constant) and n.value == "baseline_edit.py"
+                   for arg in argv[:2] for n in ast.walk(arg)):
+            continue
+        start = next((i for i, arg in enumerate(argv) if isinstance(arg, ast.Constant) and arg.value == "set"), None)
+        if start is None:
+            continue
+        key_position = True
+        for arg in argv[start + 1:]:
+            if isinstance(arg, ast.Starred):
+                # CLI set 接受完整键值对；动态展开边界之后重新开始静态键值对。
+                key_position = True
+                continue
+            if key_position and isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                fields.add(arg.value)
+            key_position = not key_position
+    return fields
+
+
 def _scan_baseline_fields(root):
     """返回 (读到的字段 -> 首个 文件:行, 写到的字段集合)。扫 flows + commands + scripts。"""
     reads, writes = {}, set()
@@ -554,6 +586,8 @@ def _scan_baseline_fields(root):
         except OSError:
             continue
         rel = os.path.relpath(path, root).replace(os.sep, "/")
+        if path.endswith(".py"):
+            writes.update(_python_baseline_set_fields("\n".join(lines)))
         prev_cont = False        # 上一行以 `\` 续行且带写入标记
         for i, line in enumerate(lines, 1):
             for m in _BE_GET_RE.finditer(line):
@@ -577,7 +611,7 @@ def _scan_baseline_fields(root):
             #   会被本门报成「只清零不递增、熔断永不触发」，而事实恰好相反。
             for _m in re.finditer(r"--streak-key\s+[\"\']?([A-Za-z_][A-Za-z0-9_]*)", line):
                 writes.add(_m.group(1))
-            if _marked or prev_cont:
+            if not path.endswith(".py") and (_marked or prev_cont):
                 for seg in _BE_SET_SEG_RE.finditer(line):
                     for t in _FIELD_TOKEN_RE.finditer(seg.group(1)):
                         writes.add(t.group(1))

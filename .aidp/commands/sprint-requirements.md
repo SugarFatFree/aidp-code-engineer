@@ -67,7 +67,7 @@ docs/requirements/
 
 1. 确认 `docs/requirements/{version}/产品提供/` 目录存在（由 `/version` 或 scaffold 创建；若缺失自动 `mkdir -p`）
 2. 扫描输入源：
-   - 优先：`docs/requirements/{version}/产品提供/**/*.md`（含 docx 转 md 等）
+   - 优先：`docs/requirements/{version}/产品提供/` 下递归全部 `.md`（含顶层、多层子目录、docx 转 md 等；`find` 实现，不依赖 globstar）
    - 兜底：`docs/requirements/PRD-*.md`（项目级，仅在版本级目录为空时使用）
    - 都没有 → 提示用户先把产品 PRD 放入 `产品提供/`，然后重跑
 3. 检查 `docs/prototype/{version}/code/` 是否存在原型（可选输入，无则跳过）

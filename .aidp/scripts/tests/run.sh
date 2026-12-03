@@ -145,6 +145,10 @@ run "test_sql_verify.py（SQL 逐条验证：缺省关闭 / 授权 / 汇总 / �
 run "test_sql_plain.py（部署 SQL 只用普通 SQL：块 / 独占 `/` / 幂等置末尾 / 保护式 UPDATE / 替换点计数）" python3 .aidp/scripts/tests/test_sql_plain.py
 run "test_config_increment.py（配置增量：键级 diff 生成 / 同名增量文件 / 键级一致 / 强度开关）" python3 .aidp/scripts/tests/test_config_increment.py
 run "test_report_immutability.py（测试链：单一信源/不可变锁/renderMode/3i 窗口）" python3 .aidp/scripts/tests/test_report_immutability.py
+run "test_report_finalize.py（定稿冻结事实 / 单轨终态 / 自定义基线）" python3 .aidp/scripts/tests/test_report_finalize.py
+run "test_test_only_deploy_gate.py（test-only 无部署与坏状态阻止推进）" python3 .aidp/scripts/tests/test_test_only_deploy_gate.py
+run "test_selftest_supplement_chain.py（自测补充续编与既有产物保护）" python3 .aidp/scripts/tests/test_selftest_supplement_chain.py
+run "test_flow_baseline_writers.py（Python 封装写入方与注释反例）" python3 .aidp/scripts/tests/test_flow_baseline_writers.py
 run "test_field_level_and_evidence.py（写读错层 / 保护面 / 落点收编）" python3 .aidp/scripts/tests/test_field_level_and_evidence.py
 run "test_offchain_scope.py（约定41 链外动作边界 + 约定17 反向门）" python3 .aidp/scripts/tests/test_offchain_scope.py
 run "test_baseline_archive.py（baseline 归档回落 + decisions 双信源）" python3 .aidp/scripts/tests/test_baseline_archive.py

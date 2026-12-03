@@ -272,6 +272,8 @@ PY
     # 本轮令牌先于准入生成：既是 lock 记录的 token，也是无头授权来源的 request_id。
     export AIDP_TICK_TOKEN
     AIDP_TICK_TOKEN=$(python3 -c 'import uuid; print(uuid.uuid4().hex)' 9>&-)
+    # 本轮 owner = 持有链路锁、在 agent 存活期间常驻的本 shell：派发槽据此 PID 判活，owner 退出即可回收。
+    export AIDP_TICK_OWNER_PID="${BASHPID:-$$}"
     # 只有取得链路锁且无直接 tick 占位才消费退避轮；跳过不是执行成功或失败。
     # tick-check 是唯一准入判据：退避、测试委派核验（独立测试进程只继承具体父子委派，不靠命令名获得权限）、
     # autopilot 的授权来源与预算耗尽处置都在其中完成，本脚本只消费其 JSON，不再重算而漂移。

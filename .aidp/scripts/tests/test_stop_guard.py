@@ -67,5 +67,22 @@ class StopGuardLimitTests(unittest.TestCase):
         self.assertEqual(2, self.stop().returncode)
 
 
+    def test_dsh_official_stop_payload_degrades_for_direct_calls_and_keeps_os_tick(self):
+        """DSH 官方 Stop 载荷 transcript_path 恒为空串：直接调用的 autopilot 轮次无可信识别 → 明确降级放行（不误拦）；
+        OS tick 经 AIDP_TICK_COMMAND 注入时仍按收尾门拦截。"""
+        self.install_gate()
+        payload = {'session_id': 'dsh-direct', 'transcript_path': '', 'hook_event_name': 'Stop',
+                   'stop_hook_active': False, 'cwd': str(self.root)}
+        base = {k: v for k, v in os.environ.items() if k != 'AIDP_TICK_COMMAND'}
+        direct = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), text=True,
+                                capture_output=True, env=dict(base, CLAUDE_PROJECT_DIR=str(self.root)), timeout=20)
+        self.assertEqual(0, direct.returncode, direct.stdout + direct.stderr)
+        self.assertNotIn('decision', direct.stdout)
+        tick = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), text=True,
+                              capture_output=True, env=dict(base, CLAUDE_PROJECT_DIR=str(self.root),
+                                                            AIDP_TICK_COMMAND='sprint-autopilot'), timeout=20)
+        self.assertEqual(2, tick.returncode, tick.stdout + tick.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -100,6 +100,28 @@ class ProgressProbeRobustnessTest(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+class HookActivationVisibilityTest(unittest.TestCase):
+    def test_adapter_files_do_not_prove_dsh_hook_activation(self):
+        payload = {"agents": ["dsh"], "actions": [], "hook_activation": [
+            {"agent": "dsh", "status": "files-written:NOT-ACTIVATED-unverified"}]}
+        completed = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+        result = V.VerifyResult()
+        with mock.patch.object(V, "_contract_root", return_value=REPO / ".aidp"), \
+                mock.patch.object(V.subprocess, "run", return_value=completed):
+            V.check_agent_adapters(REPO, "copy", result)
+        self.assertFalse(result.errors)
+        self.assertTrue(any("dsh" in warning and "NOT-ACTIVATED" in warning for warning in result.warnings), result.warnings)
+
+    def test_conditional_host_activation_is_not_reported_as_disabled(self):
+        payload = {"agents": ["claude"], "actions": [], "hook_activation": [
+            {"agent": "claude", "status": "files-written:host-dependent"}]}
+        result = V.VerifyResult()
+        with mock.patch.object(V, "_contract_root", return_value=REPO / ".aidp"), \
+                mock.patch.object(V.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), "")):
+            V.check_agent_adapters(REPO, "copy", result)
+        self.assertFalse(result.warnings)
+
+
 class GuardTimeoutAttributionTest(unittest.TestCase):
     def test_timeout_carries_guard_name_and_threshold(self):
         # 用 0 秒阈值逼真实守卫超时：错误文案必须带阈值，调用方才知道该调哪个参数。

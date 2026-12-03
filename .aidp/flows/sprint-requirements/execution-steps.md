@@ -14,11 +14,15 @@
 **Step 0.1 扫描产品 PRD**
 
 ```bash
-ls docs/requirements/{version}/产品提供/**/*.md   # 优先源
-ls docs/requirements/PRD-*.md                    # 仅当上面为空时使用
+# 不依赖 globstar：find 递归列出「产品提供/」下全部 .md（含顶层、多层子目录、带空格文件名），按 C 排序
+PRD_DIR="docs/requirements/{version}/产品提供"
+PRD_LIST=$( [ -d "$PRD_DIR" ] && find "$PRD_DIR" -type f -name '*.md' | LC_ALL=C sort )
+# 仅当「产品提供/」集合为空时才回退旧的项目级目录
+if [ -z "$PRD_LIST" ]; then PRD_LIST=$(ls docs/requirements/PRD-*.md 2>/dev/null); fi
+printf '%s\n' "$PRD_LIST"
 ```
 
-记录所有命中的文件路径，作为本命令的输入清单。
+记录上面输出的每一行路径（逐行读取，路径可含空格），作为本命令的输入清单。
 
 **Step 0.2 多系统智能判断**
 

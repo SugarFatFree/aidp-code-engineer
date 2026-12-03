@@ -16,7 +16,7 @@
 > 🚀 [Step 1] 启动 dev-manual-testcase SKILL（必跑，不可跳过）
 >    - 输入：PRD=docs/requirements/{version}/研发需求/ + 详设=docs/design/detail/{version}/ + 研发执行计划=docs/plans/{version}/01_研发执行计划.md
 >            + ★规划期基线(约定33强制)=产品提供PRD原文 docs/requirements/{version}/产品提供/ + 原型内容基线/设计令牌/字段处置对照表（见下「调用参数」）
->    - 输出 ①（SKILL 第零/第八步生成）：docs/testing/{version}/{项目名}/00_索引.md（专职索引）+ 01_研发自测方案.md
+>    - 输出 ①（SKILL 第零/第八步生成）：docs/testing/{version}/<SKILL 自定子目录>/00_索引.md
 >                                  → 命令端事后整体归一到 docs/testing/{version}/研发自测/00_索引.md + 01_研发自测方案.md
 >    - 输出 ②（SKILL 主流程生成，均带 NN_ 前缀，用例从 02_ 起）：单文件 02_全量自测用例.md / 02_增量自测用例.md；多文件 02_自测用例-总览.md + 03_<模块>.md…
 >                                  → 命令端整体归一到 研发自测/（保留 SKILL 的 NN_ 前缀原名，不改名）
@@ -73,7 +73,12 @@ fi
   - > 上述均属约定 33「规划期基线 → 测试期消费入口」的命令层传参责任；未传 = 违反约定 33。
 
 **输出路径约定**（命令端通过 prompt 显式传路径，以免 SKILL 按项目现有目录 `docs/test/`、`test/`、`tests/` 等自适应到别处）：
-- **目标目录**：`docs/testing/{version}/研发自测/`（SKILL 产物先落 `{项目名}/` 子目录，命令端 Step 1 落盘核验后整体归一到此目录，保留 SKILL 的 `NN_` 前缀铁律）
+- **SKILL 产物根（真实契约，已 Read 核实 SKILL.md 输出目录节）**：SKILL 的输入只有路径占位符 `{测试文档目录}`，**没有项目名参数**——它把产物写到 `{测试文档目录}/{项目名}/`，子目录名由 SKILL 自定。命令端因此只传 `{测试文档目录}=docs/testing/{version}/`，**不发明 `{项目名}`**；本次产物由 step-1-2 按「调用前时间锚」在版本目录内定位（见 step-1-2）。
+- **★ 分路入参（fresh 与补充互斥，只能二选一）**：
+  - **fresh**（无 `--supplement`）：入参 `{测试文档目录}=docs/testing/{version}/`；SKILL 产出的子目录由 step-1-2「Step 1 落盘核验 + 主归一块」归一进 `研发自测/`。
+  - **补充**（`--supplement={NN}`）：入参同上，并在 prompt 追加「补充模式」与**只读基线** `docs/testing/{version}/研发自测/`（原 00_索引 / 01_方案 / 用例册）；SKILL 仅输出增量用例。归一只走 step-1-2「补充模式归一块」：增量平铺续编为 `研发自测/<NN>_<主题>.md`（NN = 现存最大 +1），索引仅追加登记行，已有方案/用例/索引不被覆盖。
+  - 两路都须先落时间锚 `memory/.aidp/selftest-run-{version}.start`，并把本次有效档位单行写入 `memory/.aidp/selftest-qr-{version}.level`（取值 scripts|critical|full；补充块从该文件取回后用作 `--expect-level`，缺失即停）。
+- **目标目录**：
 - **单文件用例名**：`02_全量自测用例.md` / `02_增量自测用例.md`（遵 SKILL「同目录所有文件一律带 NN_ 前缀」铁律；`00_` 索引、`01_` 方案）
 - **多文件拆分（skill 自身触发 — >40 用例或 >800 行/60KB）**：
   - `02_自测用例-总览.md`（用例总览主文档，**保留 SKILL 原名**；本目录导航锚 = SKILL 第八步收尾产出的 `00_索引.md`，方案在 `01_`，用例总览在 `02_`）
@@ -103,4 +108,4 @@ SKILL 内置规则单一信源（命令端按约定 21 不复述，不写死行�
 
 命令端把上述 prompt 作为「调用约束」原样追加到 SKILL 调用的 system prompt 末尾。SKILL QR 通过后，命令端在 Step 2 用 bash grep 兜底核验（详见 Step 2 硬门）。
 
-**★ SKILL 路径占位符显式传参**：`dev-manual-testcase` 输出路径含占位符 `{测试文档目录}/{项目名}/`，**禁止让 SKILL 自动推断**——显式传 `{测试文档目录}=docs/testing/`（SKILL 会按项目现有目录自适应，不传即可能落到别处；映射表见 `docs/init/06` §2.5.7）。
+**★ SKILL 路径占位符显式传参**：`dev-manual-testcase` 输出路径含占位符 `{测试文档目录}/{项目名}/`，**禁止让 SKILL 自动推断根目录**——显式传 `{测试文档目录}=docs/testing/{version}/`（{项目名} 由 SKILL 自定，命令端不传；调用前必先落时间锚 `memory/.aidp/selftest-run-{version}.start`，见 step-1-2）（SKILL 会按项目现有目录自适应，不传即可能落到别处；映射表见 `docs/init/06` §2.5.7）。

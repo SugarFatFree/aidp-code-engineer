@@ -4,6 +4,8 @@
 > 在 Codex 或 DeepSeek Harness 下执行时，按本表换成等价能力——**语义不变，只换手段**。
 > 当前 Agent 由 `python3 {{AIDP_HOME}}/scripts/agent_env.py detect` 判定。
 
+> **文件生成 ≠ hook 已启用（统一口径）**：`agent_sync.py` 的安装结果含机器可读字段 `hook_activation`（每个 Agent 一条 `status`）。DSH 的 Stop / 请求标识 hook 标记为 `NOT-ACTIVATED-unverified`：文件已写入，但是否生效取决于用户自己的 DSH profile 是否挂载官方桥接，项目不能代为挂载（全局目录）。`hooks/README.md` 与本文件同口径；未证实的接线不得对外写成「已生效」。
+
 ## 一、判定与记忆文件
 
 | 项 | Claude Code | Codex | DeepSeek Harness |
@@ -14,7 +16,7 @@
 | SKILL 目录 | `.claude/skills/` | `.agents/skills/` | `.agents/skills/`（与 Codex 共用） |<!-- runtime-path-ignore: 适配位对照，必须逐字写出各 Agent 的目录 -->
 | AIDP 命令入口 | `/sprint-dev …`（`.claude/commands/`） | `$sprint-dev …`（`.codex/skills/aidp/`，仅显式调用） | `/sprint-dev …`（`.dsh/commands/`） |<!-- runtime-path-ignore: 适配位对照，必须逐字写出各 Agent 的目录 -->
 | 插件（`各 Agent 的运行根/plugins/`） | `.claude/plugins/<name>/` + settings 登记 marketplace 并启用 | 嵌套 SKILL 位于 `.agents/skills/<name>/skills/`，MCP 合并到 `.codex/config.toml` | 嵌套 SKILL 与 Codex 共用 `.agents/skills/<name>/skills/`，MCP 汇总到 `.dsh/mcp.json` |<!-- runtime-path-ignore: 适配位对照，必须逐字写出各 Agent 的目录 -->
-| Stop hook | `.claude/settings.json` | `.codex/hooks.json`（`config.toml` 需 `codex_hooks = true`） | `.dsh/hooks.json`，由 hooks 插件加载 |
+| Stop hook | `.claude/settings.json` | `.codex/hooks.json`（`config.toml` 需 `codex_hooks = true`） | `.dsh/hooks.json` **仅为文件生成，不等于已启用**：须用户在自己的 DSH profile 挂载 `@deepseek-ai/dsh-hooks-claude-code` 且 `configPath` 指向本文件（DSH 0.1.5-rc.2 源码核实；项目侧无法只读证实已挂载，Stop 护栏视为未证实接线）；直接调用的 autopilot 轮次不可识别（Stop 载荷 `transcript_path` 恒空），仅 OS tick（`AIDP_TICK_COMMAND`）可信识别 |
 | PreToolUse hook | `.claude/settings.json`（`hooks.PreToolUse`） | `.codex/hooks.json`（`hooks.PreToolUse`，同上开关） | **未证实，不装配**——见第五节替代手段 |
 | UserPromptSubmit hook（消息级 `request_id` 注入，`hooks/request-id-inject.py`） | `.claude/settings.json`（`hooks.UserPromptSubmit`） | `.codex/hooks.json`（`hooks.UserPromptSubmit`；事件名与 stdout 注入以所用版本官方文档为准） | **未证实，不装配**——授权来源须显式给出 `request_id`，取不到仍 `UNAUTHORIZED`；详见 `{{AIDP_HOME}}/hooks/README.md` |
 

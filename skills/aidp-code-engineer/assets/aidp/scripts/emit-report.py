@@ -121,6 +121,55 @@ def build_finalized(baseline_path, version, build):
     return bool(b.get("ai_report_finalized")), b.get("ai_report_finalized_at")
 
 
+def report_write_state(baseline_path, reports_root, version, build):
+    """写前核实状态；已有任一种报告时，缺失状态不能证明它仍可变。"""
+    existing = any(os.path.lexists(os.path.join(reports_root, version, kind[0], 'data', build + '.js'))
+                   for kind in KIND_MAP.values())
+    try:
+        with open(baseline_path, encoding='utf-8') as handle:
+            state = json.load(handle)
+    except FileNotFoundError:
+        if not existing:
+            return False, None
+        raise ValueError('报告状态未知：已有 build 报告但 baseline 缺失，拒绝写入')
+    except (OSError, ValueError) as exc:
+        raise ValueError('报告状态未知：baseline 不可读取，拒绝写入') from exc
+    if not isinstance(state, dict) or not isinstance(state.get('versions', {}), dict):
+        raise ValueError('报告状态未知：baseline 结构非法，拒绝写入')
+    node = state.get('versions', {}).get(version, {})
+    if not isinstance(node, dict) or not isinstance(node.get('builds', []), list):
+        raise ValueError('报告状态未知：build 集合结构非法，拒绝写入')
+    rows = [row for row in node.get('builds', []) if isinstance(row, dict) and row.get('build') == build]
+    if len(rows) > 1 or (existing and not rows):
+        raise ValueError('报告状态未知：已有报告的 build 记录缺失或重复，拒绝写入')
+    row = rows[0] if rows else {}
+    if 'ai_report_finalized' in row and type(row['ai_report_finalized']) is not bool:
+        raise ValueError('报告状态未知：冻结标记不是布尔值，拒绝写入')
+    return row.get('ai_report_finalized', False), row.get('ai_report_finalized_at')
+
+
+def report_frozen_fact(reports_root, version, build):
+    """报告自带的冻结事实（随 data 保存，不依赖 baseline 运行态）。无则 None。
+    baseline 被回滚/重建成未定稿时，它仍能拦住覆盖；损坏或与 build 不符 → 拒绝写入。"""
+    for kind in KIND_MAP.values():
+        path = os.path.join(reports_root, version, kind[0], 'data', build + '.js')
+        if not os.path.isfile(path):
+            continue
+        try:
+            payload = _extract_payload_from_js(path)
+        except (OSError, ValueError) as exc:
+            raise ValueError('报告状态未知：已有报告不可解析，拒绝写入') from exc
+        if not isinstance(payload, dict):
+            raise ValueError('报告状态未知：已有报告结构非法，拒绝写入')
+        fact = payload.get('frozen')
+        if fact is None:
+            continue
+        if not isinstance(fact, dict) or fact.get('build') != build or fact.get('finalized') is not True:
+            raise ValueError('报告状态未知：报告内冻结事实非法，拒绝写入')
+        return fact
+    return None
+
+
 def enrich_retest(payload, baseline_path, version, build):
     """item 6：从 baseline builds[] 把复测关系 retest_of/retest_round 注入 data payload
     （camelCase `retestOf`/`retestRound`，供 SPA 渲染「复测自 buildX · 第N轮」）。已在 payload 中则不覆盖。"""
@@ -897,7 +946,11 @@ def main():
                 out["testSummary_derived"] = derived
         # ★ 报告不可变门（item 1）：目标 build 已 finalize（ai_report_finalized）→ 拒绝覆盖 data。
         #   任何结论变化都须铸新 build 复测；唯一逃生阀 = --force-amend（修正笔误，追加 amendments[] 留痕）。
-        finalized, fin_at = build_finalized(args.baseline, args.version, args.build)
+        finalized, fin_at = report_write_state(args.baseline, args.reports_root, args.version, args.build)
+        frozen_fact = report_frozen_fact(args.reports_root, args.version, args.build)
+        if frozen_fact and not finalized:
+            # baseline 未记定稿但报告已带冻结事实（baseline 回滚/重建）：仍按已冻结处理。
+            finalized, fin_at = True, frozen_fact.get('finalized_at')
         if finalized and not args.force_amend:
             msg = (f"build {args.build} 报告已冻结（ai_report_finalized @ {fin_at}）→ 拒绝写入。"
                    f"任何测试结论变化（代码修复 / 口径澄清 / 用例调整）请铸新 build 跑新一轮；"
@@ -918,7 +971,17 @@ def main():
                      "reason": args.amend_reason.strip(),
                      "note": "force-amend 修正笔误，非新一轮测试结论"}
             if isinstance(payload, dict):
-                payload.setdefault("amendments", []).append(amend)
+                existing_js = os.path.join(report_dir, 'data', args.build + '.js')
+                prior = _extract_payload_from_js(existing_js) if os.path.isfile(existing_js) else {}
+                history = prior.get('amendments', [])
+                if not isinstance(history, list) or any(not isinstance(item, dict) for item in history):
+                    raise ValueError('已有 amendments 链非法，拒绝改写历史')
+                supplied = payload.get('amendments', history)
+                if supplied != history:
+                    raise ValueError('修订不得替换或自行追加历史 amendments；使用 --amend-reason')
+                payload['amendments'] = list(history) + [amend]
+                # 冻结事实随报告保留：已有报告内记录优先，首次冻结则由 baseline 事实落盘。
+                payload['frozen'] = frozen_fact or {'build': args.build, 'finalized': True, 'finalized_at': fin_at}
             out["amended"] = amend
         enrich_retest(payload, args.baseline, args.version, args.build)  # item 6：注入复测关系
         enrich_build_no(payload, args.build)  # P1-6：从 --build 派生 buildNo 回填（防满页 #undefined）

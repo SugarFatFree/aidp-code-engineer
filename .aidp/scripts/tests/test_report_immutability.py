@@ -45,6 +45,113 @@ def _gate(root, build, stage, browser=1, extra=()):
     return cp.stdout + cp.stderr
 
 
+def test_existing_report_requires_known_write_state():
+    """真实 emit 消费者：状态未知时任何报告、索引、台账字节都不能改变。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / 'memory').mkdir()
+        baseline = root / 'memory/.sprint-autopilot-baseline.json'
+        draft = root / 'input.json'
+        version, build = 'V1.0.0', 'V1.0.0_build1001'
+        payload = {'version': version, 'build': build, 'buildNo': 1001,
+                   'summary': {'total': 1, 'pass': 0, 'fail': 1, 'block': 0, 'skip': 0, 'na': 0, 'passRate': 0},
+                   'cases': [{'id': 'TC-1', 'title': 'fixture', 'result': 'fail'}]}
+        args = [sys.executable, str(REPO / '.aidp/scripts/emit-report.py'), '--repo-root', td,
+                '--templates-root', str(REPO / '.aidp/templates/reports'), '--kind', 'test',
+                '--version', version, '--build', build, '--data', str(draft), '--keep-input', '--json']
+        def emit(*extra):
+            draft.write_text(json.dumps(payload), encoding='utf-8')
+            return subprocess.run(args + list(extra), capture_output=True, text=True)
+        def snapshot():
+            return {str(p.relative_to(root)): p.read_bytes() for p in (root / 'docs/reports').rglob('*') if p.is_file()}
+        check('首次生成无 baseline 仍可成功', emit().returncode == 0)
+        live = {'versions': {version: {'builds': [{'build': build, 'ai_report_finalized': False}]}}}
+        baseline.write_text(json.dumps(live))
+        check('已知未定稿 build 可继续生成', emit().returncode == 0)
+        live['versions'][version]['builds'][0]['ai_report_finalized'] = True
+        baseline.write_text(json.dumps(live))
+        before = snapshot()
+        payload['cases'][0]['result'] = 'pass'
+        payload['summary'].update({'pass': 1, 'fail': 0, 'passRate': 1})
+        for label, raw in [('missing', None), ('broken', '{broken'), ('missing-build', '{}'),
+                           ('invalid-shape', '[]')]:
+            if raw is None:
+                baseline.unlink(missing_ok=True)
+            else:
+                baseline.write_text(raw)
+            state_before = baseline.read_bytes() if baseline.exists() else None
+            result = emit()
+            check('状态未知 ' + label + ' 拒绝且无写入', result.returncode != 0 and snapshot() == before
+                  and (baseline.read_bytes() if baseline.exists() else None) == state_before)
+        baseline.write_text(json.dumps(live))
+        check('已定稿普通覆盖仍拒绝', emit().returncode == 2 and snapshot() == before)
+        check('有原因的修订允许', emit('--force-amend', '--amend-reason', '第一次笔误修订').returncode == 0)
+        check('第二次修订允许', emit('--force-amend', '--amend-reason', '第二次笔误修订').returncode == 0)
+        report = root / f'docs/reports/{version}/AI测试报告/data/{build}.js'
+        text = report.read_text()
+        check('重复修订保留完整 amendments 链', '第一次笔误修订' in text and '第二次笔误修订' in text)
+        check('冻结事实随报告落盘', '"frozen"' in text and '"finalized_at"' in text)
+        live['versions'][version]['builds'][0]['ai_report_finalized'] = False
+        baseline.write_text(json.dumps(live))
+        before = snapshot()
+        check('baseline 回滚为未定稿时报告内冻结事实仍拒绝覆盖', emit().returncode == 2 and snapshot() == before)
+
+def test_normal_finalize_freezes_report_itself_without_force_amend():
+    """R-4 正常定稿（从未 --force-amend）：冻结事实随报告保存；baseline 丢失/回滚为未定稿均不能覆盖已定稿报告；
+    报告字段损坏不默认未冻结；重跑定稿幂等。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / 'memory').mkdir()
+        baseline = root / 'memory/.sprint-autopilot-baseline.json'
+        draft = root / 'input.json'
+        version, build = 'V1.0.0', 'V1.0.0_build1002'
+        payload = {'version': version, 'build': build, 'buildNo': 1002,
+                   'summary': {'total': 1, 'pass': 1, 'fail': 0, 'block': 0, 'skip': 0, 'na': 0, 'passRate': 1},
+                   'cases': [{'id': 'TC-1', 'title': 'fixture', 'result': 'pass'}]}
+        emit_args = [sys.executable, str(REPO / '.aidp/scripts/emit-report.py'), '--repo-root', td,
+                     '--templates-root', str(REPO / '.aidp/templates/reports'), '--kind', 'test',
+                     '--version', version, '--build', build, '--data', str(draft), '--keep-input', '--json']
+        finalize = [sys.executable, str(REPO / '.aidp/scripts/report_finalize.py'), '--repo-root', td,
+                    '--version', version, '--build', build, '--kind', 'test', '--pass-rate', '1']
+        data_js = root / f'docs/reports/{version}/AI测试报告/data/{build}.js'
+
+        def emit():
+            draft.write_text(json.dumps(payload), encoding='utf-8')
+            return subprocess.run(emit_args, capture_output=True, text=True)
+
+        def snapshot():
+            return {str(p.relative_to(root)): p.read_bytes() for p in (root / 'docs/reports').rglob('*') if p.is_file()}
+
+        check('首次生成', emit().returncode == 0)
+        baseline.write_text(json.dumps({'versions': {version: {'builds': [
+            {'build': build, 'ai_report_finalized': False}]}}}))
+        fin = subprocess.run(finalize, capture_output=True, text=True)
+        check('正常定稿成功（未使用 --force-amend）', fin.returncode == 0 and '"frozen_in_report": true' in fin.stdout)
+        text = data_js.read_text(encoding='utf-8')
+        check('冻结事实随报告落盘（frozen.finalized=true）', '"frozen"' in text and '"finalized": true' in text)
+        row = json.loads(baseline.read_text())['versions'][version]['builds'][0]
+        check('baseline 冻结标记在报告落盘之后置位', row.get('ai_report_finalized') is True)
+        before = snapshot()
+        payload['cases'][0]['result'] = 'fail'
+        check('已定稿普通覆盖拒绝（rc 2，无写入）', emit().returncode == 2 and snapshot() == before)
+        baseline.write_text(json.dumps({'versions': {version: {'builds': [
+            {'build': build, 'ai_report_finalized': False}]}}}))
+        check('baseline 回滚为未定稿：报告内冻结事实仍拒绝覆盖', emit().returncode == 2 and snapshot() == before)
+        baseline.unlink()
+        check('baseline 丢失：仍拒绝覆盖（非零退出且无写入）', emit().returncode != 0 and snapshot() == before)
+        check('baseline 丢失时定稿也拒绝（不凭空重定稿，rc!=0）',
+              subprocess.run(finalize, capture_output=True, text=True).returncode != 0)
+        baseline.write_text(json.dumps({'versions': {version: {'builds': [
+            {'build': build, 'ai_report_finalized': False}]}}}))
+        again = subprocess.run(finalize, capture_output=True, text=True)
+        check('重跑定稿幂等：rc 0 且报告冻结事实不被改写', again.returncode == 0 and data_js.read_text(encoding='utf-8') == text)
+        data_js.write_text('window.X = {"broken":', encoding='utf-8')
+        broken = snapshot()
+        check('报告损坏：定稿与覆盖均拒绝、不默认未冻结', subprocess.run(finalize, capture_output=True, text=True).returncode != 0
+              and emit().returncode != 0 and snapshot() == broken)
+
+
+
 def _digest(payload):
     core = {k: v for k, v in payload.items() if k != "_integrity"}
     return "sha256:" + hashlib.sha256(json.dumps(core, ensure_ascii=False, sort_keys=True,
@@ -913,6 +1020,8 @@ def test_standalone_aiauto_root_cannot_fork_or_delegate_full():
 
 
 def main():
+    test_existing_report_requires_known_write_state()
+    test_normal_finalize_freezes_report_itself_without_force_amend()
     test_finalized_build_routes_to_handoff_before_testing()
     test_handoff_callback_cannot_recursively_remint()
     test_handoff_preserves_unattended_wake_semantics()

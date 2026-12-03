@@ -6,9 +6,9 @@
 就撞上「同 request_id 重放内容不一致」。本 hook 在用户每次提交消息时：
 
   1. 生成新的 request_id（`req-<UTC 时间>-<会话前 8 位>-<随机 6 位>`，每条消息一个）；
-  2. 落盘 `memory/.aidp/current-request.json`（本地、不入库；消费方 `execution_policy.current_request_id`
-     在环境变量 `AIDP_REQUEST_ID` 缺席时读取它，`entry_context.py` 的 `--authorization-source`
-     缺 request_id 时据此补齐——kind / text / command 一律不代填）；
+  2. 按会话落盘 `memory/.aidp/requests/<会话>.json`（本地、不入库；消费方 `execution_policy.current_request_id`
+     仅读取与宿主注入的 `CLAUDE_CODE_SESSION_ID` 相符的那一份；取不到绑定则不读、不取别的会话，
+     `entry_context.py` 的 `--authorization-source` 缺 request_id 时据此补齐——kind / text / command 一律不代填）；
   3. 向 stdout 输出一行上下文（Claude Code / Codex 的 UserPromptSubmit 把 stdout 作为附加上下文交给模型），
      让 Agent 在需要手写授权来源时直接引用，同一条消息内追加授权沿用同值。
 
@@ -30,7 +30,7 @@ import time
 import uuid
 from pathlib import Path
 
-STATE_REL = ("memory", ".aidp", "current-request.json")
+STATE_DIR_REL = ("memory", ".aidp", "requests")  # 每会话一份，消费方按宿主注入的本会话 id 读取
 
 
 def _project_root(data):
@@ -57,12 +57,16 @@ def make_request_id(session_id=""):
 
 
 def _write_state(root, record):
-    """原子写：同目录临时文件 + rename；memory/ 不存在（非 AIDP 项目）则不建目录。"""
+    """原子写：同目录临时文件 + rename；memory/ 不存在（非 AIDP 项目）则不建目录。
+    按会话分文件（requests/<会话>.json）：没有会话 id 则无法绑定，不落盘。"""
     if not (root / "memory").is_dir():
         return False
-    target = root.joinpath(*STATE_REL)
+    safe = "".join(ch for ch in record.get("session_id", "") if ch.isalnum() or ch in "-_")[:128]
+    if not safe:
+        return False
+    target = root.joinpath(*STATE_DIR_REL, safe + ".json")
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=".current-request-")
+    fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=".request-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(record, handle, ensure_ascii=False)

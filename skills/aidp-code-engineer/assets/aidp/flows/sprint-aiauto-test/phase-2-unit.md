@@ -14,7 +14,7 @@
 
 4. 子 Agent 不递归调用 `/sprint-aiauto-test`、不启动双路协调、不调用 finalize、不发报告通知、不写共享 baseline。主协调者负责两路汇总、baseline 串行更新、BUG 登记及 Phase 3 finalize。
 
-**真实派发围栏**：先由route.authorized_actions与实际unit status得出本次需新派发的 `DISPATCH_ACTIONS`（仅live-tests/full-regression；RUNNING/可信终态不再派；为空则直接接收既有结果，不运行本围栏）。各支线真实inputs清单绑定部署来源、计划、适用配置及上下文；本围栏在Agent调用前执行，任一预算失败不增加上限、不启动未预留worker。
+**真实派发围栏**：按 route.authorized_actions 与 unit status 取 `DISPATCH_ACTIONS`（仅 live-tests/full-regression；RUNNING/可信终态不重派，空集合接收既有结果）。inputs 绑定部署来源、计划、配置及上下文。先取得槽再派 Agent；预算失败不增额度、不启动未预留 worker。
 
 ```bash
 EXECUTION_CONTEXT="${EXECUTION_CONTEXT:?主仓父任务绝对路径}"
@@ -29,16 +29,15 @@ if not paths:
 inputs = {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in sorted(paths)}
 print(hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest())
 ') || exit $?
-SLOT_IDS=()
-for ACTION in "${DISPATCH_ACTIONS[@]}"; do
-  python3 {{AIDP_HOME}}/scripts/execution_policy.py require-action --root . \
-    --execution-context "$EXECUTION_CONTEXT" --action "$ACTION" || exit $?
-  # rc=2 且 status=QUEUED=并发已满：稍后重试或降串行，不继续派发
-  SLOT_JSON=$(python3 {{AIDP_HOME}}/scripts/execution_policy.py acquire-slot --root . \
-    --execution-context "$EXECUTION_CONTEXT" --action "$ACTION" --kind agent --wait-seconds 300) || exit $?
-  SLOT_IDS+=("$(printf '%s' "$SLOT_JSON" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get slot.slot_id)")
-done
-# worker 全部返回后，对 SLOT_IDS 逐个 release-slot --slot-id "$id"
+DISPATCH_ARGS=()
+for ACTION in "${DISPATCH_ACTIONS[@]}"; do DISPATCH_ARGS+=(--action "$ACTION"); done
+WAVE_JSON=$(python3 {{AIDP_HOME}}/scripts/execution_policy.py acquire-dispatch --root . \
+  --execution-context "$EXECUTION_CONTEXT" "${DISPATCH_ARGS[@]}") || exit $?
+printf '%s\n' "$WAVE_JSON"
+# dispatch=[{action,slot_id}] 立即派发本波；pending 为尚未启动的动作，不是跳过。
+# owner = agent_loop 的 AIDP_TICK_OWNER_PID；本机 owner 存活则保留，已退出可回收；无 PID / 远端仅按租约。
+# 每个 worker 终态后 release-slot；启动失败/取消同样释放。只把 pending 带回本围栏申请下一波。
+# agents=1 时先跑一支并释放，再跑另一支；不得先等两个槽位齐备才启动第一支。
 ```
 
 派单额外带execution_context、当前revision、各自action、父剩余budget、INPUT_HASH；worker继承，不重新grant。执行器内部扣进程/耗时预算，主协调者不重复扣。
@@ -48,7 +47,7 @@ done
 | 实测分支 | 固定 version/build/commit；按原 Phase 0/1/2 做实测（跳过主协调者已做的 tick begin/parse）；读固定上下文，不重选 current_build；baseline/通知写入回传主协调者串行处理，任一 `exit` 仅结束本子 Agent；禁止递归命令和 finalize | 仅本 build 实测 payload、截图、浏览器/接口证据；返回实测状态与证据路径。无适用面返回 `N/A`，环境/账号阻塞返回未核验；失败不能取消 unit worker |
 | 单测分支 | 本文件路径、固定 root/version/build/commit、冻结 `UNIT_PLAN`（即 freeze 产出的 manifest）路径、`UNIT_TIMEOUT_SECONDS`（默认 3600）；自行 Read 本文件后调用下述执行器 | 仅 `memory/.aidp/build-unit/{version}/{build}/` 内状态、日志、账本与 worktree；返回执行器 JSON。不得接管实测资源、启动部署服务、生成占位测试命令或改共享 baseline |
 
-浏览器提前结束、失败或超时后，主协调者继续读单测状态直到终态或单测总预算结束；单测先失败也继续等待实测。单次 tick 不同步等待长测试：阻塞 `run` 在独立子 Agent 中执行，后续 tick 用 `status` 接续。无常驻调度服务；测试 stdout 中的失败不是中止另一分支的控制指令。
+容量足则并行；单槽按 `dispatch/pending` 串行，第一路终态并释放后立即派第二路，pending 不算完成。异常退出释放未派发槽。任一路失败不取消另一支，仍等其终态或预算到期。长测试 `run` 在子 Agent 执行，后续 tick 用 `status` 接续；无唤醒源不得丢下 pending。
 
 ## Phase 2 · 2.0.5u.1 冻结计划与部署来源校验
 

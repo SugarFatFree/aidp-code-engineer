@@ -484,6 +484,10 @@ def check_agent_adapters(root: Path, mode_override, r: VerifyResult):
                 f" → 跑 `python3 {home}/scripts/agent_sync.py --mode {mode}`")
     elif p.returncode == 0:
         r.note(f"Agent 适配层一致（{','.join(data.get('agents') or [])}，mode={mode}）")
+        for activation in data.get("hook_activation") or []:
+            if "NOT-ACTIVATED" in activation.get("status", ""):
+                r.warn(f"{activation.get('agent', 'Agent')} hook 未确认激活：{activation['status']}；"
+                       "适配文件一致不代表宿主事件已接线，直接调用的停止保护尚未验证")
     else:
         r.warn(f"Agent 适配层检查异常（exit {p.returncode}）：{(p.stderr or p.stdout).strip()[:200]}")
 

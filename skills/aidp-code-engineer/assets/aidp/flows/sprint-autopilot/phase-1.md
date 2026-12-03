@@ -1,6 +1,6 @@
 # sprint-autopilot · Phase 1 详情（PRD 变化检测 1.1–1.5）
 
-> 本文件是 `/sprint-autopilot` 命令 **Phase 1（PRD 变化检测 —— 监听核心，仍属准备阶段）** 的完整详细步骤，由命令主体在**进入 Phase 1 时用 `Read` 工具按需加载**。命令主体只保留骨架 + 指针。
+> `/sprint-autopilot` 的 PRD 监听准备阶段；进入 Phase 1 时按需 Read，命令主体仅留骨架与指针。
 >
 > ⚠️ **权威性**：进入 Phase 1 后以本文件为准逐项执行。
 > ⚠️ **理据**：见同目录 `rationale.md`。
@@ -235,7 +235,7 @@ Phase 0 检查结果：
 📌 其他用法：
   立即跑一次：  /sprint-autopilot --once
   仅看不跑：    /sprint-autopilot --no-loop（已是 baseline 检查模式）
-  跳过开发：    /sprint-autopilot --skip-dev（代码已就绪，只部署 + 测）
+  跳过开发：    /sprint-autopilot --skip-dev（代码已就绪，复用最近一次已有部署 + 测；无已有部署则阻塞并说明，不新部署）
   跳过部署：    /sprint-autopilot --skip-deploy（仅开发 + 静态自测）
   查看/停止：   在 Claude Code 用 /loops 看所有 loop 状态，或终止对应 loop / 会话
 ```

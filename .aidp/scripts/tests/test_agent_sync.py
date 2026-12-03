@@ -211,6 +211,9 @@ def test_sync_all_agents_managed_copy():
         rc, out, _, _ = _run(SYNC_PY, "--root", str(root))
         check("首次装配 exit 0 且有动作", rc == 0 and out.get("drift") is True and out.get("applied") is True)
         check("未传 --agents → 按标记检测三种", sorted(out.get("agents", [])) == ["claude", "codex", "dsh"])
+        activation = {row["agent"]: row["status"] for row in out.get("hook_activation", [])}
+        check("★ 安装输出机器可见：DSH 写文件但标注 NOT-ACTIVATED（文件生成≠hook已启用）",
+              "NOT-ACTIVATED" in activation.get("dsh", "") and set(activation) == {"claude", "codex", "dsh"})
 
         # 记忆文件搬迁
         check("★ 正文搬进 AGENTS.md（一字不丢）", _read(root / "AGENTS.md") == BODY)
@@ -2326,19 +2329,33 @@ def test_request_id_inject_hook_script():
     root = Path(tempfile.mkdtemp())
     try:
         (root / "memory").mkdir()
-        ids = []
-        for session in ("sess-abcdef123456", "sess-abcdef123456"):
-            cp = subprocess.run([sys.executable, hook], input=json.dumps({"session_id": session, "prompt": "你好"}),
-                                capture_output=True, text=True, cwd=str(root),
-                                env=_clean_env(CLAUDE_PROJECT_DIR=str(root)), timeout=30)
-            state = json.loads((root / "memory/.aidp/current-request.json").read_text(encoding="utf-8"))
-            ids.append(state["request_id"])
+        ids = {}
+        req_dir = root / "memory/.aidp/requests"
+
+        def run_hook(session, prompt="你好"):
+            return subprocess.run([sys.executable, hook], input=json.dumps({"session_id": session, "prompt": prompt}),
+                                  capture_output=True, text=True, cwd=str(root),
+                                  env=_clean_env(CLAUDE_PROJECT_DIR=str(root)), timeout=30)
+
+        for session in ("sess-abcdef123456", "sess-abcdef123456", "sess-zz9988776655"):
+            cp = run_hook(session)
+            state = json.loads((req_dir / (session + ".json")).read_text(encoding="utf-8"))
+            ids.setdefault(session, []).append(state["request_id"])
             check("退出 0，stdout 披露本轮 AIDP_REQUEST_ID，且不含 prompt 正文",
                   cp.returncode == 0 and f"AIDP_REQUEST_ID={state['request_id']}" in cp.stdout
                   and "你好" not in cp.stdout and "你好" not in json.dumps(state, ensure_ascii=False))
             check("request_id 带会话前缀（消息级格式）", state["request_id"].startswith("req-")
-                  and "sessabcd" in state["request_id"] and state["session_id"] == session)
-        check("同一会话两条消息 → 两个不同 id（不再拿会话 ID 充数）", ids[0] != ids[1])
+                  and state["session_id"] == session)
+        first, second = ids["sess-abcdef123456"]
+        check("同一会话两条消息 → 两个不同 id（不再拿会话 ID 充数）", first != second)
+        check("A/B 交错：各会话记录互不覆盖（不再是单一 current-request.json）",
+              not (root / "memory/.aidp/current-request.json").exists()
+              and json.loads((req_dir / "sess-abcdef123456.json").read_text(encoding="utf-8"))["request_id"] == second
+              and json.loads((req_dir / "sess-zz9988776655.json").read_text(encoding="utf-8"))["request_id"]
+              == ids["sess-zz9988776655"][0])
+        cp = run_hook("")
+        check("无会话 id 时无法绑定：不落盘、不输出可引用的 AIDP_REQUEST_ID",
+              cp.returncode == 0 and "AIDP_REQUEST_ID" not in cp.stdout and len(list(req_dir.glob("*.json"))) == 2)
         bare = Path(tempfile.mkdtemp())
         try:
             cp = subprocess.run([sys.executable, hook], input="{}", capture_output=True, text=True, cwd=str(bare),

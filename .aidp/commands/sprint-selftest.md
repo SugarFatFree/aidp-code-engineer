@@ -81,9 +81,9 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . \
 | 继承基线定位 | bash 找 `PREV_TEST_V`（< 当前版本、最近一个有配置的旧版），把上一版方案「环境」段 + `01_测试环境与账号.md` 喂给 SKILL 作继承源 |
 | 调用参数 | PRD/详设/研发执行计划路径 + ★约定 33 规划期基线**显式传参**：PRD 原文 `产品提供/*.md`、原型内容基线、设计令牌、字段处置对照表、表 E、文案落点表（缺则违反约定 33）|
 | ★ 客户端应用 MCP 入参 | **条件启用、默认不传**（SKILL 不自探测，不传 = `[应用MCP]` 用例族 / 维度 20 永不启用）：先跑 `check_client_mcp.py --version "{version}" --detect --json`，`enabled: true` 才随 prompt 传整个 `client_mcp` 对象（保留 `enabled` / `declared`）；完整配方与 Web 叶子入参（`webmcp_enabled` / `webmcp_launch_command` / `webmcp_entry_symbols`）见 `{{AIDP_HOME}}/reference/SKILL编排层接入.md` 第五节 |
-| 路径占位符 | 显式传 `{测试文档目录}=docs/testing/`，以免 SKILL 按项目现有目录（`docs/test/`、`test/`、`tests/` 等）自适应到别处 |
+| 路径占位符 | 显式传 `{测试文档目录}=docs/testing/{version}/`（SKILL 只接受此路径占位符，**无项目名参数**：子目录 `{项目名}/` 由 SKILL 自定）；调用前落时间锚 `memory/.aidp/selftest-run-{version}.start`，step-1-2 在版本目录内按锚后新产物定位（唯一性不成立即硬停，隔离并发版本），以免 SKILL 按项目现有目录（`docs/test/`、`test/`、`tests/` 等）自适应到别处 |
 | 落盘核验归一 | 已跟踪文件用 `git mv`，新产物或无 Git 用普通 `mv` 归一到 `docs/testing/{version}/研发自测/`（目标冲突硬停；去 `{项目名}` 子目录、保留 NN_ 前缀）；用例从 `02_` 起、方案 `01_`、索引 `00_索引.md`；缺用例或缺方案 `exit 1` |
-| 补充模式 | `--supplement={NN}` 时先跑历史扁平归位 + 子目录化前置脚本，产出增量 `NN_<业务主题>.md`（不带"补充"字眼、身份记入 `00_索引.md`）|
+| 补充模式 | `--supplement={NN}` 与 fresh **分路**：调 SKILL 时追加只读基线 `docs/testing/{version}/研发自测/`；归一只走 step-1-2「补充模式归一块」——增量平铺续编为 `研发自测/<NN>_<主题>.md`（NN = 现存最大 +1），`00_索引.md` 仅追加登记行，既有方案 / 用例 / 索引不覆盖；把有效档位写入 `memory/.aidp/selftest-qr-{version}.level` 供补充块移交校验取回 |
 
 **进入本段第一动作 = 按序 Read 两片 flow：`{{AIDP_HOME}}/flows/sprint-selftest/step-1-1.md`（启动横幅 / 继承基线定位 / 调用参数 / 输出路径 / 项目级补充 / 路径占位符）+ `{{AIDP_HOME}}/flows/sprint-selftest/step-1-2.md`（调用返回后落盘核验归一 bash / 补充模式前置脚本）**，逐项执行，绝不凭骨架或记忆略过任一子步骤。
 

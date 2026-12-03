@@ -254,7 +254,8 @@ def chain_env(agent):
 # ───────────────────────── 渲染 ─────────────────────────
 
 def _systemd_span(secs):
-    return f"{secs // 60}min" if secs % 3600 else f"{secs // 3600}h"
+    """systemd 按秒精确表达（不截断到分钟）：90s → 90s，90m → 5400s。"""
+    return f"{secs}s"
 
 
 def render_systemd(root, agent, intervals):
@@ -307,12 +308,40 @@ def render_systemd(root, agent, intervals):
     return files
 
 
+def exact_period_error(plat, secs):
+    """周期能否被该后端「精确恒定」表达。None = 可精确表达；否则返回拒绝原因（安装前 rc2，不截断、不改频率）。
+    systemd / launchd 按秒原生表达，任何 ≥60s 的周期都精确；cron / schtasks 只有分钟粒度，须整除表达。"""
+    if plat in ("systemd", "launchd"):
+        return None
+    if secs % 60:
+        return "不是整分钟（cron / schtasks 只有分钟粒度，不能截断）"
+    mins = secs // 60
+    if plat == "schtasks":
+        return None if mins <= 1439 else "超出 schtasks MINUTE 上限 1439 分钟"
+    if plat == "cron":
+        if mins < 60:
+            return None if 60 % mins == 0 else "分钟周期须整除 60（如 5m / 10m / 20m / 30m）"
+        if mins % 60:
+            return "超过 1 小时的周期须为整小时"
+        return None if 24 % (mins // 60) == 0 else "小时周期须整除 24（如 1h / 2h / 3h / 4h / 6h / 8h / 12h / 24h）"
+    return None
+
+
+def schedule_exactness_errors(plat, intervals):
+    """逐链路检查；返回 [说明]（空 = 全部精确可表达）。"""
+    out = []
+    for chain, secs in intervals.items():
+        why = exact_period_error(plat, secs)
+        if why:
+            out.append(f"{CHAINS[chain]['interval_key']}={secs}s：{why}")
+    return out
+
+
 def _cron_schedule(secs):
-    mins = max(1, secs // 60)
+    mins = secs // 60
     if mins < 60:
         return f"*/{mins} * * * *"
-    hours = max(1, mins // 60)
-    return f"0 */{hours} * * *" if hours < 24 else "0 0 * * *"
+    return f"0 */{mins // 60} * * *"
 
 
 def render_cron(root, agent, intervals):
@@ -401,7 +430,7 @@ def render_schtasks(root, agent, intervals, uninstall=False):
                 f"cd '{root}' && {env}__AIDP_HOME__/scripts/agent_loop.sh --once {CHAINS[chain]['command']} --unattended",
                 __file__,
             )
-            mins = max(1, intervals[chain] // 60)
+            mins = intervals[chain] // 60
         cmds.append(f'schtasks /Create /SC MINUTE /MO {mins} /TN "{name}" /TR "bash -lc \\"{inner}\\"" /F')
     return cmds
 
@@ -437,7 +466,7 @@ def resolve_intervals(root, a):
         raw = getattr(a, meta["interval_key"], None) or cfg.get(meta["interval_key"])
         secs = parse_interval(raw)
         if secs is None:
-            raise ValueError(f"{meta['interval_key']}={raw!r} 非法（形如 5m / 10m / 1h，最小 1 分钟）")
+            raise ValueError(f"{meta['interval_key']}={raw!r} 非法（形如 90s / 10m / 45m / 1h，最小 1 分钟）")
         out[chain] = secs
     return out
 
@@ -580,6 +609,12 @@ def do_install(root, a):
     plat = a.platform or detect_platform()
     res = {"action": "install", "platform": plat, "root": root, "agent": agent,
            "intervals": intervals, "dry_run": bool(a.dry_run), "files": {}, "commands": [], "notes": []}
+    # ★ 副作用前拒绝：不能精确恒定表达的周期不截断、不改频率，任何文件 / 任务 / crontab 都不写
+    exact_errs = schedule_exactness_errors(plat, intervals)
+    if exact_errs:
+        res["error"] = (f"{plat} 无法精确表达下列周期（{'；'.join(exact_errs)}）。未写入任何文件或计划任务；"
+                        "请改用可精确表达的周期，或换用 systemd / launchd（按秒精确）")
+        return 2, res
     errs, warns = install_preflight(root, agent, plat)
     res["warnings"] = warns
     if errs:
@@ -1562,6 +1597,9 @@ def do_tick_check(root, a):
     if a.command == "sprint-aiauto-test":
         try:
             context_path, _ = test_handoff_context(root, getattr(a, "execution_context", None))
+            from execution_policy import reap_slots
+            extra['slots_reaped'] = reap_slots(root, context_path, a.command,
+                                               keep_tick=getattr(a, 'token', '') or '')['reaped']
             _clear_delegation_gap(root)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             # 没有已部署待测版本时无需委派：放行让命令入口自己输出 NO_TARGET 并保持心跳，
@@ -1759,8 +1797,8 @@ def _self_check():
                    all("agent_loop.sh --once" in v and "--unattended" in v
                        for k, v in sd.items() if k.endswith(".service") and "-watchdog." not in k)))
         ok.append(("systemd 独立 watchdog 定时唤醒", any("watchdog --scheduled" in v for v in sd.values())))
-        ok.append(("systemd 周期正确", any("OnUnitInactiveSec=10min" in v for v in sd.values())
-                   and any("OnUnitInactiveSec=5min" in v for v in sd.values())))
+        ok.append(("systemd 周期正确（按秒精确）", any("OnUnitInactiveSec=600s" in v for v in sd.values())
+                   and any("OnUnitInactiveSec=300s" in v for v in sd.values())))
         cr = render_cron(d, "auto", iv)
         ok.append(("cron 三行带标记", len(cr) == 3 and all(CRON_MARK in ln for ln in cr)
                    and cr[0].startswith("*/10 ") and cr[1].startswith("*/5 ")

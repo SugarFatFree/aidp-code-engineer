@@ -6,7 +6,7 @@
 |------|------|
 | `autopilot-stop-guard.py` | **Stop Hook**，autopilot 执行态下「收尾门没过不许结束」的结构级兜底（`exit 2` 阻止结束、迫使补产）|
 | `pretool-guard.py` | **PreToolUse Hook**，入口协议不可跳过 + 测试范围机器强制（`exit 2` 阻断工具调用并提示补哪一步）|
-| `request-id-inject.py` | **UserPromptSubmit Hook**，为每条用户消息签发消息级 `request_id`：落盘 `memory/.aidp/current-request.json` 并向上下文输出 `AIDP_REQUEST_ID=…`，供授权来源取用（永不阻断；见下节）|
+| `request-id-inject.py` | **UserPromptSubmit Hook**，为每条用户消息签发消息级 `request_id`：按会话落盘 `memory/.aidp/requests/<会话>.json` 并向上下文输出 `AIDP_REQUEST_ID=…`，供授权来源取用（永不阻断；见下节）|
 
 
 ---
@@ -15,7 +15,7 @@
 
 执行策略要求授权来源带「本轮用户请求标识」`request_id`，但宿主不把消息 ID 暴露给 Agent，只能拿会话 ID 充数——同会话后续消息再授权就撞「同 request_id 重放内容不一致」。本 hook 在每条用户消息提交时签发新 id（`req-<UTC 时间>-<会话前 8 位>-<随机 6 位>`）：
 
-- 落盘 `memory/.aidp/current-request.json`（本地、不入库；不含 prompt 正文）；`execution_policy.current_request_id` 读取顺序 = 环境变量 `AIDP_REQUEST_ID` > 该文件；`entry_context.py` 的 `--authorization-source` **只在缺 `request_id` 时补齐**，`kind` / `text` / `command` 一律不代填，取不到仍按 `UNAUTHORIZED` 拒绝（授权语义不放宽）；
+- 按会话落盘 `memory/.aidp/requests/<会话>.json`（本地、不入库；不含 prompt 正文）；`execution_policy.current_request_id` 读取顺序 = 环境变量 `AIDP_REQUEST_ID`（调用方显式设定）> 与宿主注入的 `CLAUDE_CODE_SESSION_ID` 相符的本会话记录；无法绑定本会话时返回空、不读取其他会话的记录，授权照旧 `UNAUTHORIZED`；`entry_context.py` 的 `--authorization-source` **只在缺 `request_id` 时补齐**，`kind` / `text` / `command` 一律不代填，取不到仍按 `UNAUTHORIZED` 拒绝（授权语义不放宽）；
 - 向 stdout 输出一行 `[AIDP] 本轮用户请求标识 AIDP_REQUEST_ID=…`，由宿主作为附加上下文交给模型，手写授权来源时直接引用；**同一条用户消息内追加授权沿用同值**，`entry_context.py revise` 按 `source_revision` 合并进原记录（`kind` / `text` / `command` / 限制等身份字段必须相同，否则仍报「同一 request_id 的授权重放内容不一致」）；
 - 永不阻断：任何异常静默 `exit 0`；非 AIDP 项目（无 `memory/`）无输出。
 
@@ -120,7 +120,9 @@ python3 {{AIDP_HOME}}/scripts/entry_gate.py bind --root . --execution-context "$
 |------|---------|---------|
 | **Claude Code** | `.claude/settings.json`（项目级共享，随 git 提交）| `hooks.Stop` 挂 `{{AIDP_HOME}}/hooks/autopilot-stop-guard.py`；`hooks.PreToolUse`（matcher `Bash\|Edit\|Write\|MultiEdit\|NotebookEdit`）挂 `pretool-guard.py` |
 | **Codex** | `.codex/hooks.json` | Stop 事件挂同一命令（带 `--agent codex`）；PreToolUse（matcher `Bash\|shell\|shell_command\|exec_command\|local_shell\|apply_patch\|Edit\|Write`）挂 `pretool-guard.py --agent codex`；须在 `.codex/config.toml` 中开启 `[features] codex_hooks = true`，且项目需被 Codex 信任（trust）才会加载项目级 hooks |
-| **DeepSeek Harness** | `.dsh/hooks.json` | Claude Code 格式，Stop 事件挂同一命令（带 `--agent dsh`），由 DeepSeek Harness 的 hooks 插件加载（加载方式以所用版本官方文档为准）；**PreToolUse 未证实，不写入**（`agent_sync.py` 输出 `notes` 说明） |
+| **DeepSeek Harness** | `.dsh/hooks.json`（`agent_sync.py` 写入，**仅写文件，不等于接线**） | 官方桥接 `@deepseek-ai/dsh-hooks-claude-code`（DSH 0.1.5-rc.2 源码核实）：须在**用户自己的 DSH profile**（`$DSH_HOME/profiles/<name>`，全局目录）挂载该插件，并设 `configPath` 指向本项目 `.dsh/hooks.json`；项目侧无法只读证实已挂载，**故 DSH 的 Stop 护栏视为未证实接线，不对外声称已生效**。挂载示例：`- name: '@deepseek-ai/dsh-hooks-claude-code'` / `config: { configPath: <项目>/.dsh/hooks.json, projectDir: <项目> }`。**PreToolUse 未证实，不写入** |
+
+**DSH 轮次识别的已知边界（源码核实）**：桥接的 Stop 载荷 `transcript_path` 恒为空串，`autopilot-stop-guard` 无法凭 transcript 判定直接调用的 `/sprint-autopilot` 轮次；桥接的 UserPromptSubmit 挂在模型步骤（`agent/pre-step`）上而非用户轮次边界，也不能可靠取代判定。因此 DSH 下**仅 OS tick（`AIDP_TICK_COMMAND` 由调度器注入）可信识别 autopilot 轮次**，直接调用一律放行（有测试覆盖：`test_stop_guard.py`）。
 
 **解释器自动选择**：hook 命令不写死 `python3`，而是 `"$(command -v python3 || command -v python)"` 开头——由宿主经 shell 展开（与 `$CLAUDE_PROJECT_DIR` / `${PWD}` 同一展开机制），优先 `python3`，设备上只有 `python` 时退回 `python`。`agent_sync.py` 同时识别旧的写死 `python3` 写法并**原地改写**为新写法（不重复挂载）；用户自建的外部同名脚本仍不被认作托管。
 

@@ -165,7 +165,9 @@ def completion_restrictions(ctx):
 
 
 REQUEST_ID_ENV = "AIDP_REQUEST_ID"
-REQUEST_ID_FILE = ("memory", ".aidp", "current-request.json")
+# 每会话一份：hook 以载荷 session_id 为键写 requests/<会话>.json；读取只认宿主注入的本会话 id。
+REQUEST_SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
+REQUEST_DIR = ("memory", ".aidp", "requests")
 SOURCE_KINDS = {
     "user-text": "用户本轮原话授权：必须带 text（本轮用户原文）；可选 persistent/restriction/skip_actions",
     "explicit-command": "用户显式调用公开命令：必须带 command（如 /sprint-test）；授权为该命令的公开动作组合，可带 options",
@@ -173,21 +175,34 @@ SOURCE_KINDS = {
 }
 
 
-def current_request_id(root):
-    """本轮用户请求标识：环境变量 AIDP_REQUEST_ID 优先，其次 UserPromptSubmit hook 落盘的最近一条。
+def request_record_path(root, session_id):
+    """hook 落盘位置：按会话分文件，任何会话都不读取别的会话的记录。"""
+    safe = "".join(ch for ch in str(session_id) if ch.isalnum() or ch in "-_")[:128]
+    return os.path.join(str(root), *REQUEST_DIR, safe + ".json") if safe else ""
 
-    hook 对每条用户消息写一次新 id（消息级、非会话级）；没有该 hook 的宿主（如 DeepSeek Harness）
-    取不到，调用方须显式给出 request_id。取不到时返回空串，由 validate_source 拒绝（不放宽授权）。
+
+def current_request_id(root):
+    """本轮用户请求标识：环境变量 AIDP_REQUEST_ID（调用方显式设定）优先；否则只读取与本会话绑定的记录。
+
+    绑定 = 宿主注入的 CLAUDE_CODE_SESSION_ID，且记录内 session_id 必须逐字相等。无法获取绑定、
+    记录缺失或不符时返回空串，由 validate_source 拒绝——绝不退回「项目里最新一条」（A/B 会话交错会串号）。
+    没有该 hook 的宿主（如 DeepSeek Harness）须显式给出 request_id。
     """
     value = os.environ.get(REQUEST_ID_ENV, "").strip()
     if value:
         return value
+    session_id = os.environ.get(REQUEST_SESSION_ENV, "")
+    path = request_record_path(root, session_id) if session_id else ""
+    if not path:
+        return ""
     try:
-        with open(os.path.join(str(root), *REQUEST_ID_FILE), encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
-        return str(data.get("request_id") or "").strip() if isinstance(data, dict) else ""
     except (OSError, ValueError):
         return ""
+    if not isinstance(data, dict) or data.get("session_id") != session_id:
+        return ""
+    return str(data.get("request_id") or "").strip()
 
 
 def with_request_id(root, source):
@@ -203,7 +218,7 @@ def validate_source(source):
     """只接受可追溯用户输入；旧模板开关和占位授权不能迁移为 grant。"""
     if not isinstance(source, dict) or not _text(source.get("request_id")):
         raise PolicyError("UNAUTHORIZED", "授权缺少本轮用户请求标识 request_id（由 UserPromptSubmit hook 注入的 "
-                          "AIDP_REQUEST_ID / memory/.aidp/current-request.json 提供；该 hook 未装配的宿主须显式给出）")
+                          "AIDP_REQUEST_ID / 本会话的 memory/.aidp/requests/<会话>.json 提供；无法绑定会话的宿主须显式给出）")
     if "persistent" in source:
         if type(source["persistent"]) is not bool:
             raise PolicyError("UNAUTHORIZED", "persistent 必须是明确布尔选择")
@@ -1199,6 +1214,12 @@ def cancel_queued(root, ctx, ticket_id):
         return {"status": "CANCELLED" if len(state["queue"]) != before else "NOT_QUEUED", "ticket_id": ticket_id}
 
 
+def tick_owner_pid():
+    """本轮 tick owner 的 PID（agent_loop 导出 AIDP_TICK_OWNER_PID）；无则 None（仅靠租约）。"""
+    raw = os.environ.get("AIDP_TICK_OWNER_PID", "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
 def reap_slots(root, ctx, chain, keep_tick=""):
     """新一轮 tick 开始时回收「同一链路上一轮遗留」的槽位与排队票据。
 
@@ -1213,18 +1234,20 @@ def reap_slots(root, ctx, chain, keep_tick=""):
     host, now = socket.gethostname(), time.time()
 
     def removable(row, kind):
+        """只回收可证明无主的旧票据/槽：owner 进程已退出，或（无 PID 时）租约已过期。
+        同链路旧 tick 的活跃 worker（owner 仍存活 / 租约未过期）必须保留，否则并发预算失效。"""
         if row.get('chain') != chain or row.get('tick') == keep_tick:
             return False
         pid = row.get('pid')
+        expiry = row.get('lease_until', 0) if kind == 'slots' else row.get('enqueued_at', now) + QUEUE_TTL_SECONDS
         if type(pid) is int and pid > 0:
             if row.get('host') == host:
                 if _pid_alive(pid):
                     identity = _pid_identity(pid)
                     return bool(row.get('pid_identity') and identity and row['pid_identity'] != identity)
-            else:
-                expiry = row.get('lease_until', 0) if kind == 'slots' else row.get('enqueued_at', now) + QUEUE_TTL_SECONDS
-                return expiry < now
-        return True
+                return True                      # owner 进程已退出 → 可证明无主
+            return expiry < now                  # 远端 owner 无法探活：只看租约
+        return expiry < now                      # 无 PID：仅租约语义，不因“没有 PID”被当孤儿
 
     with _task_lock(root, _context_path(root, owner["task_id"])) as locked:
         path, state = _budget_state(root, locked)
@@ -1236,6 +1259,27 @@ def reap_slots(root, ctx, chain, keep_tick=""):
         if dropped:
             _atomic_json(root, path, state)
         return {"reaped": dropped, "chain": chain}
+
+
+def acquire_dispatch(root, ctx, actions):
+    """取得当前可启动的一波 worker；容量不足留 pending，不持槽等待另一槽。"""
+    actions = list(dict.fromkeys(actions))
+    for action in actions:
+        require_action(_context(root, ctx), action)
+    dispatch = []
+    try:
+        for action in actions:
+            result = acquire_slot(root, ctx, 'agent', action=action, pid=tick_owner_pid() or 0)
+            if result['status'] != 'ACQUIRED':
+                cancel_queued(root, ctx, result['ticket_id'])
+                break
+            dispatch.append({'action': action, 'slot_id': result['slot']['slot_id']})
+        return {'status': 'ACQUIRED' if dispatch else 'QUEUED', 'dispatch': dispatch,
+                'pending': actions[len(dispatch):]}
+    except BaseException:
+        for item in dispatch:
+            release_slot(root, ctx, item['slot_id'])
+        raise
 
 
 def slot_status(root, ctx):
@@ -1389,11 +1433,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     # 注意：子命令统一用循环注册（check_cli_invocation 只在没有字面量 add_parser 时才跳过子命令名核对）
-    for name in ("budget-report", "slots", "acquire-slot", "release-slot", "cancel-queued"):
+    for name in ("budget-report", "slots", "acquire-dispatch", "acquire-slot", "release-slot", "cancel-queued"):
         item = sub.add_parser(name)
         item.add_argument("--root", default=".")
         item.add_argument("--execution-context", required=True)
         item.add_argument("--json", action="store_true")
+        if name == "acquire-dispatch":
+            item.add_argument('--action', action='append', required=True)
         if name == "acquire-slot":
             item.add_argument("--kind", choices=tuple(SLOT_KINDS), required=True)
             item.add_argument("--action")
@@ -1431,6 +1477,11 @@ def main(argv=None):
             result = budget_report(_context(args.root, ctx))
         elif args.command == "slots":
             result = slot_status(args.root, ctx)
+        elif args.command == 'acquire-dispatch':
+            result = acquire_dispatch(args.root, ctx, args.action)
+            if result['status'] == 'QUEUED':
+                print(json.dumps(result, ensure_ascii=False))
+                return 2
         elif args.command == "acquire-slot":
             # CLI 进程立即退出：不做 pid 存活判定，仅靠租约（lease）回收
             result = acquire_slot(args.root, ctx, args.kind, action=args.action, wait_seconds=args.wait_seconds,

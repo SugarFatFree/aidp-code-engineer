@@ -164,6 +164,78 @@ class AiautoParallelIntegrationTests(unittest.TestCase):
                                   manifest=manifest)["execution_context"]
         return context, manifest
 
+    def test_single_agent_dispatch_completes_both_branches_and_recovers(self):
+        import execution_policy as policy
+        import aidp_scheduler as scheduler
+        from entry_context import revise_context, fork_test_build
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        self.prepare()
+        context, manifest = self.delegate()
+        revise_context(self.root, self.parent, execution_budget={'agents': 1}, authorization_source={
+            'kind': 'user-text', 'request_id': 'one-agent', 'text': '本轮只允许一个并发子Agent'})
+        context = fork_test_build(self.root, self.parent, self.version, self.build, manifest=manifest)['execution_context']
+        actions, completed = ['live-tests', 'full-regression'], []
+        while actions:
+            result = subprocess.run([sys.executable, str(SCRIPTS / 'execution_policy.py'), 'acquire-dispatch',
+                '--root', str(self.root), '--execution-context', context,
+                *[item for action in actions for item in ('--action', action)]], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            wave = json.loads(result.stdout)
+            self.assertEqual(len(wave['dispatch']), 1)
+            for item in wave['dispatch']:
+                # 两个真实独立进程顺序执行；不能只判“容量不足”后退出。
+                worker = subprocess.run([sys.executable, '-c', 'print("worker-completed")'], capture_output=True)
+                self.assertEqual(worker.returncode, 0)
+                completed.append(item['action'])
+                policy.release_slot(self.root, context, item['slot_id'])
+            actions = wave['pending']
+        self.assertEqual(completed, ['live-tests', 'full-regression'])
+        state = json.loads(self.baseline.read_text())
+        state['aiauto'] = {'execution_context': context}
+        state['versions'][self.version]['autopilot_root_context'] = self.parent
+        self.baseline.write_text(json.dumps(state))
+        env_base = dict(os.environ, AIDP_TICK_COMMAND='sprint-aiauto-test')
+        owner = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])
+        try:
+            # 真实 owner（存活的 tick 进程）派发 worker：owner PID 经 agent_loop 导出的环境变量传入
+            got = subprocess.run([sys.executable, str(SCRIPTS / 'execution_policy.py'), 'acquire-dispatch',
+                '--root', str(self.root), '--execution-context', context, '--action', 'live-tests'],
+                capture_output=True, text=True, env=dict(env_base, AIDP_TICK_TOKEN='old',
+                                                         AIDP_TICK_OWNER_PID=str(owner.pid)))
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+            slot_id = json.loads(got.stdout)['dispatch'][0]['slot_id']
+            with patch.dict(os.environ, {'AIDP_TICK_COMMAND': 'sprint-aiauto-test'}):
+                rc, _ = scheduler.do_tick_check(self.root, SimpleNamespace(
+                    command='sprint-aiauto-test', token='next', execution_context=None))
+            self.assertEqual(rc, 0)
+            # 反例（跨 tick 仍活跃）：旧 tick 的 worker owner 仍存活 → 下一 tick 不回收，预算仍占用
+            self.assertEqual([x['slot_id'] for x in policy.slot_status(self.root, context)['running']], [slot_id])
+            # owner 终止后：旧槽可证明无主 → 回收，并发额度恢复
+            owner.kill(); owner.wait()
+            with patch.dict(os.environ, {'AIDP_TICK_COMMAND': 'sprint-aiauto-test'}):
+                scheduler.do_tick_check(self.root, SimpleNamespace(command='sprint-aiauto-test', token='after-death',
+                                                                   execution_context=None))
+            self.assertEqual(policy.slot_status(self.root, context)['running'], [], "owner 已退出的槽必须回收")
+            with patch.dict(os.environ, {'AIDP_TICK_COMMAND': 'sprint-aiauto-test'}):
+                again = policy.acquire_slot(self.root, context, 'agent')
+            self.assertEqual(again['status'], 'ACQUIRED', "回收后额度恢复")
+            policy.release_slot(self.root, context, again['slot'])
+            # 无 PID 的 CLI 槽：租约未过期前不因“没有 PID”被当孤儿回收
+            with patch.dict(os.environ, {'AIDP_TICK_COMMAND': 'sprint-aiauto-test', 'AIDP_TICK_TOKEN': 'lease-old'}):
+                os.environ.pop('AIDP_TICK_OWNER_PID', None)
+                lease = policy.acquire_slot(self.root, context, 'agent', pid=0, lease_seconds=1.0)['slot']
+                scheduler.do_tick_check(self.root, SimpleNamespace(command='sprint-aiauto-test', token='next2',
+                                                                   execution_context=None))
+                self.assertIn(lease['slot_id'], [x['slot_id'] for x in policy.slot_status(self.root, context)['running']])
+                time.sleep(1.2)
+                scheduler.do_tick_check(self.root, SimpleNamespace(command='sprint-aiauto-test', token='next3',
+                                                                   execution_context=None))
+                self.assertNotIn(lease['slot_id'], [x['slot_id'] for x in policy.slot_status(self.root, context)['running']])
+        finally:
+            if owner.poll() is None:
+                owner.kill(); owner.wait()
+
     def unit_command(self, timeout=5):
         context, manifest = self.delegate()
         return [sys.executable, str(SCRIPTS / "build_unit_test.py"), "run",

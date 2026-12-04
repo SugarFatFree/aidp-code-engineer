@@ -79,6 +79,13 @@ ACTIONS
    用 `Agent({run_in_background:false})` 派子 Agent 跑
    `/sprint-full ${SPRINT_NO} --execution-context "$SPRINT_EXECUTION_CONTEXT" --unattended --from-batch [--resume] [--aiauto-test-required]`（正常 start→dev→test→bugfix→close；恢复跳过 start，从 dev 继续），
    要求它**只回传 compact JSON** `{"sprint":"NNN","closed":true|false,"reason":"..."}`。
+   拿到回传后、进入下方判定围栏前，先把 `reason` 落盘，供失败分支把真因写进冻结卡与告警台账（否则只剩笼统「无 close 归档」，写集为空这类结构性真因被掩埋）：
+   <!-- flowvar-check: allow TARGET_VERSION SPRINT_REASON 本围栏由命令端注入版本、子 Agent 回传 reason 代入 -->
+   ```bash
+   # SPRINT_REASON 取子 Agent 回传的 reason 原文（无则空串）；仅记录，不改判定。
+   python3 {{AIDP_HOME}}/scripts/baseline_edit.py --version "${TARGET_VERSION:?}" \
+     set dev_fail_reason "${SPRINT_REASON:-}" || exit $?
+   ```
    ⛔ **斜杠命令不能写进 bash 围栏**（它不是 shell 命令，在 Bash 工具里必 `127`；见 rationale.md「斜杠命令进围栏」）。
 
    **③ 据落盘产物判定 + 记账 + 写游标**（⛔ 只认 close 归档文件，不信子 Agent 口述）：
@@ -107,11 +114,15 @@ ACTIONS
    if ! printf '%s\n' "${CLOSED_AFTER[@]}" | grep -qx "$SPRINT_NO"; then
      # ★★ 记账 → 判阈 → 冻结四件套 → #4 一次做完（含「无唤醒源即当场冻结」；根因见 rationale.md「3.2 的达阈冻结」）。
      #   ⛔ 不在这里内联 `$BE set` 冻结：三次写盘不查返回码 = 「通知说冻了、盘上没冻」。
+     # 真因取自子 Agent 回传并落盘的 dev_fail_reason；为空则回退通用文案。写集为空等真因借此进冻结卡与告警。
+     DEV_REASON=$($BE --version "$V" get dev_fail_reason --default "") || exit 1
+     WHY="Sprint-$SPRINT_NO 未取得 close 归档（3.2-dev），结构性不可自愈，请人工介入"
+     [ -z "$DEV_REASON" ] || WHY="Sprint-$SPRINT_NO 未取得 close 归档；子 Agent 回传：$DEV_REASON"
      FH=0; python3 {{AIDP_HOME}}/scripts/autopilot_fail_handle.py --version "$V" \
        --phase 3.2-dev --reason handoff-exhausted \
        --streak-key dev_fail_streak --threshold "${DEV_FAIL_FREEZE_THRESHOLD:-3}" \
        --title "开发受阻：Sprint 未取得 close 归档" \
-       --why "Sprint-$SPRINT_NO 未取得 close 归档（3.2-dev），结构性不可自愈，请人工介入" || FH=$?
+       --why "$WHY" || FH=$?
      [ "$FH" = 2 ] && { echo "⛔ 失败处置入参/环境错（什么都没写）→ 修好后重跑本块"; exit 1; }
      S=$($BE --version "$V" get dev_fail_streak --default 0)
      $BE --version "$V" run-state "3.2-dev" "3.2-dev" "$SPRINT_NO" \

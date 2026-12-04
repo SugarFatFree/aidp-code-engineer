@@ -63,6 +63,21 @@ python3 {{AIDP_HOME}}/scripts/execution_policy.py require-action --root . \
   --execution-context "$EXECUTION_CONTEXT" --action implement || exit $?
 ```
 
+#### Phase 1.2.0：★ 空写集按真实目标增量 revise（autopilot/batch 委派的 Sprint 子上下文必过）
+
+> autopilot 根上下文建立时不带 `--write-set`，Sprint 子上下文 fork 时继承出空写集；若直接进入实现，`entry_gate` 对空写集一律拒写，子 Agent 会空撞重试后被冻结。故**首次写码前**必须把本 Sprint 研发执行计划里真实要改的文件补进同一子上下文。
+
+具体规则（与 `formal-increment.md` 分支 B 对称）：
+1. 读 `01_研发执行计划.md` 中本 Sprint 的任务，列出**真实要改的文件**（含测试、锁文件、待删除文件；按 `code/{side}/{子项目}/` 实际落点，不写 `code/` 宽目录）。
+2. 若当前子上下文写集为空（`entry_gate.py bind --if-writable` 返回 `skipped=true, ok=false`，或 `check` 提示「写集为空」），执行：
+   ```bash
+   python3 {{AIDP_HOME}}/scripts/entry_context.py revise --root . \
+     --execution-context "$EXECUTION_CONTEXT" --write-set "{实际文件1}" "{实际文件2}" --json || exit $?
+   ```
+   该命令只增量扩展写集，**不追加授权、不改预算**；子任务不得借它扩父授权。
+3. revise 后重跑绑定围栏，再进入实现；⛔ 不得猜 `code/` 宽目录、⛔ 不得硬绑空写集当通过、⛔ 不得跳过绑定直接编辑。
+4. 写到写集外的文件被 `entry_gate check` 拒绝时，回到步骤 1 补真实目标，而不是放宽范围。
+
 
 读取 `{{AIDP_HOME}}/agents/backend.md` 获取角色定义，执行"开发顺序"工作流程。
 

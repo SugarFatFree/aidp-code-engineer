@@ -42,7 +42,7 @@ commit 前跑的 `commit_gate.py` 就在其中）、`.claude/settings.json`（Cl
 > 而这些缺失只能靠事后 `verify.py` 报错 + 人工补。两条初始化路径（本命令 / 脚手架）
 > 在本步交汇。
 >
-> 已由脚手架建好的文件**一律不覆盖**（create-if-missing 语义），故本步可重复执行。
+> 脚手架按探测结果执行 init / migrate / upgrade：项目填充内容按基线合并与队列保护，受管契约按版本与文件归属刷新。重复执行不等于所有文件一律不动；有待合并项须按脚手架交接完成，不跳过后续核验。
 
 ## Phase 1：PM Agent — 项目认知建立
 
@@ -54,8 +54,10 @@ commit 前跑的 `commit_gate.py` 就在其中）、`.claude/settings.json`（Cl
 # ⛔ 目录骨架不在本步手搓：Phase 0 的脚手架已确定性建出全部目录（手搓块是第二份骨架真相、必然漂移）。
 #    骨架缺 docs/requirements/{version}/研发需求 会让 /sprint-start 前置门直接以"需求文档不存在"停止。
 #    ★ 目录清单单一信源 = scaffold_lib.py::skeleton_dirs（约定 21）。本步只做核验：
-python3 {{AIDP_HOME}}/skills/aidp-code-engineer/scripts/verify.py . {version} {user} 2>&1 | grep -E "\[ERROR\].*(目录|directory)" && {
-  echo "❌ Phase 0 骨架不完整——回到 Phase 0 重跑 scaffold.py，⛔ 不要在此手工 mkdir 补"; exit 1
+python3 {{AIDP_HOME}}/skills/aidp-code-engineer/scripts/verify.py . {version} {user} --read-only || {
+  VERIFY_RC=$?
+  echo "❌ Phase 0 核验未通过或工具不可用（rc=$VERIFY_RC），按完整输出修复后重验；不手工补骨架冒充通过" >&2
+  exit "$VERIFY_RC"
 }
 echo "✅ 目录骨架核验通过（由 Phase 0 脚手架产出）"
 ```
@@ -216,8 +218,8 @@ echo "✅ 目录骨架核验通过（由 Phase 0 脚手架产出）"
 
 **Step 4.3：回填 AGENTS.md 的「当前状态」区**
 
-⛔ **本文件不由本步生成**：Phase 0 的 `scaffold.py::sync_memory_file` 已 create-if-missing 从
-`AGENTS.md.tpl` 渲染出完整文件（会话入口 + 授权 + 当前状态 + 指向 `reference/core-conventions.md` / `task-routing.md` 的指针 + 「项目自定义」段）。照字面"生成"
+⛔ **本文件不由本步生成**：Phase 0 的 `scaffold.py::sync_memory_file` 已从
+`AGENTS.md.tpl` 渲染或按升级协议合并主记忆（会话入口 + 授权 + 当前状态 + 指向 `reference/core-conventions.md` / `task-routing.md` 的指针 + 「项目自定义」段）。照字面"生成"
 = 用手写近似版覆盖它，让主入口失去确定性生产者。路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取。
 
 本步**只定点回填**「当前状态」区的 `{version}` / `{user}` 两个字段，⛔ 不重写正文任何其他部分。

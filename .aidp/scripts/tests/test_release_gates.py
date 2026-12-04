@@ -191,6 +191,91 @@ PF="$3"; state "$1" "$2"
           st("v0.1.0", "tag", "commit") == "PUSHED")
 
 
+def test_release_failure_debt_preserves_published_history():
+    """本地 bare 远端拒绝 tag 后，原样执行失败处置围栏；不接触真实远端。"""
+    print('\n[R8] 发布部分成功后的欠账提交')
+    text = (REPO / '.aidp/flows/version/release-7c.md').read_text(encoding='utf-8')
+    text = re.sub(r'^> ?', '', text, flags=re.M)
+    block = re.search(r'```bash\n(.*?)```', text, re.S).group(1)
+    block = block.replace('{{AIDP_HOME}}', str(REPO / '.aidp')).replace('{version}', 'V0.2.0')
+    with tempfile.TemporaryDirectory() as td:
+        root, remote = Path(td) / 'project', Path(td) / 'remote.git'
+        root.mkdir()
+        def git(*args, required=True):
+            result = subprocess.run(['git', *args], cwd=root, capture_output=True, text=True, timeout=10)
+            if required and result.returncode:
+                raise RuntimeError(result.stderr)
+            return result
+        git('init', '--bare', '-q', str(remote))
+        hook = remote / 'hooks/update'
+        hook.write_text('#!/bin/sh\ncase "$1" in refs/tags/*) exit 1;; esac\n', encoding='utf-8')
+        hook.chmod(0o755)
+        git('init', '-q', '-b', 'main')
+        git('config', 'user.name', 'test')
+        git('config', 'user.email', 'test@example.com')
+        (root / 'README.md').write_text('released\n', encoding='utf-8')
+        git('add', 'README.md')
+        git('commit', '-qm', 'release')
+        git('remote', 'add', 'origin', str(remote))
+        git('push', '-q', 'origin', 'main')
+        published = git('rev-parse', 'HEAD').stdout.strip()
+        git('tag', 'v0.2.0')
+        check('夹具确实达到分支已推送、tag被拒绝',
+              git('push', 'origin', 'v0.2.0', required=False).returncode != 0)
+        memory = root / 'memory'
+        memory.mkdir()
+        (memory / '.sprint-autopilot-baseline.json').write_text(
+            json.dumps({'versions': {'V0.9.0': {'phase_beta_done_at': '2026-12-04T00:00:00Z'}}}), encoding='utf-8')
+        selected = subprocess.run([sys.executable, str(REPO / '.aidp/scripts/baseline_edit.py'),
+                                   'current-version'], cwd=root, capture_output=True, text=True, timeout=10)
+        check('夹具当前待测版本确实与本次发布版本不同',
+              selected.returncode == 0 and selected.stdout.strip() == 'V0.9.0')
+        debt = 'docs/audit/V0.2.0/发布欠账.md'
+        other = 'docs/audit/V0.9.0/other.md'
+        for path in (debt, other):
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('pending\n', encoding='utf-8')
+        (root / 'README.md').write_text('unrelated\n', encoding='utf-8')
+        git('add', 'README.md', other)
+        staged = git('diff', '--cached', '--name-only', '-z').stdout
+        result = subprocess.run(['bash', '-c', block], cwd=root, capture_output=True, text=True, timeout=20)
+        check('欠账提交成功', result.returncode == 0)
+        check('已推送提交仍是当前提交的祖先，未被amend',
+              git('merge-base', '--is-ancestor', published, 'HEAD', required=False).returncode == 0
+              and git('rev-parse', 'HEAD').stdout.strip() != published)
+        changed = git('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD').stdout
+        check('只提交明确发布版本的欠账文件', changed.split('\0') == [debt, ''])
+        check('保留其它版本和业务暂存内容', git('diff', '--cached', '--name-only', '-z').stdout == staged)
+        check('远端已发布提交保持不变',
+              git('ls-remote', 'origin', 'refs/heads/main').stdout.split()[0] == published)
+        head = git('rev-parse', 'HEAD').stdout
+        again = subprocess.run(['bash', '-c', block], cwd=root, capture_output=True, text=True, timeout=20)
+        check('相同欠账重试不重复提交', again.returncode == 0 and git('rev-parse', 'HEAD').stdout == head)
+
+
+def test_release_completion_rejects_pending_push_failure():
+    print('\n[R9] 发布完成入口消费推送失败状态')
+    text = (REPO / '.aidp/flows/version/release-7b.md').read_text(encoding='utf-8')
+    block = re.search(r'```bash\n# release-completion-gate\n(.*?)```', text, re.S)
+    check('发布完成前存在可执行失败状态门', bool(block))
+    if not block:
+        return
+    script = block.group(1).replace('{{AIDP_HOME}}', str(REPO / '.aidp')).replace('{version}', 'V0.2.0')
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / 'memory').mkdir()
+        for failed in ('tag', 'commit,branch', ''):
+            (root / 'memory/.sprint-autopilot-baseline.json').write_text(
+                json.dumps({'versions': {'V0.2.0': {'release_push_failed': failed},
+                                        'V0.9.0': {'phase_beta_done_at': '2026-12-04T00:00:00Z'}}}),
+                encoding='utf-8')
+            result = subprocess.run(['bash', '-c', script], cwd=root,
+                                    capture_output=True, text=True, timeout=10)
+            check('发布失败状态=' + repr(failed) + ' 正确阻断或放行',
+                  (result.returncode == 0) == (not failed))
+
+
 def _flow_block(path, index):
     blocks = re.findall(r"^[ \t]*```bash\n(.*?)\n[ \t]*```", path.read_text(encoding="utf-8"), re.M | re.S)
     return (blocks[index].replace("{version}", "V0.2.0")
@@ -392,7 +477,7 @@ else: raise SystemExit('Unexpected command: ' + name)
             pushed_at = '2026-01-01T00:00:00Z'
             (root / 'state.json').write_text(json.dumps({
                 'release_push_commit': 'previous-sha' if label == '首轮新提交' else 'release-sha',
-                'release_push_at': pushed_at}), encoding='utf-8')
+                'release_push_at': pushed_at, 'release_push_failed': 'tag'}), encoding='utf-8')
             (root / 'queue.json').write_text(json.dumps(sequence), encoding='utf-8')
             prd = root / 'docs/requirements/V0.2.0/产品提供/PRD.md'
             prd.parent.mkdir(parents=True)
@@ -409,6 +494,7 @@ git() { case "$1" in rev-parse) printf 'release-sha\\n';; symbolic-ref) printf '
             expected_probe = success or probe_rc != 0
             check(f'{label}: 仅合法 probe 分支执行探针', called is expected_probe)
             state = json.loads((root / 'state.json').read_text())
+            check(f'{label}: 推送成功清除之前的失败状态', state.get('release_push_failed') == '')
             if label == '首轮新提交':
                 check('新 push commit 更新并持久化开始时刻',
                       state.get('release_push_commit') == 'release-sha' and
@@ -586,6 +672,8 @@ def main():
     test_readonly_collection_declared()
     test_residual_release_gate()
     test_push_state_not_hardcoded()
+    test_release_failure_debt_preserves_published_history()
+    test_release_completion_rejects_pending_push_failure()
     test_flow_move_modes()
     print(f"\n══ 结果：{_passed} passed / {_failed} failed ══")
     return 1 if _failed else 0

@@ -198,6 +198,44 @@ class UnattendedEdgeTests(unittest.TestCase):
             self.assertNotIn('aiauto_blocked_reason', data)
             self.assertNotIn('needs_human', data['versions']['V1.0.0'])
 
+    def test_frontend_change_evidence_covers_build_and_fails_closed(self):
+        import textwrap
+        flow = (ROOT / '.aidp/flows/sprint-autopilot/phase-3-8.md').read_text()
+        section = flow.split('BUILD_BASE_COMMIT=', 1)[1].split('$BEB set status', 1)[0]
+        script = textwrap.dedent(section[section.index('   VCS_MODE='):])
+        script = script.replace('{{AIDP_HOME}}', str(ROOT / '.aidp'))
+        script += '\nprintf "FRONTEND=%s\\n" "$FE_CHANGED"\n'
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            def git(*args):
+                result = subprocess.run(['git', '-C', str(root), *args],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout.strip()
+            git('init', '-q')
+            def commit(name, content):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding='utf-8')
+                git('add', '--', name)
+                git('-c', 'user.name=test', '-c', 'user.email=test@example.com',
+                    'commit', '-qm', name)
+                return git('rev-parse', 'HEAD')
+            base = commit('README.md', 'base')
+            frontend = commit('code/frontend/页面 名称.js', 'changed')
+            head = commit('code/backend/main.py', 'changed')
+            for ref, changed, mode in (('', True, 'full'), ('missing-ref', True, 'full'),
+                                       (base, True, 'full'), (frontend, False, 'full'), (head, False, 'full'),
+                                       ('', False, 'test-only'), (base, False, 'test-only')):
+                with self.subTest(ref=ref, mode=mode):
+                    result = subprocess.run(['bash', '-c', script], cwd=root,
+                        env={**os.environ, 'BUILD_BASE_COMMIT': ref, 'ENTRY_MODE': mode},
+                        capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn('FRONTEND=' + str(changed).lower(), result.stdout)
+                    if mode != 'test-only' and ref in ('', 'missing-ref'):
+                        self.assertIn('保守', result.stderr)
+
     def test_trimmed_flow_fragments_leave_editing_headroom(self):
         for rel in ('sprint-autopilot/phase-3-8.md', 'version/release-6.md'):
             self.assertLess((ROOT / '.aidp/flows' / rel).stat().st_size, 20200)

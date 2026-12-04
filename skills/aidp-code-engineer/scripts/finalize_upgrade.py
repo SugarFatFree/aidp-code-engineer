@@ -19,7 +19,10 @@
 """
 import argparse
 import json
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,23 +51,60 @@ def entry_states(root: Path, accepted) -> list:
     return out
 
 
-def promote_ledger(root: Path, states: list):
-    """已收口条目的指纹台账推进到新版骨架（记骨架指纹，不记项目文件指纹）。"""
+def promote_ledger(root: Path, states: list, destination: Path):
+    """把台账合并写入暂存文件；收口不能吞掉读写错误，也不能丢失未涉及的基线。"""
+    try:
+        ledger = json.loads((root / L.USER_FILLABLE_BASELINE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        ledger = {}
+    if not isinstance(ledger, dict):
+        raise ValueError("用户填充型契约台账必须是对象")
     for e in states:
         tpl = root / e["template"]
         if e["target"] in ("AGENTS.md", "CLAUDE.md"):
             if e["template"] and tpl.is_file():
-                L.uf_record(root, "template:main-memory", tpl.read_bytes())
-                L.uf_record(root, "merged:main-memory",
-                            L.memory_managed_text(L.read_text(root / e["target"])).encode("utf-8"))
+                ledger["template:main-memory"] = L.sha256(tpl.read_bytes())
+                ledger["merged:main-memory"] = L.sha256(
+                    L.memory_managed_text(L.read_text(root / e["target"])).encode("utf-8"))
             continue
         if e["template"] and tpl.is_file():
-            data = tpl.read_bytes()
-            L.uf_record(root, L.ledger_label(e["target"]), data)
+            digest = L.sha256(tpl.read_bytes())
+            ledger[L.ledger_label(e["target"])] = digest
             if e["target"] in {relative for _name, relative in L.MEMORY_TEMPLATES}:
                 # memory 骨架另记未渲染模板，避免日期变化造成伪更新；语义合并收口也要推进它。
-                # 只更新上面的目标键，会使下一次 sync_memory 仍以旧模板判变更、反复入队。
-                L.uf_record(root, f"template:{e['target']}", data)
+                ledger[f"template:{e['target']}"] = digest
+    L.write_text_lf(destination, json.dumps(ledger, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
+def commit_finalization(root: Path, states: list, manifests: dict, pending: str):
+    """先备齐元数据，再按清单→台账→版本发布；队列最后清理，任一步中断均可重试。"""
+    with tempfile.TemporaryDirectory(prefix=".aidp-finalize-", dir=root) as directory:
+        stage = Path(directory)
+        replacements = []
+
+        def prepare(relative):
+            source, destination = stage / relative, root / relative
+            source.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                shutil.copy2(destination, source)  # 保留配置原文、CRLF 与各元数据文件权限。
+            replacements.append((source, destination))
+            return source
+
+        for home, manifest in manifests.items():
+            prepare(Path(home) / runtime_layout.RUNTIME_MANIFEST)
+            runtime_layout._write_manifest(stage / home, manifest)
+        if states:
+            promote_ledger(root, states, prepare(L.USER_FILLABLE_BASELINE))
+        if pending:
+            prepare(scaffold_marker.CONFIG_REL)
+            # write_version 内部写两次，均落在暂存配置；正式 version/pending 一次原子替换。
+            scaffold_marker.write_version(stage, pending)
+        for source, destination in replacements:
+            os.replace(source, destination)
+    # 不回滚已发布元数据：队列仍携带原始 before 指纹，重试可重新校验并幂等推进。
+    queue = root / QUEUE
+    if queue.is_file():
+        queue.unlink()
 
 
 def runtime_manifests(root: Path, states: list) -> dict:
@@ -174,14 +214,9 @@ def main(argv=None) -> int:
         if not pending and not states:
             return emit(True, "nothing-pending", f"✅ 无待交付升级（scaffold.version = {current or '未建立'}）", 0)
         return emit(True, "ready", f"✅ 队列已全部改写，可收口：{current or '未建立'} → {pending or current}（--status 未写入）", 0)
-    for home, manifest in manifests.items():
-        runtime_layout._write_manifest(root / home, manifest)
-    promote_ledger(root, states)
-    if queue.is_file():
-        queue.unlink()
+    commit_finalization(root, states, manifests, pending)
     if not pending:
         return emit(True, "nothing-pending", f"✅ 无待交付升级（scaffold.version = {current or '未建立'}）", 0)
-    scaffold_marker.write_version(root, pending)
     return emit(True, "finalized", f"✅ 收口完成：scaffold.version {current or '未建立'} → {pending}", 0)
 
 

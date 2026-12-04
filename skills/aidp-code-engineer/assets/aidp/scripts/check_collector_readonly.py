@@ -24,6 +24,8 @@ import os
 import re
 import sys
 
+from sensitive_mask import mask_text
+
 DEFAULT_DIR = "scripts/baseline"
 SOURCE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".java", ".groovy", ".kt", ".go", ".sh", ".bash", ".sql",
               ".rb", ".php", ".cs", ".ps1"}
@@ -71,7 +73,7 @@ def _strip_comment(line):
 
 
 def _mask(text):
-    return re.sub(r"(?i)(password|passwd|pwd|secret|token)(\w*\s*[=:]\s*)['\"][^'\"]+['\"]", r"\1\2'***'", text.strip())[:120]
+    return mask_text(text.strip())[:120]
 
 
 def scan_file(path):

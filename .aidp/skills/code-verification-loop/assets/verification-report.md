@@ -337,9 +337,11 @@ python3 {{AIDP_HOME}}/scripts/check_sibling_family.py --json
 |------|------|------|------|------------|
 | {问题编号} | {TODO/硬编码/过时依赖/架构耦合/对象存储缺自动建桶} | {文件:行号} | {描述} | {建议处理时间} |
 
-> 对象存储桶自动创建（维度 5 子检查，`scan_object_storage_bucket.py`）：{✅ 无 / ⏭️ 无对象存储使用（skipped，不等于通过） / 🟡 问题编号（O1~O4，Important + 非阻断；配置 `object_storage.auto_create_bucket=false` 时 O1 记 INFO→Suggestion；跨类封装已人工确认则不登记）}
+> 对象存储桶自动创建（维度 5 子检查，`scan_object_storage_bucket.py`）：{✅ 无 / ⏭️ 无对象存储使用（skipped，不等于通过） / 🟡 问题编号（O1~O4，Important + 非阻断；有效策略 `object_storage.auto_create_bucket=false` 时仅 O1 记 INFO→Suggestion，O2~O4 保持 WARN；跨类封装已人工确认则不登记）}
 
 ---
+
+> 自动建桶策略取证：`--auto-create-bucket {auto/true/false}`；记录脚本 JSON 的 `auto_create_bucket_mode={请求值}`、`auto_create_bucket_disabled={生效状态}`、`auto_create_bucket_source={cli/config/default}`、`config_files={生效关闭配置}`，问题定位包含 `scope={类/receiver/<module>}`。调用方已解析策略时显式传 true/false，未指定才传 auto，报告直接消费脚本严重度。
 
 ## 14. 客户端应用 MCP 业务能力实现合规（维度 9·**条件启用**）
 

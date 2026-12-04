@@ -103,6 +103,35 @@ class StaticRetirementTableTest(unittest.TestCase):
         self.assertNotIn("backup: null", out)
         self.assertIn("deployment:\n", out, "用户改过的注释仍挂在原段下，不能拆掉段标题")
 
+    def test_inline_user_comments_keep_retired_key_verbatim(self):
+        for value in ("null", "~", ""):
+            for newline in ("\n", "\r\n"):
+                with self.subTest(value=value, newline=newline):
+                    have = ("deployment:\n  backup: " + value
+                            + " # 团队手写：恢复联系人为值班组\n").replace("\n", newline)
+                    out, removed, kept, review = S._retire_static_config_keys(have)
+                    self.assertEqual(out, have)
+                    self.assertEqual((removed, kept, review), ([], ["deployment.backup"], []))
+
+    def test_sync_config_preserves_inline_comments_and_warns(self):
+        from tempfile import TemporaryDirectory
+        have = DEPLOYMENT_BLOCK.replace("backup: null", "backup: null # 团队手写：恢复联系人为值班组")
+        for previous in (None, DEPLOYMENT_BLOCK.encode()):
+            with self.subTest(has_baseline=previous is not None), TemporaryDirectory() as td:
+                root = Path(td)
+                config = root / "memory/aidp-config.yaml"
+                config.parent.mkdir()
+                config.write_bytes(have.encode())
+                report = S.Report()
+                S.sync_config(root, {}, report, S.Backup(root, report), previous_template=previous)
+                self.assertTrue(config.read_bytes().startswith(have.rstrip("\n").encode()),
+                                "原注释块与行内用户说明必须原样保留")
+                self.assertTrue(any("deployment.backup" in warning and "已退休" in warning
+                                    for warning in report.warnings), report.warnings)
+                once = config.read_bytes()
+                S.sync_config(root, {}, S.Report(), S.Backup(root, S.Report()), previous_template=previous)
+                self.assertEqual(config.read_bytes(), once)
+
     def test_user_sibling_keys_keep_the_section(self):
         block = DEPLOYMENT_BLOCK.replace("  backup: null\n", "  backup: null\n  custom_option: keep\n")
         out, removed, _kept, _review = S._retire_static_config_keys("a: 1\n\n" + block + "z: 1\n")

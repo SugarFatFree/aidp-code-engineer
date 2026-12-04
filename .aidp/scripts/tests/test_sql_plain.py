@@ -108,6 +108,33 @@ class IrrepeatableAndGuardedTest(PlainSqlBase):
 
 
 class SkillDialectRoutingTest(unittest.TestCase):
+    def test_aggregate_routes_same_dialect_in_serial_and_parallel(self):
+        import importlib.util
+        folder = HERE.parent.parent / 'skills/dev-logic-architect/scripts'
+        spec = importlib.util.spec_from_file_location('qr_checks', folder / 'run_qr_checks.py')
+        collector = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(collector)
+        checks = (('check_sql_identifiers.py', (), False),
+                  ('check_sql_script_portability.py', (), False))
+        with tempfile.TemporaryDirectory() as td:
+            design = Path(td)
+            (design / 'design.md').write_text(
+                '```sql\nALTER TABLE T_DEMO DROP CONSTRAINT IF EXISTS UQ_OLD;\n```\n', encoding='utf-8')
+            for dialect in (*collector.DB_CHOICES, None):
+                for workers in (1, 4):
+                    with self.subTest(dialect=dialect, workers=workers):
+                        rows = collector.collect(folder, design, checks=checks, db=dialect, workers=workers)
+                        identifiers, portability = rows
+                        self.assertEqual(identifiers['returncode'], 0, identifiers)
+                        command = identifiers['command']
+                        self.assertEqual('--db' in command, dialect == 'dameng', command)
+                        if dialect == 'dameng':
+                            self.assertEqual(command[command.index('--db') + 1], 'dameng')
+                        self.assertEqual(portability['returncode'], 0 if dialect == 'postgresql' else 1,
+                                         portability)
+                        self.assertEqual(portability['parsed']['db'], dialect)
+                        self.assertFalse(portability['incomplete'], portability)
+
     def test_portability_dialect_reaches_real_skill_without_widening_identifier_cli(self):
         scripts = HERE.parent
         checker = scripts.parent / "skills/dev-logic-architect/scripts/check_sql_script_portability.py"
@@ -118,7 +145,9 @@ class SkillDialectRoutingTest(unittest.TestCase):
             design.write_text("```sql\nALTER TABLE T_DEMO DROP CONSTRAINT IF EXISTS UQ_OLD;\n```\n", encoding="utf-8")
             for raw, expected, rc in (("PostgreSQL 16", "postgresql", 0), ("pg", "postgresql", 0),
                                       ("DM8", "dameng", 1), ("mysql", "mysql", 1),
-                                      ("Oracle 19c", "oracle", 1), ("sqlite", "", 1)):
+                                      ("Oracle 19c", "oracle", 1), ("sqlserver", "sqlserver", 1),
+                                      ("SQL Server 2022", "sqlserver", 1), ("mssql", "sqlserver", 1),
+                                      ("sqlite", "", 1)):
                 with self.subTest(raw=raw):
                     (root / "memory/aidp-config.yaml").write_text(
                         f"project:\n  sql_dialect: {raw}\n", encoding="utf-8")

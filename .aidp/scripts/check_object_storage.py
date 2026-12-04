@@ -19,7 +19,6 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 import argparse
-import ast
 from functools import lru_cache
 import importlib.util
 import json
@@ -34,19 +33,6 @@ CODE_ROOTS = {"code", "src", "server", "backend", "web", "frontend", "app", "app
 EXCLUDED = {"node_modules", "vendor", "dist", "build", "target", "out", "coverage", "__pycache__",
             "test", "tests", "__tests__", "testing", "e2e"}
 TEST_FILE = re.compile(r"^test_|^conftest\.py$|_test\.|\.(?:test|spec)\.|(?:Test|Tests|IT)\.(?:java|kt|cs)$")
-CLIENT = re.compile(r"\b(?:MinioClient|MinIOClient|AmazonS3\w*|S3(?:Async)?Client|OSSClient\w*|OSS|oss2|Minio)\b|"
-                    r"\b(?:from|import)\s+minio\b|\bimport\s+com\.aliyun\.oss\b")
-SDK_IMPORT = re.compile(r"(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*)['\"]"
-                        r"(?:minio|ali-oss|@aws-sdk/client-s3|aws-sdk(?:/clients/s3)?)['\"]|"
-                        r"['\"]github\.com/(?:minio/minio-go[^'\"]*|aws/aws-sdk-go[^'\"]*/service/s3|"
-                        r"aliyun/aliyun-oss-go-sdk[^'\"]*)['\"]")
-WRITE = re.compile(r"(?:\.|::)\s*(?:putObject(?:Async|WithContext)?|PutObject(?:Async|WithContext)?|put_object|"
-                   r"fput_object|fPutObject|FPutObject|upload_file(?:obj)?|uploadFile|uploadObject|upload|Upload|"
-                   r"appendObject|multipartUpload|uploadPart|putStream|putBuffer)\s*\(|\bnew\s+PutObjectCommand\s*\(")
-ENSURE = re.compile(r"\b(?:bucketExists|BucketExists|bucket_exists|doesBucketExist\w*|headBucket|HeadBucket|head_bucket|"
-                    r"makeBucket|MakeBucket|make_bucket|createBucket|CreateBucket|create_bucket|putBucket|put_bucket|"
-                    r"ensureBucket\w*|ensure_bucket\w*|checkBucket\w*|check_bucket\w*|"
-                    r"HeadBucketCommand|CreateBucketCommand)\s*\(")
 USER_SOURCE = re.compile(r"〔来源[:：]\s*用户确认\s*\d{4}-\d{2}-\d{2}[^〕]*〕")
 NEGATIVE = re.compile(
     r"(?:不会|不|禁止|不得|严禁|不允许)[^。\n；;]{0,12}自动(?:创建|建|初始化)[^。\n；;]{0,10}(?:桶|bucket)|"
@@ -76,94 +62,6 @@ def lexical(text, python=False, config=False):
             nc[match.start():match.end()] = blank
             notes.append((text.count("\n", 0, match.start()) + 1, segment))
     return "".join(code), "".join(nc), notes
-
-
-def _visible_imports(code, nc):
-    """模块字面量可作为导入证据，但 import/from/require 本身必须在代码里。"""
-    for match in SDK_IMPORT.finditer(nc):
-        if code[match.start():match.end()].strip():
-            yield match.group()
-        elif "github.com/" in match.group() and re.search(
-                r"\bimport\s*(?:\([^)]*)?$", code[:match.start()]):
-            yield match.group()  # Go 的 import 单行/分组声明。
-
-
-def _class_ranges(code, text, python):
-    """只划分类作用域，避免同文件其它类的初始化让本类静默通过；不构造调用图。"""
-    if python:
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
-            return []
-        offsets = [0]
-        for line in text.splitlines(keepends=True):
-            offsets.append(offsets[-1] + len(line))
-        return [(offsets[node.lineno - 1], offsets[node.end_lineno])
-                for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
-    ranges = []
-    for match in re.finditer(r"\b(?:class|record|object)\s+\w+[^;{}]*\{", code):
-        start = match.end() - 1
-        depth = 0
-        for index in range(start, len(code)):
-            if code[index] == "{":
-                depth += 1
-            elif code[index] == "}":
-                depth -= 1
-                if depth == 0:
-                    ranges.append((start, index + 1))
-                    break
-    return ranges
-
-
-def _is_confirmation_call(code, match):
-    """声明名不是调用；即使名字叫 ensureBucket，也不能给没调用它的写路径抵扣。"""
-    prefix = code[:match.start()]
-    if re.search(r"\b(?:def|fun|function|void|boolean|bool)\s+$", prefix):
-        return False
-    depth = 1
-    for index in range(match.end(), len(code)):
-        if code[index] == "(":
-            depth += 1
-        elif code[index] == ")":
-            depth -= 1
-            if depth == 0:
-                suffix = code[index + 1:]
-                # TypeScript 方法的返回类型夹在右括号与函数体/声明分号之间。
-                # 排除调用表达式中的括号，避免把三元表达式的另一分支当作类型。
-                if re.match(r"\s*:\s*[^{};()\n]+[{};]", suffix):
-                    return False
-                return not re.match(r"\s*(?:throws\s+[^{};]+)?\{", suffix)
-    return False
-
-
-def code_findings(rel, text, level):
-    """类内保守采样；跨类与其它文件的初始化不能抵扣本类写入。"""
-    code, nc, _ = lexical(text, python=rel.endswith(".py"))
-    imports = list(_visible_imports(code, nc))
-    boto = re.search(r"\bboto3\b", code) and any(
-        code[m.start():m.start() + 6].strip() for m in
-        re.finditer(r"\b(?:client|resource)\s*\(\s*['\"]s3['\"]", nc))
-    if not (CLIENT.search(code) or imports or boto):
-        return []
-    writes = list(WRITE.finditer(code))
-    if re.search(r"\boss2\b|\bOSS(?:Client\w*)?\b", code) or any("ali-oss" in item for item in imports):
-        writes += list(re.finditer(r"\.\s*(?:put|put_object_from_file)\s*\(", code))
-    ranges = _class_ranges(code, text, rel.endswith(".py"))
-
-    def owner(offset):
-        matches = [span for span in ranges if span[0] <= offset < span[1]]
-        return min(matches, key=lambda span: span[1] - span[0]) if matches else None
-
-    confirmed = {owner(m.start()) for m in ENSURE.finditer(code) if _is_confirmation_call(code, m)}
-    findings, seen = [], set()
-    for write in sorted(writes, key=lambda match: match.start()):
-        scope = owner(write.start())
-        if scope in confirmed or scope in seen:
-            continue
-        seen.add(scope)
-        findings.append({"rule": "O1", "level": level, "file": rel, "line": code.count("\n", 0, write.start()) + 1,
-                         "message": "检测到对象存储写调用，本类/模块未见建桶/确认调用；跨类封装或启动初始化需人工核查，不能据此断言缺陷。"})
-    return findings
 
 
 def statements(path, text):
@@ -239,16 +137,15 @@ def _skill_checker():
 
 
 def skill_findings(checker, rel, text, disabled):
-    """复用上游 O2~O4；O1 暂留本仓类作用域/真实调用校验，避免已证实的假绿。
+    """复用上游 O1~O4，明确传入 aidp_config 已解析的策略，不二次降级。
 
-    上游 O1 尚把同文件另一类和方法声明当确认调用；不能删掉既有保护。
-    配置只由 aidp_config 读取；业务配置和 SKILL 自行遍历不覆盖项目策略。
-    文案 O2 保持旧输出键，新增发现以 SKILL: 前缀消歧。
+    O1 保持已有输出键；SKILL:O2~O4 与本仓文案 O2 消歧。
+    类/receiver 作用域、调用形态及严重度由 SKILL 统一判断。
     """
     lang = checker.LANG_BY_SUFFIX[Path(rel).suffix.lower()]
     _client, findings = checker.analyze_file(rel, text, lang, disabled)
-    return [dict(item, rule="SKILL:" + item["rule"], source="scan_object_storage_bucket.py")
-            for item in findings if item["rule"] != "O1"]
+    return [dict(item, rule=item["rule"] if item["rule"] == "O1" else "SKILL:" + item["rule"],
+                 source="scan_object_storage_bucket.py") for item in findings]
 
 
 def scan(root="."):
@@ -274,8 +171,9 @@ def scan(root="."):
                 errors.append({"file": rel, "error": type(exc).__name__})
                 continue
             scanned += 1
-            findings.extend((code_findings if kind == "code" else document_findings)(rel, text, level))
-            if kind == "code" and checker is not None:
+            if kind == "document":
+                findings.extend(document_findings(rel, text, level))
+            elif checker is not None:
                 findings.extend(skill_findings(checker, rel, text, not policy["auto_create_bucket"]))
     # 不输出源码/原始配置，避免把业务密钥复制进诊断日志。
     return {"policy": policy, "findings": findings, "scanned_files": scanned,

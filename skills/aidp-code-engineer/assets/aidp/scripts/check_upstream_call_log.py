@@ -150,8 +150,8 @@ MASKED_NAME_RE = re.compile(r"preview|masked|abbrev|digest|fingerprint", re.IGNO
 def _masked_vars(lines):
     """收集"赋值行本身就在做掩码"的变量名。
 
-    真实反例：`String tokenPreview = token.substring(0,6) + "***" + token.substring(...)`
-    随后 `log.info("... X-AUTH-TOKEN={}", tokenPreview)`——这是**正确写法**，
+    真实反例：`String tokenPreview = maskSensitive(token)`
+    随后 `log.info("... X-AUTH-TOKEN={}", tokenPreview)`——helper 遵循约定 40.6 时合规，
     但掩码发生在赋值行、不在日志行，只看日志语句必然误报成"凭据明文入日志"。
     """
     out = set()
@@ -467,8 +467,8 @@ def analyse_file(fp: Path, rel: str, checks, pii: bool):
                         break
                     findings.append(Finding(
                         "I3", "Important", rel, s.line_no,
-                        "日志实参 `%s` 疑似凭据，未见掩码处理。约定 40 要求保留首尾各 3 位、"
-                        "中间 `***`；确为误判则加 `upstream-log-ignore: I3 <原因>`。" % arg.strip()[:40],
+                        "日志实参 `%s` 疑似凭据，未见掩码处理。约定 40.6 要求真实头部 + "
+                        "固定 `****` + 真实尾部（短值按该条）；确为误判则加 `upstream-log-ignore: I3 <原因>`。" % arg.strip()[:40],
                         evidence=("凭据上下文方法 %s()" % method) if cred_ctx and hit in CRED_CONTEXT_WORDS else ""))
                     break
 

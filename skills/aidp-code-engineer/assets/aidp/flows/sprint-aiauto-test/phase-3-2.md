@@ -131,7 +131,9 @@ from unit_report_merge import read_payload
 p = read_payload(sys.argv[1]); print(int(bool(p.get("cases"))))
 BROWSER_ACTUAL
 )
+  EXECUTION_CONTEXT=$(python3 {{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py test-context --version "$TARGET_VERSION" --build "$BUILD") || exit $?
   python3 {{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py check --version "$TARGET_VERSION" --build "$BUILD" \
+    --execution-context "${EXECUTION_CONTEXT:?沿用固定build测试身份}" \
     --stage skeleton --will-browser-test "$WILL_BROWSER_TEST" --notify "${NOTIFY_ENABLED:-1}" \
     --baseline memory/.sprint-autopilot-baseline.json || exit 1
 fi

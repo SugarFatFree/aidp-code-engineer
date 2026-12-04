@@ -306,7 +306,7 @@ digraph verification_loop {
 #### 维度 5: 技术债与风险识别
 
 - 输出 TODO/FIXME/HACK、硬编码配置、过时依赖、架构耦合、性能瓶颈清单 + 处理建议；非阻断。
-- **对象存储桶自动创建（子检查·🟡 Important + `loop 推进=非阻断`）**：使用 MinIO/S3/OSS 客户端的类只有写入调用（`putObject` 等）而无「桶存在/建桶」调用（`bucketExists`/`makeBucket` 等）→ 脚本 WARN（O1），修复要求首次写入前确保桶存在 + 进程内缓存已确认状态、只建桶不改桶策略（默认私有）、并发建桶失败后复查再抛并提示「请检查账号是否有建桶权限」（日志不得输出密钥）、读取路径不建桶；配置 `object_storage.auto_create_bucket=false` 时降为 INFO。⚠️ 只看类内是否出现建桶调用，跨类封装须人工核。机器门：`python3 <SKILL_DIR>/scripts/scan_object_storage_bucket.py <代码目录> --json`（自有判据；WARN 级 exit 0，`--strict` 下有 WARN 才 exit 1，路径错 exit 2，`skipped: true` 不等于通过）。⚠️ 对外 HTTP 端点/凭证硬编码归维度 4（Critical），不降级到本维度。表格 → [`references/flow-dims-quality.md`](./references/flow-dims-quality.md)「维度 5」。
+- **对象存储桶自动创建（子检查·🟡 Important + `loop 推进=非阻断`）**：使用 MinIO/S3/OSS 客户端的类只有写入调用（`putObject` 等）而无「桶存在/建桶」调用（`bucketExists`/`makeBucket` 等）→ 脚本 WARN（O1），修复要求首次写入前确保桶存在 + 进程内缓存已确认状态、只建桶不改桶策略（默认私有）、并发建桶失败后复查再抛并提示「请检查账号是否有建桶权限」（日志不得输出密钥）、读取路径不建桶；有效策略 `object_storage.auto_create_bucket=false` 时**仅 O1** 降为 INFO，O2~O4 独立 WARN。⚠️ 只看类内是否出现建桶调用，方法声明、其它类、普通字符串不抵扣；Go 按 receiver 分组，无类区域按模块隔离，跨类封装须人工核。机器门：`python3 <SKILL_DIR>/scripts/scan_object_storage_bucket.py <代码目录> --auto-create-bucket auto --json`；调用方已解析策略时将 `auto` 替换为 `true`/`false`（显式优先），独立扫描默认 `auto` 自动发现配置，JSON 的 `auto_create_bucket_source` 给出 `cli`/`config`/`default` 来源，禁止调用方再整档降级（自有判据；WARN 级 exit 0，`--strict` 下有 WARN 才 exit 1，路径错 exit 2，`skipped: true` 不等于通过）。⚠️ 对外 HTTP 端点/凭证硬编码归维度 4（Critical），不降级到本维度。表格 → [`references/flow-dims-quality.md`](./references/flow-dims-quality.md)「维度 5」。
 
 #### 维度 6: DI 依赖可解析性（技术栈门控·Java/Spring）
 

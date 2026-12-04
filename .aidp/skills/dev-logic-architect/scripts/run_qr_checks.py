@@ -24,6 +24,11 @@ import time
 from pathlib import Path
 
 
+# 与 check_sql_script_portability.py 的 argparse choices 对齐;测试核对三个 CLI 的实际 choices。
+# 不导入叶子模块:脚本缺失仍须由采集器逐项记 unavailable,不能阻断其它检查。
+DB_CHOICES = ("dameng", "mysql", "postgresql", "oracle", "sqlserver")
+
+
 CHECKS = (
     ("check_doc_split.py", ("--check-dict-enums", "--check-fragment"), False),
     ("check_upstream_reference.py", (), False),
@@ -120,8 +125,11 @@ def _collect_sequential(script_dir, target, checks, sql_root=None, version=None,
             command.extend(("--version", version))
         if name == "check_permission_constraint.py" and requirements:
             command.extend(("--requirements", str(requirements)))
-        if name == "check_sql_identifiers.py" and db:
-            # db_dialect=dameng 时 Q5(标识符全大写)只有带 --db 才会执行,漏传 = 静默假绿
+        if name == "check_sql_identifiers.py" and db == "dameng":
+            # Q5 需要 --db dameng;此叶子不接受其它方言,仍运行不带 --db 的通用检查。
+            command.extend(("--db", db))
+        if name == "check_sql_script_portability.py" and db:
+            # P6 依赖实际方言:漏传会把合法 PostgreSQL 语法按默认口径误报。
             command.extend(("--db", db))
         command.append("--json")
         entry["command"] = command
@@ -235,7 +243,8 @@ def main():
     parser.add_argument("--sql-root", type=Path, help="SQL 版本检查的根目录")
     parser.add_argument("--version", help="当前版本，供 SQL 版本检查使用")
     parser.add_argument("--requirements", type=Path, help="研发需求目录，供权限约束检查使用")
-    parser.add_argument("--db", choices=("dameng",), help="目标库方言(db_dialect);dameng 时 check_sql_identifiers 带 --db dameng")
+    parser.add_argument("--db", choices=DB_CHOICES,
+                        help="目标库方言(db_dialect);透传给 SQL 可移植性检查,仅 dameng 另传给标识符检查")
     parser.add_argument("--json", action="store_true", help="输出全部原始结果")
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=1,
                         metavar="1..4", help="只读脚本的并发数，默认串行")

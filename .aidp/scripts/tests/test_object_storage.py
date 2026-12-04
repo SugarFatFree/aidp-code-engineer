@@ -203,6 +203,34 @@ class CodeScanTests(Fixture):
         self.put('src/store.ts', source.replace('save() {', 'save() { this.ensureBucket();'))
         self.assertEqual(self.scan()['findings'], [])
 
+    def test_go_receivers_do_not_share_confirmation(self):
+        source = ('package storage\nimport "github.com/minio/minio-go/v7"\n'
+                  'func (s *Init) prepare() { s.client.MakeBucket(ctx, bucket, opts) }\n'
+                  'func (s *Store) save() { s.client.PutObject(ctx, bucket, key, data) }\n')
+        self.put('src/store.go', source)
+        findings = self.scan()['findings']
+        self.assertEqual([f['rule'] for f in findings], ['O1'], findings)
+        self.assertEqual(findings[0]['scope'], 'Store')
+        self.assertEqual(findings[0]['line'], 4)
+        self.put('src/store.go', source.replace('*Init', '*Store'))
+        self.assertEqual(self.scan()['findings'], [])
+
+    def test_aws_request_construction_without_dispatch_is_not_write(self):
+        self.put('src/store.ts', "import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';\n"
+                 "const command = new PutObjectCommand(args);\n")
+        self.assertEqual(self.scan()['findings'], [])
+
+    def test_aws_confirmation_request_without_dispatch_does_not_confirm_write(self):
+        source = ("import { S3Client, PutObjectCommand, HeadBucketCommand } from '@aws-sdk/client-s3';\n"
+                  "const client = new S3Client({});\n"
+                  "const command = new HeadBucketCommand(args);\n"
+                  "client.send(new PutObjectCommand(args));\n")
+        self.put('src/store.ts', source)
+        self.assertEqual([f['rule'] for f in self.scan()['findings']], ['O1'])
+        self.put('src/store.ts', source.replace('const command = new HeadBucketCommand(args);',
+                                               'client.send(new HeadBucketCommand(args));'))
+        self.assertEqual(self.scan()['findings'], [])
+
     def test_import_text_in_string_is_not_sdk_import(self):
         self.put("src/noise.js", 'const text = "import OSS from \'ali-oss\'"; other.upload(data);')
         self.assertEqual(self.scan()["findings"], [])
@@ -242,7 +270,13 @@ class CodeScanTests(Fixture):
         with patch.object(checker, "_skill_checker", side_effect=OSError("missing checker")):
             result = self.scan()
         self.assertTrue(result["read_errors"])
-        self.assertTrue(any(f["rule"] == "O1" for f in result["findings"]))
+        self.assertEqual(result['findings'], [])
+        # 采集器缺失时扫描不完整，不能把零发现当通过。
+        with patch.object(checker, '_skill_checker', side_effect=OSError('missing checker')):
+            from contextlib import redirect_stdout
+            import io
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(checker.main(['--root', str(self.root), '--json']), 2)
 
     def test_tests_vendor_and_symlinks_excluded(self):
         source = "from minio import Minio\nclient.put_object(b, k, d)\n"

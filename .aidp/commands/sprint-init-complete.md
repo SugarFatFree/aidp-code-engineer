@@ -33,7 +33,7 @@
 python3 {{AIDP_HOME}}/skills/aidp-code-engineer/scripts/scaffold.py . --version {version} --user {user}
 ```
 
-产出物与幂等性同 `/sprint-init` Phase 0（create-if-missing，已存在一律不动）。
+产出物与模式判定同 `/sprint-init` Phase 0：项目内容按基线保护，受管契约按版本与所有权刷新；待合并队列完成后才继续交付。
 
 > Phase 1–2 由 `/sprint-init-design` 完成，本命令从 Phase 0 装配后接 Phase 3 续。
 
@@ -57,8 +57,10 @@ python3 {{AIDP_HOME}}/skills/aidp-code-engineer/scripts/scaffold.py . --version 
 
 ```bash
 # ⛔ 目录骨架不在本步手搓：单一信源 = scaffold_lib.py::skeleton_dirs（约定 21），手搓块是第二份骨架真相、必然漂移。本步只核验：
-python3 {{AIDP_HOME}}/skills/aidp-code-engineer/scripts/verify.py . {version} {user} 2>&1 | grep -E "\[ERROR\].*(目录|directory)" && {
-  echo "❌ 骨架不完整——先跑下方 Phase 0 的 scaffold.py，⛔ 不要手工 mkdir 补"; exit 1
+python3 {{AIDP_HOME}}/skills/aidp-code-engineer/scripts/verify.py . {version} {user} --read-only || {
+  VERIFY_RC=$?
+  echo "❌ 骨架核验未通过或工具不可用（rc=$VERIFY_RC），按完整输出修复后重验；不手工补骨架冒充通过" >&2
+  exit "$VERIFY_RC"
 }
 echo "✅ 目录骨架核验通过"
 ```
@@ -81,10 +83,9 @@ echo "✅ 目录骨架核验通过"
 
 **Step 4.4：回填 AGENTS.md 的「当前状态」区**
 
-⛔ **本文件不由本步生成**：`scaffold.py::sync_memory_file` 已 create-if-missing 从 `AGENTS.md.tpl`
-渲染出完整文件（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取）；本步**只定点回填**「当前状态」区的 `{version}` / `{user}`，⛔ 不重写正文。
+⛔ **本文件不由本步生成**：`scaffold.py::sync_memory_file` 已从 `AGENTS.md.tpl` 渲染或按升级协议合并主记忆（路径经 `python3 {{AIDP_HOME}}/scripts/agent_env.py memory-file` 取）；本步**只定点回填**「当前状态」区的 `{version}` / `{user}`，⛔ 不重写正文。
 
-（以下为该文件正文应含内容的说明，仅供核对、不作为重写依据）项目信息、Agent 路由表、可用命令列表（含 `/version`）、初始化输入文件清单、核心约定。
+只核对项目信息、会话入口和按需参考指针齐备；Agent 路由、命令清单、初始化输入及约定细则以引用的运行包文件为准，不把已外置正文重新复制进主记忆。
 模板参考 `docs/init/03_memory文件详细规范.md` 第 9 节。
 
 ## 输出

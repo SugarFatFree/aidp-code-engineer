@@ -33,18 +33,17 @@ import re
 
 import aidp_config
 import sql_split
+from sensitive_mask import make_masker, mask_text
 
 NOTE_HEADING = "SQL 逐条验证"
 NOT_RUN_LINE = "- SQL 逐条验证：未执行（部署前须验证）"
 NOTE_LINE_RE = re.compile(r"^[-*]?\s*SQL 逐条验证\s*[:：].*$", re.M)
 NOTE_NUMS_RE = re.compile(r"语句总数\s*(\d+)\s*[，,]\s*成功\s*(\d+)\s*[，,]\s*预期内报错\s*(\d+)(?:\s*[，,]\s*意外报错\s*(\d+))?")
 DML_RE = re.compile(r"^(?:INSERT|UPDATE|DELETE|MERGE|REPLACE)\b", re.I)
-_SECRET_KEY_RE = re.compile(r"pass(?:word|wd)?|pwd|secret|token|credential|key", re.I)
-_USERINFO_RE = re.compile(r"(://[^/\s:@]+:)[^/\s@]+(@)")
 
 
 class ExecutorError(ValueError):
-    """环境不可用；消息只写分类，禁止回显驱动异常中的 SQL/连接参数。"""
+    """环境不可用；消息保留分类与逐值脱敏的真实原因，不回显明文凭据。"""
 
 
 def digest(value):
@@ -98,23 +97,6 @@ def version_statement_total(root,version):
     return sum(split_file(f)['total'] for f in version_scripts(root,version))
 
 
-def make_masker(connect):
-    secrets=set()
-    def walk(node):
-        if isinstance(node,dict):
-            for k,v in node.items():
-                if _SECRET_KEY_RE.search(str(k)) and isinstance(v,(str,int)) and str(v):secrets.add(str(v))
-                walk(v)
-        elif isinstance(node,list):
-            for v in node:walk(v)
-    walk(connect)
-    def mask(text):
-        text=_USERINFO_RE.sub(r'\1***\2',str(text))
-        for secret in sorted(secrets,key=len,reverse=True):text=text.replace(secret,'***')
-        return text
-    return mask
-
-
 def connection_binding(env=None):
     env=os.environ if env is None else env
     driver=env.get('AIDP_SQL_VERIFY_DRIVER','').strip()
@@ -139,7 +121,7 @@ class DbapiExecutor:
         try:
             self.conn=module.connect(**params)
             self.conn.isolation_level='DEFERRED'
-        except Exception:raise ExecutorError('连接参照库失败，连接参数与异常正文不输出') from None
+        except Exception as exc:raise ExecutorError('连接参照库失败：' + diagnostic_error(exc, self)) from None
 
     def execute(self,sql):
         cur=self.conn.cursor()
@@ -213,8 +195,14 @@ def require_authorization(root,context,version,scope):
     return current
 
 
+def diagnostic_error(exc, executor=None):
+    """保留实际错误上下文，先用连接已知值再按敏感字段脱敏；不直接回显异常。"""
+    masker = getattr(executor, 'mask', mask_text)
+    return type(exc).__name__ + ': ' + mask_text(masker(str(exc)))
+
+
 def run_statements(files_split,executor,recheck=None):
-    """异常/状态变化立即停止，汇总保留未执行数；不输出驱动异常全文。"""
+    """异常/状态变化立即停止，汇总保留未执行数；真实异常按敏感值逐项脱敏。"""
     total=sum(fs['total'] for fs in files_split)
     details=[];stopped=False
     for fs in files_split:
@@ -232,7 +220,7 @@ def run_statements(files_split,executor,recheck=None):
                     if st.get('expected_missing') and getattr(executor,'expected_error',lambda e:False)(exc) and executor.snapshot()==before:
                         row['status']='expected_error'
                     else:
-                        row['status']='unexpected_error';row['error']='驱动执行失败（异常正文已隐去；权限/网络/语法错误不可忽略）'
+                        row['status']='unexpected_error';row['error']='驱动执行失败（权限/网络/语法错误不可忽略）：' + diagnostic_error(exc, executor)
                         stopped=True
                 else:
                     after=executor.snapshot()
@@ -244,8 +232,8 @@ def run_statements(files_split,executor,recheck=None):
                         row['status']='unexpected_error';row['error']='检测到状态变化或核对查询非零行；DDL 可能已提交，须人工核对'
                         stopped=True
                     else:row['status']='ok'
-            except Exception:
-                row['status']='unexpected_error';row['error']='授权重验、状态快照或回滚失败，停止；未确认状态，部署前须验证'
+            except Exception as exc:
+                row['status']='unexpected_error';row['error']='授权重验、状态快照或回滚失败，停止；未确认状态，部署前须验证：' + diagnostic_error(exc, executor)
                 stopped=True
             details.append(row)
             if stopped:break

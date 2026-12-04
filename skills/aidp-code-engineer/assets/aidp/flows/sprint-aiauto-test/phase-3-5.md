@@ -1,13 +1,11 @@
 <!-- flowvar-check: allow PASS_RATE 本轮通过率，由上方 gen_report 聚合后就地代入 -->
-<!-- 二次切分 · phase-3 片5/6：覆盖 3.7 finalize AI执行报告+发#3-->
 # sprint-aiauto-test · 执行分片 [5/6]（3.7 finalize AI执行报告+发#3）
 
-> ⚠️ **权威性**：以本文件为准逐项执行，不得凭命令主体骨架或记忆略过任一子步骤 / 硬门。
-> ⚠️ **理据**：见同目录 `rationale.md`。
+> 逐项执行本片，硬门不得省略；理据见 `rationale.md`。
 
 ### 3.7 ★ finalize AI执行报告 + 发 #3 里程碑通知（#F 之后 · 本 build 收尾 · R-4）
 
-> **本步落实 sprint-autopilot 子流程 R-4 收尾**：委派前的 AI执行报告仅有骨架（计划态 data、两页注册、占位 `testSummary`）。本步用真实测试结论 finalize，再发报告本体和 #3。顺序固定为部署 → 测试 → AI测试报告 + #F → **AI执行报告结果态 + #3**；#3 必须在 #F 之后。
+> **落实 R-4 收尾**：顺序为部署 → 测试 → AI测试报告 + #F → AI执行报告结果态 + #3；用真实结论补全骨架，#3 必须在 #F 之后。
 
 > 仅补交付走 `{{AIDP_HOME}}/templates/reports/README.md`「只补交付」（exec / #3），不重走 emit/settle/测试、不 force-amend；FAIL 亦可交付。
 
@@ -17,13 +15,17 @@
 
 ```bash
 eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command aiauto-test --shell)"
-python3 - "$TARGET_VERSION" "$BUILD" "${REPORT_ENABLED:-0}" "${NOTIFY_ENABLED:-1}" <<'JOINT_FINAL'
+EXECUTION_CONTEXT=''
+if [ "${REPORT_ENABLED:-0}" = 1 ]; then
+  EXECUTION_CONTEXT=$(python3 {{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py test-context --version "$TARGET_VERSION" --build "$BUILD") || exit $?
+fi
+python3 - "$TARGET_VERSION" "$BUILD" "${REPORT_ENABLED:-0}" "${NOTIFY_ENABLED:-1}" "$EXECUTION_CONTEXT" <<'JOINT_FINAL'
 import json, shutil, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, "{{AIDP_HOME}}/scripts")
 from unit_report_merge import read_payload, report_ready, finalize_ready, overall_status
 from aiauto_test_join import settle
-v,b,official,notify=sys.argv[1:]
+v,b,official,notify,execution_context=sys.argv[1:]
 root=Path.cwd(); script=Path("{{AIDP_HOME}}/scripts")
 test_dir=root / "docs/reports" / v / "AI测试报告"
 p=read_payload(test_dir / "data" / (b+".js"))
@@ -33,6 +35,8 @@ if "unitTests" not in p:
 if not report_ready(p):
     raise SystemExit("仍有运行中分支；不能 final/发 #3/冻结")
 if official=="1":
+    from execution_policy import validate_test_binding
+    validate_test_binding(root,execution_context,v,b)
     joined=settle(root,v,b,p,standalone=False,triage=p.get("failureTriage"))
     if joined["triage_status"] != "COMPLETE":
         raise SystemExit("缺陷待分流：返回 3.3 补分类并 emit/settle，不发 #3、不冻结")
@@ -62,7 +66,8 @@ if official=="1":
         print("Node 不可用：exec HTML 已生成，渲染冒烟未执行")
     has_browser=bool(p.get("cases"))
     subprocess.run([sys.executable,str(script/"autopilot-ceremony-gate.py"),"check",
-        "--version",v,"--build",b,"--stage","final","--will-browser-test",str(int(has_browser)),
+        "--version",v,"--build",b,"--execution-context",execution_context,
+        "--stage","final","--will-browser-test",str(int(has_browser)),
         "--notify",notify,"--expect-cards","#D,#R,#F" if has_browser else "#R,#F",
         "--baseline","memory/.sprint-autopilot-baseline.json"],check=True)
     if notify=="1":
@@ -96,7 +101,7 @@ JOINT_FINAL
 2. Phase 3.5 判定**收敛** `CONVERGED=1`（#F 已发）—— 未收敛说明本 build 还在「修复→重测」循环中，本步**不发** #3（等收敛轮再发，避免 #3 带未收敛的中间结论）；
 3. AI执行报告骨架存在（`docs/reports/{V}/AI执行报告/data/{BUILD}.js` 在 + 已注册 index.html/plan.html，autopilot R-3 已产）—— 不在则 2.5.1 早已自愈交接补建，正常到此必在。
 
-**Step 1 — finalize 执行数据 = 调 `emit-report.py --kind exec --patch`（**必须经它以写 `report_deliveries.exec_report` 台账，否则本 build 收尾钢门交付检查会误判缺失**）**：只把**变化字段**写入 `docs/reports/{V}/AI执行报告/.build-input-${BUILD}.json`（`.` 前缀隐藏 + gitignore + emit-report 用完自动删），`--patch` 对现有 `data/${BUILD}.js` 顶层浅合并，autopilot 写的 dev/部署 steps、features 原样保留：
+**Step 1 — `emit-report.py --kind exec --patch` 补结果并写交付台账**：变化字段写入 `docs/reports/{V}/AI执行报告/.build-input-${BUILD}.json`；脚本顶层浅合并现有 data 后删除输入。保留 dev/部署 steps、features，不手改产物：
 - `testSummary` ← **从同 build 的 AI测试报告 summary 派生（`gen_report.py --json`，⛔ 不手填）**：`{ total, pass, fail, block, skip, na, passRate:<0~1，分母 = total−na>, coverage:<有则填/无则 null>, browserTested:true }`。★ **字段映射**（`counts` 只有 `pass/fail/block/na` 四键，⛔ 没有 `total/skip/passRate`，照键名直取会落空）：`total` ← 顶层 `.total`（已剔除自由巡检项）；`pass/fail/block/na` ← `.counts.pass/.fail/.block/.na`；`skip` ← `.counts.skip // 0`（auto-test-runner 结果四态无 skip，恒为 0）；`passRate` ← 顶层 `.pass_rate`（分母已是 `total−na`，0~1 小数，原样写入）；`coverage` 无对应键 → `null`（⛔ 不拿 `.auto_cover_rate` 顶替，那是自动化覆盖率）（去骨架 `pendingBrowserTest`；**不写 `reportLink`**，链接由 `app.js` 运行时推导）。与 3.3b 冻结收口 ① 同一口径（后者另加 `unconverged:true`）。**★ `passRate`/`coverage` 单位 = 0~1 小数：写 `100.0` 或 `"6/6"`/`"100%"` 将被 `emit-report.py` 拒绝写盘（exit 3）**；
 - `overview.testPassRate` ← 同一 passRate；`result` ← success|partial|failed；`steps` ← 完整 steps 数组中「AI 自动化测试」一步改 `actualStatus:"done"` + 耗时（数组是顶层字段，须整体传入）；`defects`/`incidents` ← 追加本轮缺陷/运行时错误后的完整数组。
 - 再调（R-4 收尾）：
@@ -111,13 +116,15 @@ JOINT_FINAL
 
 > ⛔ bash 只用 `$TARGET_VERSION` / `$BUILD`，禁用字面 `{V}`/`{BUILD}`，避免路径错位及冻结字段写入假版本。
 
-**Step 1.5 — ★ 最终收尾钢门（`--stage final` · 发 #3 之前必过 · 本 build 唯一权威仪式门）**：此刻 exec + test 两份报告都已 finalize 落盘（交付台账 `report_deliveries.{exec_report,test_report}` 均已由 emit-report 写入），跑**全量校验**——执行报告 SPA + 测试报告 SPA + **两份交付台账** + 无 markdown + 通知台账：
+**Step 1.5 — 最终收尾钢门**：两份报告及 `report_deliveries.{exec_report,test_report}` 已由 emit-report 落盘；发 #3 前必须通过 `--stage final`，核验 exec/test SPA、交付、无 markdown 和通知台账：
    ```bash
    eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command aiauto-test --shell)"
    GATE={{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py
    BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"   # ⚠️ 必须定义在 if 之外：通过分支也要用它清 streak
    if [ -f "$GATE" ]; then
+     EXECUTION_CONTEXT=$(python3 "$GATE" test-context --version "$TARGET_VERSION" --build "$BUILD") || exit $?
      python3 "$GATE" check --version "$TARGET_VERSION" --build "$BUILD" \
+       --execution-context "${EXECUTION_CONTEXT:?沿用固定build测试身份}" \
        --stage final --will-browser-test 1 --notify "${NOTIFY_ENABLED:-1}" \
        --expect-cards "#D,#R,#F" \
        --baseline memory/.sprint-autopilot-baseline.json || FINAL_GATE_BAD="最终仪式门未过（ceremony-gate --stage final）"

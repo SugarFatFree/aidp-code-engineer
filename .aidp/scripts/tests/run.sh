@@ -116,6 +116,7 @@ run "test_deployment_ops.py（SQL 台账渲染与已删子命令）" python3 .ai
 run "test_development_scope.py（开发前后统一风险与成本判据）" python3 .aidp/scripts/tests/test_development_scope.py
 run "test_sprint_baseline.py（baseline_ref 确定性解析）" python3 .aidp/scripts/tests/test_sprint_baseline.py
 run "test_audit_carryover.py（version-auditor 结转与升级计算）" python3 .aidp/scripts/tests/test_audit_carryover.py
+run "test_autopilot_audit_authorization.py（终审授权与当前任务/version/build/父链）" python3 .aidp/scripts/tests/test_autopilot_audit_authorization.py
 run "test_plan_ac.py（计划验收标准形式初筛）" python3 .aidp/scripts/tests/test_plan_ac.py
 run "test_bugfix_scope.py（bugfix 台账按列解析）" python3 .aidp/scripts/tests/test_bugfix_scope.py
 run "test_sql_reorg.py（SQL 整理语句守恒校验）" python3 .aidp/scripts/tests/test_sql_reorg.py

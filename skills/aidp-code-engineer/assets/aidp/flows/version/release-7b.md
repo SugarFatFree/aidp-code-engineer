@@ -9,6 +9,14 @@
 
 ---
 
+```bash
+# release-completion-gate
+VERSION="{version}"
+case "$VERSION" in ""|*'{'*|*'/'*|*'\'*|.|..) echo "⛔ 缺少有效发布版本上下文" >&2; exit 2;; esac
+PUSH_FAILED=$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py --version "$VERSION" get release_push_failed --default "") || exit "$?"
+[ -z "$PUSH_FAILED" ] || { echo "⛔ 发布推送仍未完成（$PUSH_FAILED），回 Step 3.4.4；不写已发布或归档历史" >&2; exit 1; }
+```
+
 ### Step 3.5：更新项目记忆文件「当前状态」
 
 - 项目记忆文件（`agent_env.py memory-file` 取路径）「当前状态」增加一条发布记录：正式发布注明「✅ 已发布」；`--no-tag` 准发布注明「🟡 已准发布（未打 tag）」（⛔ 不得写已发布，否则正式 `/version` 会被误判为情况 C）。
@@ -26,8 +34,9 @@
 S2 被选作准发布候选。保留键清单与读方回落以脚本为单一信源，命令端不复述、不另写搬运逻辑。
 
 ```bash
-# ⛔ 跨围栏自取版本号（写法同 release-7c.md）
-VERSION="{version}"; case "$VERSION" in "{version}"|"") VERSION=$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py current-version);; esac
+# 跨围栏仍取本次发布入参，不以当前待测版替代。
+VERSION="{version}"
+case "$VERSION" in ""|*'{'*|*'/'*|*'\'*|.|..) echo "⛔ 缺少有效发布版本上下文" >&2; exit 2;; esac
 TAG="v${VERSION#V}"
 if [ -n "$VERSION" ] && [ -n "$(git tag -l "$TAG")" ]; then
   python3 {{AIDP_HOME}}/scripts/baseline_archive.py --dry-run   # 先看清要搬哪些（只报不写）
@@ -92,7 +101,7 @@ fi
 > BN=$($BE --version "$V" get release_branch_name --default "")
 > state(){ # $1=名称 $2=失败标记里的关键字
 >   [ -z "$1" ] && { echo "本轮未创建（--no-tag 准发布 / 撞名未获强推授权）"; return; }
->   case ",$PF," in *",$2,"*) echo "⛔ 已创建但**推送失败**，远端没有它；见 docs/audit/$V/发布欠账.md";;
+>   case ",$PF," in *",$2,"*) echo "⛔ 本次**推送失败**，远端可能保留旧 ref；见 docs/audit/$V/发布欠账.md";;
 >                   *) echo "本地已创建并已推送至 origin";; esac; }
 > TAG_STATE=$(state "$TN" tag); BRANCH_STATE=$(state "$BN" branch)
 > ```

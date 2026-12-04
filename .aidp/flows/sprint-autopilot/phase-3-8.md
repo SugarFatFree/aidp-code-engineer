@@ -6,15 +6,38 @@
 
 ### 3.3 终审（无单独通知，并入 3.4）
 
-1. 启动 `version-auditor` Agent（独立子 Agent，审计八项 A–H）—— **强制仪式**：由 Phase 3.4 完成核验门的外部脚本 `autopilot-ceremony-gate.py` 校验，**任何入口模式（含交互式 / test-only）都不得跳过**（`--skip-audit` 仅 `/version` 内部开关，**不豁免**本终审）
+0. **先判本任务终审授权，再读取审计输入或委派**。Phase 3.3 与 skeleton/final 共用 `autopilot-ceremony-gate.py audit-policy`：只读核对当前 version/build、持久 autopilot 根及父链；兼容既有根指针，不创建新任务、不补 grant。`ENTRY_MODE`、`req_scale` 缺失、手写跳过布尔值都不是授权依据。
 
-   > **产物文件名必须带 build**：`/version` Step 2.4.7 的日期审计文件不能满足本终审；即使 `PLANNING_DONE=1`，也不得用旧报告冒充本 build 已审计。
-   > 故 autopilot 终审**固定写独立文件**：
-   > ```
-   > docs/audit/{V}/version-output-audit-{BUILD}.md      # 如 docs/audit/V0.2.0/version-output-audit-V0.2.0_build1001.md
-   > ```
-   > 派发前从持久 baseline 读取 `versions.{V}.req_scale.tier`（`python3 {{AIDP_HOME}}/scripts/baseline_edit.py --version "${TARGET_VERSION:?}" get req_scale.tier --default ""`），只接受 S/M/L；不得按本轮改动量重判或默认为 L。委派 `version-auditor` 子 Agent 时**显式传入 `trigger=autopilot`、`scale=<读回的档位>`、`build={BUILD}`、`output_path=docs/audit/{V}/version-output-audit-{BUILD}.md`**，并在报告头注明「autopilot Phase 3.3 终审 · build={BUILD}」。缺档位按角色「缺参处置」标未核验并返回阻塞，走下方失败处置（沿用 `--reason audit-critical`，`--why` 明确写「missing-scale：终审缺少 req_scale.tier，未核验」），不询问、不进 3.4、不写本片成功出口。Agent 不得自行回退到日期文件名。
-   > 📌 **gate 侧按 build 校验**：`autopilot-ceremony-gate.py` 对本项只认 `version-output-audit-{BUILD}.md`（经 `--build` 传入），同版本其他 build 的终审文件不算数。
+   ```bash
+   eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command autopilot --shell)"
+   AUDIT_POLICY=$(python3 {{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py audit-policy \
+     --version "${TARGET_VERSION:?}" --build "${BUILD:?}") || { printf '%s\n' "$AUDIT_POLICY"; exit 1; }
+   AUDIT_STATUS=$(printf '%s' "$AUDIT_POLICY" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get status) || exit 1
+   case "$AUDIT_STATUS" in
+     NOT_REQUESTED)
+       printf '%s\n' 'docs-audit: NOT_REQUESTED，本任务未授权终审，直接进入 Phase 3.4'
+       ;;
+     REQUIRED)
+       AUDIT_EXECUTION_CONTEXT=$(printf '%s' "$AUDIT_POLICY" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get execution_context) || exit 1
+       AUDIT_SCALE=$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py --version "$TARGET_VERSION" get req_scale.tier --default '') || exit 1
+       case "$AUDIT_SCALE" in
+         S|M|L) ;;
+         *)
+           python3 {{AIDP_HOME}}/scripts/autopilot_fail_handle.py --version "$TARGET_VERSION" \
+             --phase 3.3-audit --reason audit-critical \
+             --why 'missing-scale：终审缺少有效 req_scale.tier，未核验'
+           exit 1 ;;
+       esac
+       ;;
+     *) printf '%s\n' 'docs-audit: UNVERIFIED，禁止派发或继续成功出口'; exit 1 ;;
+   esac
+   ```
+
+   `NOT_REQUESTED` 跳过下方 1–2，进入 3.4；不启动 auditor、不读/补 `req_scale`、不制造审计报告、不因本项累计失败/冻结，也不把未请求写成审计通过。上下文缺失、损坏、过期父链或任务/version/build 不符为 `UNVERIFIED` 并非豁免，先修复身份交接，不得以 `NOT_REQUESTED` 继续。实际 caller 另有 child 上下文时给 `audit-policy` / `check` 传 `--execution-context`；受限测试 child 不持有 docs-audit 不会抹掉父编排根的终审义务。
+
+1. **仅 `REQUIRED` 时**启动 `version-auditor` Agent（独立子 Agent，审计八项 A–H），传入上一步验证的 `AUDIT_EXECUTION_CONTEXT`，按该根授权/共享预算派发。此时终审为强制仪式，任何入口模式（含交互式 / test-only）都不得自行删减（`--skip-audit` 仅 `/version` 内部开关，不豁免已授权的本终审）。Phase 3.4 的 gate 每次重新验授权，不接受手写跳过标记。
+
+   > 上方围栏只读持久 `versions.{V}.req_scale.tier`，仅 S/M/L 合法，不按改动量重判、不默认 L；缺档位已按 `audit-critical` 阻断，不询问、不写成功出口。委派显式传 `trigger=autopilot`、`scale=<读回的档位>`、`build={BUILD}`、`output_path=docs/audit/{V}/version-output-audit-{BUILD}.md`，报告头注明「autopilot Phase 3.3 终审 · build={BUILD}」。gate 只认该 build 精确文件；即使 `PLANNING_DONE=1`，也不得以 `/version` 日期报告或其它 build 文件顶替。
 2. 任一审计 Critical 或输入事实未核验（`overall=block`）→ 走「失败处置」流程（⛔ 散文不算处置，必须**可执行地**跑）：
 
   ```bash
@@ -25,27 +48,22 @@
   # 退出码：0=已记账让位本 tick／3=已冻结（达阈或无唤醒源）／2=入参错（⛔ 此时什么都没写）
   ```
 
-3. 全部通过 → 进 Phase 3.4
+3. 已授权终审全部通过，或授权判定明确 `NOT_REQUESTED` → 进 Phase 3.4；后者报告步骤 `actualStatus: "skip"`、`output: "docs-audit: NOT_REQUESTED"` 区分未请求与通过。
 
 ### 3.4 完成通知 + 收尾
 
-1. **finalize 本 build 执行数据（结果态）+ 收尾 build**（数据文件已在 Phase 3.1.5 以计划态创建；本步补全结果态字段。★ **骨架**：dev/部署步骤 `actualStatus` 填实际、`testSummary` **占位待测**；真实测试结论的 finalize + 报告交付登记 + #3 通知见下方 **1.6 R-4 分流**——不在本步发）：
+1. **补全本 build 执行结果骨架**：dev/部署步骤填实际，`testSummary` 待测；结论定稿、交付登记与 #3 按 **1.6 R-4 分流**执行。唯一报告形态为离线 HTML：`data/${BUILD}.js` 同源注册到结果 `index.html` 和计划 `plan.html`，禁止 markdown 报告。
 
-   ⛔ **RED FLAG**：AI 执行报告唯一形态 = **离线 HTML**（多 build 共享 `AI执行报告/index.html` 结果 + `plan.html` 计划）。**禁止**生成任何 markdown 报告（如 `Build{N}_AI执行结果.md`）；正确动作 = **补全 `data/${BUILD}.js` → 确认已注册 `<script>` 到两页**（plan.js、app.js 从同一份数据渲染）。
-
-   **1.1 补全 build 执行数据（结果态）**：按 `{{AIDP_HOME}}/templates/reports/AI执行报告/data/示例_build1001.js` 数据契约，把 Phase 3.1.5 计划态数据补全为结果态（`overview`/`steps[].actualStatus`/`features[].status`；`testSummary` 此步仍占位待测）后，**仍经 `emit-report.py` 确定性写盘 + 注册**（不手改文件）：序列化完整结果态对象到本报告目录下的 `docs/reports/$V/AI执行报告/.build-input-${BUILD}.json`（不放 `memory/` 根；目录已存在，无需再 mkdir）→ `python3 {{AIDP_HOME}}/scripts/emit-report.py --kind exec --version "$V" --build "$BUILD" --data "docs/reports/$V/AI执行报告/.build-input-${BUILD}.json" --record-baseline 0`（骨架 finalize 带 `--record-baseline 0`，不写 `report_deliveries` 交付台账，交付登记留 R-4；emit-report 用完自动删该输入）。
-   - **★ `links` 相对路径以 `AI执行报告/index.html` 为基准**。**★ 不写 `testReport` / `reportLink` 兄弟报告路径**——AI测试报告链接由 `app.js`/`plan.js` 按当前页目录【运行时推导】（中文目录 / 英文 slug 两端都通），写死中文目录发布后会 404。**无 `planDoc`**——计划由同目录 `plan.html#/build/${BUILD}` 承载。
-   - 字段：
-   - **执行概览（overview）**：`statusKind` / `featureRate` / `testPassRate` / `coverage` / `pendingCount`（待人工决策数）/ `autoFixedCount`（自动修复缺陷数）/ `riskLevel`（+ 可选 `riskBasis`）
-   - **步骤执行结果（steps[].actualStatus）**：把 Phase 3.1.5 计划态步骤（**含已回填 done 的 0/1/2 步**）对照实际跑的结果填 `actualStatus`（`done/doing/fail/pend/skip`）+ 实际 `duration` + `output`
-   - **需求功能（features[].status）**：把 Phase 3.1.5 写的 features（`status:pend`）**逐功能点**对照实际刷新为 `done/doing/fail/skip`（plan.html 与 index.html 同源渲染本数组）；**严禁**只填 Sprint 级粗粒度 → 否则"哪些功能点已完成"无法逐条对照
-   - **测试摘要（testSummary）**：★ **骨架阶段占位**——将有浏览器测试时填 `{total:0, pass:0, fail:0, passRate:null, coverage:null, pendingBrowserTest:true}`；`overview.testPassRate` 同置 `null`/待测。**真实数值由 build 关闭方 finalize 回填**（测试链路 #F 后 / 静态-only 时 autopilot 1.6）。 / **缺陷（defects）** / **风险与建议（`risks: [{id, level:"高|中|低", title, what, risk, advice}]` —— ★ 数组，等级写在每项 `level` 字段里，严禁按 `{high, medium, low}` 分组，否则 app.js `.map` 抛错致执行报告整页白屏、且被 emit-report.py 校验拒绝）** / **异常处置（incidents）** / **剩余待办（`todos: [{title[, detail]}]` —— ★ 对象数组，非裸字符串数组）** / **关联链接（links）★ 不写 `testReport`/兄弟报告路径——AI测试报告链接由 app.js/plan.js 按当前页目录运行时推导（本地中文目录 / 静态托管英文 slug 两端都通），写死中文目录会在发布后 404**
+   **1.1 补全执行数据**：按 `{{AIDP_HOME}}/templates/reports/AI执行报告/data/示例_build1001.js` 契约，将完整结果态序列化到 `docs/reports/$V/AI执行报告/.build-input-${BUILD}.json`（不放 memory 根、不手改产物），调用 `python3 {{AIDP_HOME}}/scripts/emit-report.py --kind exec --version "$V" --build "$BUILD" --data "docs/reports/$V/AI执行报告/.build-input-${BUILD}.json" --record-baseline 0`。骨架不写 `report_deliveries`，交付登记留 R-4；脚本用完自动删输入。
+   - `links` 相对 `AI执行报告/index.html`；不写 `testReport` / `reportLink` 兄弟路径（由 app.js/plan.js 运行时推导），无 `planDoc`，计划链接为 `plan.html#/build/${BUILD}`。
+   - `overview` 按模板完整填实际概览；`steps[]` 含 0/1/2 步，填 `actualStatus`（done/doing/fail/pend/skip）、实际 `duration` 与 `output`；`features[]` **逐功能点**刷新 done/doing/fail/skip，不仅按 Sprint 汇总。
+   - 将有浏览器测试时 `testSummary` 占位 `{total:0,pass:0,fail:0,passRate:null,coverage:null,pendingBrowserTest:true}`，`overview.testPassRate=null`；真实结论由关闭方回填。保留 `defects`、`incidents`；`risks:[{id,level:"高|中|低",title,what,risk,advice}]` 必须为数组、不按 high/medium/low 分组；`todos:[{title,detail}]` 必须为对象数组，不用裸字符串。
 
    **1.2 确保已注册到两页**：`data/${BUILD}.js` 应已在 Phase 3.1.5 注册到 `index.html`（`assets/app.js` 之前）与 `plan.html`（`assets/plan.js` 之前）；任一页缺注册行则补追加（`src` 仍是 `data/${BUILD}.js`）。同一 build 重跑**覆盖** data 文件、不重复注册。
 
    **1.3 确认 steps/features 已刷新为实际态**：本步只需把 1.1 的 `steps[].actualStatus` / `features[].status` 对照实际结果刷新到这一份 data——plan.html 读 `plannedStatus` 看计划态、index.html 读 `actualStatus`/`status` 看实际态，**同源无双写**。未在 `code/` 落地的功能点 `status` 标 `fail`（严禁"列了即完成"）。
 
-   **1.4 回写 baseline**：`versions.{V}.current_build` 对应的 `builds[]` 条目 `status: "dev_done"` + `finished_at`（测试结果待 aiauto-test 回填）。★ **同时标 `frontend_changed`（部署覆盖度信号）**：本 build 是否改动 `code/frontend/**`——`git diff --name-only <build 起始 commit>..HEAD | grep -q '^code/frontend/'`（取不到起始 commit 则按本轮开发是否触碰前端目录判）；`true` 且 Step D 情形③前端探针已过则同置 `frontend_deploy_verified: true`。二者供 `autopilot-ceremony-gate.py` 3e「部署覆盖度」校验半截部署（前端有改动却无前端部署证据 → FAIL）。
+   **1.4 回写 baseline**：`versions.{V}.current_build` 对应的 `builds[]` 条目 `status: "dev_done"` + `finished_at`（测试结果待 aiauto-test 回填）。★ **同时标 `frontend_changed`（部署覆盖度信号）**：按本 build 保存的起始 commit 检查 `code/frontend/**`，缺失/损坏基线或 diff 失败时保守置 true 并记录原因，不解释成无改动；`true` 且 Step D 情形③前端探针已过则同置 `frontend_deploy_verified: true`。二者供 `autopilot-ceremony-gate.py` 3e「部署覆盖度」校验半截部署（前端有改动却无前端部署证据 → FAIL）。
 
    ⛔ **必须是可执行语句**——3e 是 `if/elif` 无 `else`：字段不是 `True` 时该门**连一行都不输出**，
    于是"前端改了却没部署"这类半截部署静默通过。散文声明不算写入：
@@ -54,15 +72,22 @@
    eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command autopilot --shell)"
    BEB="python3 {{AIDP_HOME}}/scripts/baseline_edit.py --version ${TARGET_VERSION:?} --build ${BUILD:?}"
    # 起始 commit 取 builds[].push_base_ref；不得凭 HEAD~1 推断本 build 前端改动。
-   BUILD_BASE_COMMIT=$($BEB get push_base_ref --default "")
+   BUILD_BASE_COMMIT=$($BEB get push_base_ref --default "") || exit "$?"
    VCS_MODE=$(python3 {{AIDP_HOME}}/scripts/vcs.py mode) || exit 1
-   if [ "$VCS_MODE" = none ]; then
+   if [ "${ENTRY_MODE:-}" = test-only ]; then
+     # 本 build 没有开发改动；既有部署由测试入口核验，不借用其它 build 的 Git 差异。
+     FE_CHANGED=false
+   elif [ "$VCS_MODE" = none ]; then
      # X.0.0 的逐文件哈希清单含新增/修改/删除；缺证据时保守置 true，让 3e 要求部署覆盖度复核。
      CHANGES_ROOT="memory/${TARGET_VERSION}"
      FE_CHANGED=$(CHANGES_ROOT="$CHANGES_ROOT" python3 -c 'import json,os; from pathlib import Path; paths=list(Path(os.environ["CHANGES_ROOT"]).glob("*/sprints/sprint-*-local-changes.json")); print("true" if not paths or any(x["path"].startswith("code/frontend/") for p in paths for x in json.loads(p.read_text(encoding="utf-8"))) else "false")') || exit 1
    else
-     FE_CHANGED=$(git diff --name-only "${BUILD_BASE_COMMIT:-HEAD~1}"..HEAD 2>/dev/null \
-                    | grep -q '^code/frontend/' && echo true || echo false)
+     FE_CHANGED=true
+     if [ -n "$BUILD_BASE_COMMIT" ] && FE_PATHS=$(git diff --name-only --no-renames "$BUILD_BASE_COMMIT"..HEAD -- code/frontend/); then
+       [ -n "$FE_PATHS" ] || FE_CHANGED=false
+     else
+       printf '%s\n' '⚠️ 前端改动证据未核验：基线缺失/无效或 diff 失败，保守要求部署覆盖度复核' >&2
+     fi
    fi
    $BEB set status dev_done finished_at @now frontend_changed "$FE_CHANGED"
    ```
@@ -142,10 +167,7 @@
 
 ## ⛳ 本 Phase 出口：`run_state` 写盘（**硬动作，不可跳过**）
 
-> 单一信源 = `invariants.md`「阶段推进不变式」，此处只给本分片的**具体实参**。
-> ⛔ 漏这一步 = 状态机不存在：`next_phase` 恒空 → tick 中途中断后下一 tick 从 Phase 3.0 全量重推；
-> `next_sprint` 恒空 → Stop hook 的「中间 yield-tick 豁免」判据取不到值 → 每个中间 tick 都误跑一次
-> 收尾门（必 FAIL）并白烧熔断额度。**本 Phase 的实质动作做完、离开本分片之前立即执行**：
+> 按 `invariants.md`「阶段推进不变式」，本片实质动作完成后、离开前立即写游标；未授权终审只记 `NOT_REQUESTED`，不清审计失败记录、不冒充审计完成。
 
 ```bash
 eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"
@@ -154,8 +176,17 @@ BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"; V="${TARGET_VERSION}"
 #    交互式单次（HAS_WAKE_SOURCE=0）同样由本次调用在本轮内跑完——0.3.4bis 那个触发点是 /loop
 #    语境、本轮早已跑过，"没有下一 tick" 不是把缺陷连同处置决定交还用户的理由。
 #    结构级兜底 = 收尾门 3m（报告 defects[] 有"待复验"却无后继 build 也未冻结 = FAIL）。
-python3 {{AIDP_HOME}}/scripts/autopilot_fail_handle.py --success --version "$V" --phase 3.3-audit || exit 1
+AUDIT_POLICY=$(python3 {{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py audit-policy \
+  --version "$V" --build "${BUILD:?}") || { printf '%s\n' "$AUDIT_POLICY"; exit 1; }
+AUDIT_STATUS=$(printf '%s' "$AUDIT_POLICY" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get status) || exit 1
+case "$AUDIT_STATUS" in
+  REQUIRED)
+    python3 {{AIDP_HOME}}/scripts/autopilot_fail_handle.py --success --version "$V" --phase 3.3-audit || exit 1
+    AUDIT_SUMMARY='Phase 3.3 终审完成' ;;
+  NOT_REQUESTED) AUDIT_SUMMARY='Phase 3.3 docs-audit: NOT_REQUESTED' ;;
+  *) exit 1 ;;
+esac
 $BE --version "$V" run-state "3.3-audit" "3.4-finish" "done" \
-  --summary "Phase 3.3 终审完成 + Phase 3.4 完成通知已发" --pending ""
+  --summary "$AUDIT_SUMMARY + Phase 3.4 完成通知已发" --pending ""
 ```
 

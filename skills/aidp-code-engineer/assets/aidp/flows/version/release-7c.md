@@ -11,16 +11,20 @@
 > 都以「开始先读发布欠账.md」为驱动。**本步任何一条欠账写完后立即**：
 >
 > ```bash
-> VERSION=$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py current-version 2>/dev/null)   # ⛔ 跨围栏取空会 git add 到 docs/audit//
-> if [ -n "$VERSION" ] && [ -n "$(git status --porcelain docs/audit/)" ]; then
->   git add "docs/audit/$VERSION/" && git commit --amend --no-edit
->   # ⛔ 若 tag 已推送则改用独立提交，⛔ 不得 amend 已推送的提交：
->   #   git add "docs/audit/$VERSION/" && git commit -m "docs($VERSION): 登记发布欠账"
+> # 版本必须来自本次 /version 入参；current-version 是测试选版，不能作为发布兜底。
+> VERSION="{version}"
+> case "$VERSION" in ""|*'{'*|*'/'*|*'\'*|.|..) echo "⛔ 缺少有效发布版本上下文" >&2; exit 2;; esac
+> DEBT_FILE="docs/audit/$VERSION/发布欠账.md"
+> DEBT_STATUS=$(git --literal-pathspecs status --porcelain -- "$DEBT_FILE") || exit "$?"
+> if [ -n "$DEBT_STATUS" ]; then
+>   git --literal-pathspecs add -- "$DEBT_FILE" || exit "$?"
+>   git --literal-pathspecs commit --only -m "docs($VERSION): 登记发布欠账" -- "$DEBT_FILE" || exit "$?"
 > fi
 > ```
 
 > 本文件承接 `release-7.md`（3.4.1 提交 / 3.4.2 打 tag / 3.4.3 推送）。
 > **进入本步的前提**：3.4.3 的推送或 tag 动作出现失败/冲突。
+> 当前分支可能已推送成功而 tag/版本分支失败，因此欠账始终独立提交，不 amend、不移动已发布 ref，不夹带其它暂存文件；欠账提交自身是否已推送另行如实记录。
 
 - `git push` 因远端有新提交而拒绝 → 自动 `git pull --rebase origin <branch>` 一次再 push；rebase 冲突 → 中断并提示用户手动处理
 - 网络/权限失败 → 报错并提示用户后续手动 `git push origin $TAG_NAME` **和 `git push origin $BRANCH_NAME`**，**不撤销本地 tag 与版本分支**（都已就位）
@@ -28,11 +32,6 @@
 - **★ tag 保护策略仍拒绝（含删除失败）** → 在 Step 3.6 报告显式标注「远端 tag 受保护、推送失败，需人工处置」，保留失败证据并登记欠账；**绝不静默留下“本地 tag 与远端不一致”**。网络或权限失败不等于可以无授权删除远端 tag。
 - **★ tag 成功但版本分支创建/推送失败**（或反之）→ 不回滚已成功的一方，终端 WARN 提示手动补齐缺失的一方（`git branch $BRANCH_NAME && git push origin $BRANCH_NAME`），并在报告里标注
 
-输出提示：
-```
-🏷️ 已创建本地 tag {TAG_NAME} 并推送到 origin（命名规则见 Step 3.4.2）。
-🌿 已创建版本分支 {BRANCH_NAME}（大写 V 风格）并推送到 origin。
-📤 已推送本分支 + 标签 {TAG_NAME} + 版本分支 {BRANCH_NAME}
-```
+输出按本次 Git 返回值与 `release_push_failed` 逐 ref 列出「已推送 / 失败 / 未创建」，并给出具体补跑命令；失败不代表远端 ref 必然不存在，不改写为成功。
 
-> ⏭ **Step 3.5 / 3.6 见 `release-7b.md`**（本片超 20480B 上限后按仓内惯例二次切分）。
+> **仍有失败则停止本次发布**：保留欠账与失败状态，不执行 Step 3.5 的「已发布」写回和历史归档，不输出发布成功。重试沿原发布版本上下文回到 3.4.3，全部推送成功并清除失败状态后，才进入 `release-7b.md` 的 Step 3.5 / 3.6。

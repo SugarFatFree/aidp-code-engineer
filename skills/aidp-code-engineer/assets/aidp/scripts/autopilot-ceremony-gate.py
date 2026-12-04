@@ -49,7 +49,7 @@ autopilot-ceremony-gate.py — /sprint-autopilot 强制仪式确定性收尾门�
      ★ driver_actual 不在浏览器驱动白名单 = FAIL，除非 driver_downgrade_evidence 附 check-cli 举证
   4. version-auditor 终审报告（docs/audit/{version}/version-output-audit-{build}.md，**按 build 精确匹配**，
      不接受宽松 glob —— 否则会被 /version 内部 version-auditor 的同名遗留产物静默满足）
-     —— 无合法降级（--skip-audit 仅 /version 内部开关，不豁免 autopilot 终审）
+     —— 仅已验证 autopilot 根持有 docs-audit 时强制；未授权 NOT_REQUESTED，上下文未核验则 FAIL
   5. 里程碑通知（按台账核验本 build 应发通知集已发）
      —— 唯一合法降级：--notify 0（notify.enabled=false / 无可用通知渠道 / 用户显式 --no-notify）
 
@@ -523,6 +523,116 @@ def check_unit_report(root, version, build, commit):
         return False, str(exc)
 
 
+def audit_policy(root, version, build, baseline="memory/.sprint-autopilot-baseline.json", execution_context=None,
+                 *, resolve_test=False):
+    """Phase 3.3 与两个收尾 stage 共用；只读验真，不创建任务或从模式推导授权。
+
+    终审属于 autopilot 编排根的义务：仅测试 child 没有 docs-audit，不能据此抹掉父义务。
+    显式 caller 必须属于选定根且绑定同版本/build；旧根指针由既有 resolver 兼容。
+    """
+    from entry_context import ContextError, _safe_inside, load_context, resolve_autopilot_root
+    from execution_policy import _budget_owner, require_action, validate_test_binding, test_manifest_binding
+    root = _AidpPath(root).resolve()
+    if (not re.fullmatch(r"V[0-9][A-Za-z0-9._-]*", str(version))
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", str(build))):
+        raise ContextError("终审授权必须绑定有效 version/build")
+    path = _safe_inside(root, root / baseline)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    versions = data.get("versions") if isinstance(data, dict) else None
+    vnode = versions.get(version) if isinstance(versions, dict) else None
+    if not isinstance(vnode, dict) or not vnode.get("current_build"):
+        raise ContextError("终审授权缺少当前版本/build 索引")
+    builds = vnode.get("builds")
+    if (not isinstance(builds, list) or any(not isinstance(row, dict) for row in builds)
+            or sum(row.get("build") == build for row in builds) != 1):
+        raise ContextError("终审授权要求 builds[] 中本 build 唯一且存在")
+    # resolver 兼容 autopilot_root_context / 确定性根位置 / 旧 execution_context 指针，
+    # existing_only 禁止重建缺失上下文、迁移旧策略或从项目配置补 grant。
+    root_hint = vnode.get("autopilot_root_context")
+    if "autopilot_root_context" in vnode and (not isinstance(root_hint, str) or not root_hint.strip()):
+        raise ContextError("autopilot_root_context 指针无效")
+    legacy = None
+    if "execution_context" in vnode:
+        pointer = vnode["execution_context"]
+        if not isinstance(pointer, str) or not pointer.strip():
+            raise ContextError("版本 execution_context 指针无效")
+        legacy = load_context(root, pointer, migrate=False)
+        if legacy["version"] != version:
+            raise ContextError("版本 execution_context 指向其他版本")
+        if not root_hint and legacy["entry"] == "sprint-autopilot" and "parent_task_id" not in legacy:
+            root_hint = pointer
+    selected = resolve_autopilot_root(root, version, execution_context=root_hint, existing_only=True)
+    owner = selected["context"]
+    _budget_owner(root, owner)
+    if owner.get("status") != "active":
+        raise ContextError("终审授权的 autopilot 根已结束")
+    if resolve_test:
+        # 与 fork_test_build 的确定性路径一致，只读已有 child；禁止 fork/迁移/新建预算。
+        import uuid
+        from entry_context import _context_path
+        child_id = str(uuid.uuid5(uuid.UUID(owner["task_id"]), "test-build:" + version + ":" + build))
+        execution_context = str(_context_path(root, child_id))
+    # 独立 /version 旧规划指针不是本次授权；其它持久 caller 必须仍属于所选根。
+    callers = ([legacy] if legacy is not None and not (
+        legacy["entry"] == "version" and "parent_task_id" not in legacy) else [])
+    if execution_context is not None:
+        if not isinstance(execution_context, str) or not execution_context.strip():
+            raise ContextError("显式 execution-context 不能为空")
+        caller = load_context(root, execution_context, migrate=False)
+        if resolve_test and caller.get("parent_task_id") != owner["task_id"]:
+            raise ContextError("冻结测试 child 的直接父任务与已验证根不一致")
+        callers.append(caller)
+    for current in callers:
+        parent = _budget_owner(root, current)
+        if (current.get("status") != "active" or current["version"] != version
+                or current.get("build_id", build) != build
+                or parent["task_id"] != owner["task_id"]):
+            raise ContextError("终审 caller 与当前任务/版本/build/父根不一致")
+    if resolve_test or vnode["current_build"] != build:
+        # 只读恢复与旧 build 收尾均须验证冻结 manifest/部署提交。
+        # 双链路可在开发已铸新 build 后关闭旧 build；须有本次 caller 的冻结测试委派，
+        # 不能拿最新指针或无 build 身份的开发根给任意旧记录补授权。
+        if execution_context is None:
+            raise ContextError("非 current_build 的收尾缺少冻结测试 caller")
+        delegated = validate_test_binding(root, caller, version, build)
+        _, plan = test_manifest_binding(root, version, build, delegated["test_manifest"]["path"])
+        row = next(row for row in builds if row.get("build") == build)
+        if row.get("push_commit") != plan["commit"]:
+            raise ContextError("build 的部署提交与冻结测试委派不一致")
+    required = "docs-audit" in owner["allowed_actions"]
+    if required:
+        require_action(owner, "docs-audit")
+    return {"status": "REQUIRED" if required else "NOT_REQUESTED", "action": "docs-audit",
+            "version": version, "build": build, "task_id": owner["task_id"],
+            "execution_context": selected["execution_context"],
+            **({"test_execution_context": execution_context} if resolve_test else {}),
+            "reason": "当前 autopilot 根已授权终审" if required else "当前 autopilot 根未授权终审"}
+
+
+def _audit_policy_result(args, *, resolve_test=False):
+    try:
+        return audit_policy(args.repo_root, args.version, args.build, args.baseline,
+                            getattr(args, "execution_context", None), resolve_test=resolve_test)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {"status": "UNVERIFIED", "action": "docs-audit", "reason": str(exc)}
+
+
+def cmd_audit_policy(args):
+    result = _audit_policy_result(args)
+    print(json.dumps(result, ensure_ascii=False))
+    return 2 if result["status"] == "UNVERIFIED" else 0
+
+
+def cmd_test_context(args):
+    """跨 Bash 恢复已有固定 build child；成功只输出路径，失败不产可消费身份。"""
+    result = _audit_policy_result(args, resolve_test=True)
+    if result["status"] == "UNVERIFIED":
+        print(json.dumps(result, ensure_ascii=False), file=sys.stderr)
+        return 2
+    print(result["test_execution_context"])
+    return 0
+
+
 def cmd_check(args):
     root = args.repo_root
     V, B = args.version, args.build
@@ -608,7 +718,7 @@ def cmd_check(args):
                       .get("versions") or {}).get(V)) or {}
 
     rpt_ai = os.path.join(root, "docs", "reports", V, "AI执行报告")
-    results = []  # (level, name, verdict, detail)  verdict ∈ PASS/FAIL/DEGRADE
+    results = []  # (name, verdict, detail)  verdict ∈ PASS/FAIL/DEGRADE/NOT_REQUESTED
 
     def rec(name, ok, detail="", degrade=False):
         verdict = "DEGRADE" if degrade else ("PASS" if ok else "FAIL")
@@ -1349,19 +1459,25 @@ def cmd_check(args):
             else:
                 rec("build 记录结构一致性", True, "")
 
-    # 4. version-auditor 终审报告 —— ★ 必须按 build 精确匹配
-    #    宽松 glob（`version-output-audit*.md`）会被 `/version` 内部 version-auditor 的**同名遗留产物**
-    #    静默满足：autopilot Phase 3.3 的终审明明没跑，门却因为上游早先留下的一份文件判通过。
-    #    故收紧为 `version-output-audit-{BUILD}.md`（Phase 3.3 委派时显式指定该输出路径）。
-    audit_exact = os.path.join(root, "docs", "audit", V, f"version-output-audit-{B}.md")
-    audit_ok = os.path.isfile(audit_exact)
-    legacy = [p for p in glob.glob(os.path.join(root, "docs", "audit", V, "version-output-audit*.md"))
-              if os.path.basename(p) != f"version-output-audit-{B}.md"]
-    rec("version-auditor 终审报告(docs/audit/%s/version-output-audit-%s.md)" % (V, B), audit_ok,
-        "" if audit_ok else (
-            f"回 Phase 3.3 启动 version-auditor 子 Agent 并把输出指定为该 build 专属文件名（强制仪式，--skip-audit 不豁免）"
-            + (f"；注意目录下已有 {len(legacy)} 份非本 build 的终审文件（{os.path.basename(legacy[0])} 等），"
-               f"那是上游 /version 的产物，**不能**当作本 build 已终审" if legacy else "")))
+    # 4. 先验证当前编排根及 caller 父链的真实授权；ENTRY_MODE/手写布尔值不能豁免。
+    #    无授权明确 NOT_REQUESTED；缺损上下文是 UNVERIFIED，不能解释成“未请求”。
+    audit = _audit_policy_result(args)
+    audit_ok = False
+    if audit["status"] == "UNVERIFIED":
+        rec("终审授权", False, "UNVERIFIED：" + audit["reason"])
+    elif audit["status"] == "NOT_REQUESTED":
+        results.append(("version-auditor 终审", "NOT_REQUESTED", audit["reason"]))
+    else:
+        # 有授权才查报告；只认本 build 精确文件，不用 /version 日期文件或旧 build 顶替。
+        audit_exact = os.path.join(root, "docs", "audit", V, f"version-output-audit-{B}.md")
+        audit_ok = os.path.isfile(audit_exact)
+        legacy = [p for p in glob.glob(os.path.join(root, "docs", "audit", V, "version-output-audit*.md"))
+                  if os.path.basename(p) != f"version-output-audit-{B}.md"]
+        rec("version-auditor 终审报告(docs/audit/%s/version-output-audit-%s.md)" % (V, B), audit_ok,
+            "" if audit_ok else (
+                "回 Phase 3.3 启动 version-auditor 子 Agent 并把输出指定为该 build 专属文件名（已授权的强制仪式）"
+                + (f"；注意目录下已有 {len(legacy)} 份非本 build 的终审文件（{os.path.basename(legacy[0])} 等），"
+                   "不能当作本 build 已终审" if legacy else "")))
     if audit_ok:
         # 终审结论：读报告里的 overall（version-auditor 输出协议：pass | warn | block）。
         #   block 且本版未按契约冻结 → FAIL（Critical 未处置就收尾）；已冻结转人工 → DEGRADE；
@@ -1496,7 +1612,7 @@ def cmd_check(args):
                           else f"{','.join(_derive_expect_cards(args, _v5_for_cards, B)) or '(空)'}(脚本自算) + 本build非零推送"))
     print(f"  📋 应产清单：build号={B} · AI执行报告=必产 · AI测试报告={_test_expect} · 里程碑通知={_card_expect}")
     print(f"  下方逐项为【实产】核验（缺项标原因 + 补产命令）：")
-    icon = {"PASS": "✅", "FAIL": "❌", "DEGRADE": "🟡"}
+    icon = {"PASS": "✅", "FAIL": "❌", "DEGRADE": "🟡", "NOT_REQUESTED": "NOT_REQUESTED"}
     for name, verdict, detail in results:
         line = f"  {icon[verdict]} {name}"
         if detail:
@@ -1508,7 +1624,7 @@ def cmd_check(args):
         return 1
     print("✅ GATE: PASS（强制仪式齐全或命中唯一合法降级）")
     if args.stage == "final" and not args.no_advance_run_state:
-        advance_run_state_on_final_pass(root, args.baseline, V)
+        advance_run_state_on_final_pass(root, args.baseline, V, build=B)
     return 0
 
 
@@ -1525,7 +1641,7 @@ def cmd_check(args):
 #   ③ 推进必须**可追责**：写 `advanced_by` / `advanced_from` / `advanced_at`，
 #      并在终端大声打印。⛔ 绝不静默改状态机。
 # `--no-advance-run-state` 可关闭（保持纯只读的旧行为）。
-def advance_run_state_on_final_pass(root, baseline_rel, version):
+def advance_run_state_on_final_pass(root, baseline_rel, version, build=None):
     try:
         sys.path.insert(0, os.path.join(root, runtime_relpath("", __file__), "scripts"))
         from baseline_edit import LockedBaseline   # 持 flock + 锁内重读 + 原子写回
@@ -1536,6 +1652,9 @@ def advance_run_state_on_final_pass(root, baseline_rel, version):
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")
     with LockedBaseline(os.path.join(root, baseline_rel), write=True) as lb:
         vn = (lb.data.setdefault("versions", {}).setdefault(version, {}))
+        if build is not None and vn.get("current_build") != build:
+            print("run_state 未推进：本次只关闭已委派旧 build，不覆盖新 build 的开发游标")
+            return
         rs = vn.setdefault("run_state", {})
         np_ = (rs.get("next_phase") or "").strip()
         ns = (rs.get("next_sprint") or "").strip()
@@ -1596,6 +1715,8 @@ def main():
     c.add_argument("--expect-cards", default="")
     c.add_argument("--repo-root", default=".")
     c.add_argument("--ledger", default=DEFAULT_LEDGER)
+    c.add_argument("--execution-context", default=None,
+                   help="可选 caller 身份；必须属于当前版本的 autopilot 根且匹配本 build")
     c.add_argument("--baseline", default="memory/.sprint-autopilot-baseline.json",
                    help="读 report_deliveries 校验报告交付")
     c.add_argument("--stage", choices=("skeleton", "final"), default="final",
@@ -1611,6 +1732,21 @@ def main():
                    help="P0-2：1=用户显式 --no-planning 声明跳过规划（须台账留痕）→ 放行规划产物缺失；0=缺则 FAIL。"
                         "不传则回退读 baseline versions.{V}.autopilot_no_planning，再默认 0")
     c.set_defaults(func=cmd_check)
+
+    a = sub.add_parser("audit-policy", help="只读核验本 build 终审授权：REQUIRED/NOT_REQUESTED；未核验 exit 2")
+    a.add_argument("--version", required=True)
+    a.add_argument("--build", required=True)
+    a.add_argument("--repo-root", default=".")
+    a.add_argument("--baseline", default="memory/.sprint-autopilot-baseline.json")
+    a.add_argument("--execution-context", default=None)
+    a.set_defaults(func=cmd_audit_policy)
+
+    tc = sub.add_parser("test-context", help="只读恢复已有冻结测试 child 路径，缺失/失效 exit 2，不创建授权")
+    tc.add_argument("--version", required=True)
+    tc.add_argument("--build", required=True)
+    tc.add_argument("--repo-root", default=".")
+    tc.add_argument("--baseline", default="memory/.sprint-autopilot-baseline.json")
+    tc.set_defaults(func=cmd_test_context)
 
     h = sub.add_parser("handback-check",
                        help="中途交还控制权检测（exit 1=契约违背：无唤醒源却停在非终态）")

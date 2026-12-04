@@ -75,6 +75,117 @@ class Base(unittest.TestCase):
         return cli(SV,"run","--version","V0.1.0","--scope","全量","--root",str(self.root),*ctx,*extra,env=env if env is not None else self.env)
 
 
+class SensitiveMaskTest(unittest.TestCase):
+    def test_known_values_keep_bounded_ends(self):
+        cases = [("token", "abcdefghijkl", "abc****jkl"),
+                 ("phone", "12345674567", "123****4567"),
+                 ("password", "abcdefg", "a****g"),
+                 ("password", "abc", "a****c"),
+                 ("password", "ab", "a****b"), ("password", "a", "a****a")]
+        for key, value, expected in cases:
+            with self.subTest(value=value):
+                mask = sql_verify.make_masker({key: value})
+                self.assertEqual(mask(value), expected)
+                self.assertEqual(mask(mask(value)), expected)
+
+    def test_none_empty_and_previously_masked_values(self):
+        mask = sql_verify.make_masker({"password": "ab", "token": "abc****xyz"})
+        self.assertIsNone(mask(None))
+        self.assertEqual(mask(""), "")
+        self.assertEqual(mask("abc****xyz"), "abc****xyz")
+        self.assertEqual(mask("ordinary status=ok"), "ordinary status=ok")
+
+    def test_url_userinfo_query_and_nested_redirect_are_masked_separately(self):
+        mask = sql_verify.make_masker({})
+        url = ("jdbc://user:S3cretPw@host/db?token=abcdefghij&password=xy&mode=read"
+               "&redirect=https%3A%2F%2Fx.test%2F%3Fapi_key%3Dnestedsecret")
+        out = mask(url)
+        from urllib.parse import unquote
+        decoded = unquote(out)
+        for secret in ("S3cretPw", "abcdefghij", "nestedsecret", "password=xy"):
+            self.assertNotIn(secret, decoded)
+        for preview in ("S3c****tPw", "abc****hij", "nes****ret", "password=x****y", "mode=read"):
+            self.assertIn(preview, decoded)
+        self.assertEqual(mask(out), out)
+
+    def test_auth_header_dsn_and_json_nested_fields(self):
+        mask = sql_verify.make_masker({})
+        text = "Authorization: Bearer abcdefghij; password='S3cretPw'; api_key=othersecret"
+        out = mask(text)
+        for preview in ("Bearer abc****hij", "S3c****tPw", "oth****ret"):
+            self.assertIn(preview, out)
+        self.assertEqual(mask(out), out)
+        data = {"phone": "12345674567", "nested": [{"token": "abcdefghij", "password": None}], "mode": "read"}
+        result = json.loads(mask(json.dumps(data)))
+        self.assertEqual(result, {"phone": "123****4567", "nested": [{"token": "abc****hij", "password": None}], "mode": "read"})
+
+    def test_compound_config_and_sensitive_lists_mask_each_value(self):
+        mask = sql_verify.make_masker({})
+        text = 'endpoint="https://host/?token=abcdefghij&password=S3cretPw"; password="x"'
+        out = mask(text)
+        self.assertIn("token=abc****hij", out)
+        self.assertIn("password=S3c****tPw", out)
+        self.assertIn('password="x****x"', out)
+        data = {"token": ["abcdefghij", "xy", None, ""], "options": "host=db password=S3cretPw api_key=othersecret"}
+        out = json.loads(mask(json.dumps(data)))
+        self.assertEqual(out["token"], ["abc****hij", "x****y", None, ""])
+        self.assertIn("password=S3c****tPw", out["options"])
+        self.assertIn("api_key=oth****ret", out["options"])
+        self.assertEqual(mask(json.dumps(out)), json.dumps(out, ensure_ascii=False))
+
+    def test_driver_echo_of_secrets_embedded_in_connection_string(self):
+        mask = sql_verify.make_masker({"dsn": "postgres://user:S3cretPw@host/db?token=abcdefghij",
+                                       "options": "api_key=othersecret;mode=read"})
+        self.assertEqual(mask("failed S3cretPw / abcdefghij / othersecret"),
+                         "failed S3c****tPw / abc****hij / oth****ret")
+
+    def test_short_known_values_do_not_rewrite_business_text_or_field_names(self):
+        mask = sql_verify.make_masker({"token": "a"})
+        self.assertEqual(mask("status=ready token=a id=data"), "status=ready token=a****a id=data")
+        mask = sql_verify.make_masker({"token": "status"})
+        self.assertEqual(mask("status=ready token=status"), "status=ready token=s****s")
+        self.assertEqual(mask("status"), "s****s")
+
+    def test_sensitive_parent_and_url_shaped_password_cannot_bypass_masking(self):
+        mask = sql_verify.make_masker({})
+        data = {"password": "https://secretvalue", "credentials": {"primary": "abcdefghij", "backup": ["S3cretPw", None]}}
+        result = json.loads(mask(json.dumps(data)))
+        self.assertEqual(result["password"], "htt****lue")
+        self.assertEqual(result["credentials"], {"primary": "abc****hij", "backup": ["S3c****tPw", None]})
+        self.assertEqual(mask('password="https://secretvalue"'), 'password="htt****lue"')
+
+    def test_malformed_url_and_encoded_secrets_still_mask_each_field(self):
+        mask = sql_verify.make_masker({})
+        text = "https://user:S3cretPw@[broken/?token=abcdefghij&password=othersecret"
+        out = mask(text)
+        for raw in ("S3cretPw", "abcdefghij", "othersecret"):
+            self.assertNotIn(raw, out)
+        for preview in ("S3c****tPw", "abc****hij", "oth****ret"):
+            self.assertIn(preview, out)
+
+    def test_invalid_normalized_url_keeps_context_but_masks_query_values(self):
+        mask = sql_verify.make_masker({})
+        text = 'https://host／?token=abcdefghijk&mode=read&password=othersecret'
+        result = mask(text)
+        self.assertNotIn('abcdefghijk', result)
+        self.assertNotIn('othersecret', result)
+        self.assertIn('token=abc****ijk', result)
+        self.assertIn('password=oth****ret', result)
+        self.assertIn('https://host／?', result)
+        self.assertIn('mode=read', result)
+        self.assertEqual(mask(result), result)
+
+    def test_connection_nested_secrets_and_encoded_url_are_not_echoed(self):
+        mask = sql_verify.make_masker({"options": [{"password": "a/b?c+d#e"}], "token": "abc****xyz"})
+        from urllib.parse import quote, unquote
+        raw = "a/b?c+d#e"
+        text = "failed with " + quote(raw, safe="") + " https://user:" + quote(raw, safe="") + "@host/path"
+        out = unquote(mask(text))
+        self.assertNotIn(raw, out)
+        self.assertIn("a/b****d#e", out)
+        self.assertEqual(mask(out), out)
+
+
 class OfflineTest(Base):
     def test_split_counts_statements_per_file_and_total(self):
         r = cli(SV, "split", str(self.root / "docs/deployment/V0.1.0/sql/全量"), str(self.root / "docs/deployment/V0.1.0/sql/增量"), "--json")
@@ -215,7 +326,7 @@ class RunTest(Base):
             def snapshot(self):return "same"
 
             def execute(self, sql):
-                raise RuntimeError("login failed, password=S3cretPw")
+                raise RuntimeError("login failed, password=S3cretPw; endpoint=https://host/?token=abcdefghij")
 
             def rollback(self):
                 pass
@@ -224,6 +335,31 @@ class RunTest(Base):
         self.assertEqual(summary["unexpected_errors"], 1)
         self.assertEqual(summary["not_executed"], 1)
         self.assertNotIn("S3cretPw", json.dumps(details, ensure_ascii=False))
+        self.assertNotIn("abcdefghij", json.dumps(details, ensure_ascii=False))
+        self.assertIn("login failed", details[0]["error"])
+        self.assertIn("password=S3c****tPw", details[0]["error"])
+        self.assertIn("token=abc****hij", details[0]["error"])
+
+    def test_snapshot_error_keeps_masked_real_cause(self):
+        class Leaky:
+            mask = staticmethod(sql_verify.make_masker({"password": "S3cretPw"}))
+            def snapshot(self):
+                raise RuntimeError("snapshot denied for S3cretPw")
+        parts = [sql_verify.split_file(self.root / "docs/deployment/V0.1.0/sql/全量/01_建表.sql")]
+        details, summary = sql_verify.run_statements(parts, Leaky())
+        self.assertEqual(summary["executed"], 0)
+        self.assertIn("snapshot denied for S3c****tPw", details[0]["error"])
+        self.assertNotIn("S3cretPw", details[0]["error"])
+
+    def test_connection_error_keeps_masked_real_cause(self):
+        Path(self.db).touch()
+        env = dict(self.env)
+        env["AIDP_SQL_VERIFY_CONNECT"] = json.dumps({"database": self.db, "password": "S3cretPw"})
+        with mock.patch("sqlite3.connect", side_effect=RuntimeError("connection denied for S3cretPw")):
+            with self.assertRaises(sql_verify.ExecutorError) as caught:
+                sql_verify.DbapiExecutor(env)
+        self.assertIn("connection denied for S3c****tPw", str(caught.exception))
+        self.assertNotIn("S3cretPw", str(caught.exception))
 
     def test_missing_driver_and_connection_info_are_clear_and_do_not_connect(self):
         with self.assertRaisesRegex(sql_verify.ExecutorError,"未安装数据库驱动模块"):

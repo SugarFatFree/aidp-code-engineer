@@ -89,6 +89,13 @@ python3 {{AIDP_HOME}}/scripts/execution_policy.py require-action --root . \
 
 派发/执行前按light-context预留父预算，prompt带同revision/action/inputs hash，不重新grant。
 
+```bash
+# cvl-object-storage-policy
+OBJECT_STORAGE_POLICY=$(python3 {{AIDP_HOME}}/scripts/aidp_config.py object-storage) || exit "$?"
+```
+
+策略读取失败则返回配置未核验，不派发 CVL；不得吞 rc2 后用默认策略冒充已解析值。
+
 
 > ★ **客户端应用 MCP 条件启用入参**（默认不传；绝大多数项目无此段）：`code-verification-loop` 的**维度 9**（标题以 SKILL 为准）是入参门控、SKILL 不自行探测——命令端不传 = 该维度永不启用。先跑 `check_client_mcp.py --version "{version}" --detect --json`，`enabled: true` 才随 prompt 传整个 `client_mcp` 对象（保留 `enabled`）；完整配方与 Web 叶子入参（`webmcp_enabled` / `webmcp_entry_symbols`）见 `{{AIDP_HOME}}/reference/SKILL编排层接入.md` 第五节。临时 Mock 协议（`THIRD_PARTY_MOCK` / `DEV_MOCK`）由 SKILL Step 0 自判，命令端不传、不复述其判据与字段集。
 
@@ -106,6 +113,7 @@ python3 {{AIDP_HOME}}/scripts/execution_policy.py require-action --root . \
 - **运行模式**：`mode=verify-only`——任务描述写明「代码与文档已按档位汇合；只验收、不修复，单轮完整问题清单交调用方」。CVL **不支持 delta 参数**，不构造 `mode=delta` 或虚构开关。只做这一次完整质量审查；修复后由调用层 reviewer 查问题与新增 diff，**不得宣称 CVL 二次完整通过**。其命令型检查同样经测试账本复用，不能用账本替代语义质量审查。
 - **代码路径（`scope_files`）**：当前 task/单 Sprint 写集及必要依赖的精确文件清单，不传 `code/`、项目根或全版本目录；`scope_ids` 同步传本任务需求/接口/页面/用例 ID。
 - **目标库方言**：`python3 {{AIDP_HOME}}/scripts/aidp_config.py sql-db-flag`（输出 `dameng` 或空串），非空时在 prompt 写明原样传 `--sql-db <输出值>`（CVL「SQL 标识符通用性」扫描），空 = 通用、不传 `--sql-db`；只透传，判据以 SKILL 为准。
+- **对象存储策略**：将 `OBJECT_STORAGE_POLICY` JSON 原样交给子 Agent，按其中 `auto_create_bucket` 布尔值向 SKILL 自有扫描器显式传 `--auto-create-bucket true|false`；范围模式逐文件扫描也使用该值，不传 `auto`，不依赖单文件向上搜配置。结论保留 `auto_create_bucket_source` 与 `scope`，直接消费脚本严重度，不二次降级。
 - **DDL 并入范围**：本 Sprint 有 DDL / 初始化数据变更时，把对应 `docs/deployment/{version}/sql/增量/*.sql` 并入 `scope_files`（该目录不在 `code/` 下，不显式并入则 `sql-identifier-case` 扫不到实际交付的 `.sql`）。
 - **设计文档路径**：`docs/design/detail/{version}/` 下真实正式产物，并显式附 `docs/design/detail/{version}/_sprint-{NNN}-契约卡.md` 与 `contract_revision`。S 未成文部分以契约卡为本轮规格、四族台账为待成文义务，明确告诉 CVL 不把预期延期误报成“正式文档已齐备”；SKILL 自身判据和原结论保持原样。
 - **接口文档路径**：按契约卡 docs路径/`00_索引.md` 指向的真实接口章节；M 合册直接传合册与契约接口章节，不传不存在的 `03_接口设计.md`。旧布局兼容 `03_接口设计.md` / `接口设计.md`，多分册则传目录与明确文件清单。

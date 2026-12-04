@@ -106,6 +106,17 @@ class CollectorReadonlyTest(unittest.TestCase):
         self.assertIn("打码", kinds)
         self.assertNotIn("Sup3rSecret99", json.dumps(out, ensure_ascii=False), "输出不得回显口令明文")
 
+    def test_evidence_masks_each_secret_but_keeps_identifying_ends(self):
+        self.put("collect.py", 'requests.post("https://host/?token=abcdefghij", password="S3cretPw", api_key="othersecret")\n')
+        code, out = self.run_cli()
+        self.assertEqual(code, 1)
+        evidence = out["violations"][0]["text"]
+        for raw in ("abcdefghij", "S3cretPw", "othersecret"):
+            self.assertNotIn(raw, evidence)
+        for preview in ("abc****hij", "S3c****tPw", "oth****ret"):
+            self.assertIn(preview, evidence)
+        self.assertEqual(C._mask(evidence), evidence)
+
     def test_env_driven_credentials_do_not_warn(self):
         self.put("collect.py", 'import os\npassword = os.environ["DB_PWD"]\nmask = lambda s: "***"\n'
                                'cur.execute("SELECT 1 FROM DUAL")\n')

@@ -22,7 +22,9 @@
 
 ### 试验性批量采集入口(未替代 QR 步骤 0)
 
-`python3 <SKILL_DIR>/scripts/run_qr_checks.py <设计文档目录> --sql-root <SQL根目录> --version <当前版本> [--requirements <研发需求目录>] [--db dameng] --workers 4 --json` 只调度下方已有 31 条脚本并原样收集 rc/JSON/stdout/stderr/Important/read_errors/skipped/扫描数,不复写判据。SQL 根目录或版本取不到时该项记 `unavailable` 而非通过;脚本 `skipped=true` 只记机器状态 `skipped`,**不是维度 N/A**,独立 QR 须逐项列输入事实与触发条件才可判 N/A;`check_audit_field_fill.py` 属 `collector`,rc=0 仍交独立 QR 读发现项。单脚本失败须继续收集其余项。当前仅在本 SKILL 的参考资料样本(24 份 .md)量到采集器串行 2.879s/四路并发 0.839s,原两菜单案例的 token/工具调用/端到端墙钟**未取到**;该样本不是原案例。**在同一案例证明原始结论一致且工具调用数与墙钟均下降前,本节只是试验入口,不得取代下面由独立 QR 子 Agent 运行的正式 bash 步骤 0。**
+`python3 <SKILL_DIR>/scripts/run_qr_checks.py <设计文档目录> --sql-root <SQL根目录> --version <当前版本> [--requirements <研发需求目录>] [--db <目标库方言>] --workers 4 --json` 只调度下方已有 31 条脚本并原样收集 rc/JSON/stdout/stderr/Important/read_errors/skipped/扫描数,不复写判据。未提供 SQL 根目录或版本时该项记 `not-requested`（未运行，不等于通过，不占聚合退出码）；脚本 `skipped=true` 只记机器状态 `skipped`,**不是维度 N/A**,独立 QR 须逐项列输入事实与触发条件才可判 N/A;`check_audit_field_fill.py` 属 `collector`,rc=0 仍交独立 QR 读发现项。单脚本失败须继续收集其余项。当前仅在本 SKILL 的参考资料样本(24 份 .md)量到采集器串行 2.879s/四路并发 0.839s,原两菜单案例的 token/工具调用/端到端墙钟**未取到**;该样本不是原案例。**在同一案例证明原始结论一致且工具调用数与墙钟均下降前,本节只是试验入口,不得取代下面由独立 QR 子 Agent 运行的正式 bash 步骤 0。**
+
+**方言调用契约:** `--db` 接受 `dameng/mysql/postgresql/oracle/sqlserver`（与 `check_sql_script_portability.py` 的 argparse choices 一致）。取调用方 `db_dialect` 或已确认的数据库选型；串行与并发采集均将原值透传给可移植性检查器，仅 `dameng` 另传给 `check_sql_identifiers.py`。后者不接受其它方言，其它库照常运行不带 `--db` 的通用标识符检查，不得整项跳过。未提供方言时两个叶子均不带 `--db`，保持各自缺省行为（P6 仍检查）；已知目标为 PostgreSQL 时必须传 `--db postgresql`，否则合法语法会被 P6 误报。不得为通过检查改传 `dameng` 或修改 SQL 断言。
 
 ### 🛡️ 落盘后 bash 硬核回检(子 Agent 强制第一步,先于语义维度审查)
 
@@ -116,6 +118,7 @@ python3 <SKILL_DIR>/scripts/check_metric_spec.py \
 python3 <SKILL_DIR>/scripts/check_sql_identifiers.py \
   <设计文档目录> --json
 # 目标库为达梦时加 --db dameng(调用方传 db_dialect=dameng 或预确认清单声明达梦即视为达梦;Q5:建表/改表标识符必须全大写;dm 标签围栏自动视为达梦)
+# 此叶子 --db 只支持 dameng;其它库不加 --db,继续通用检查,不得传 postgresql 等值。
 # 退出码 0 = 通过或 skipped(无 SQL 围栏——⚠️ skipped 不等于通过) / 1 = Critical(Q1 标识符被引号包裹 / Q2 同一表名多种拼写 / Q5 达梦标识符非全大写) /
 #   2 = 入参错。另出 Q3 字段名拼写漂移 / Q4 保留字作标识符两类 Important,不占退出码,须读 --json 并入检查项 18
 
@@ -296,7 +299,9 @@ python3 <SKILL_DIR>/scripts/check_sql_script_portability.py \
   <设计文档目录> --json
 # 退出码 0 = 通过 / N/A 跳过(无 sql 围栏——⚠️ skipped 不等于通过), 1 = 不通过, 2 = 入参错(非维度违规)
 # 检测(Critical): P1 PL/SQL 匿名块(DECLARE / BEGIN…END;事务 BEGIN 不算) / P2 独占一行的 `/` /
-#      P4 EXECUTE IMMEDIATE / P5 RAISE_APPLICATION_ERROR / P6 DROP CONSTRAINT IF EXISTS(DM8 语法错误;目标库 postgresql 时手工加 --db postgresql 放行)
+#      P4 EXECUTE IMMEDIATE / P5 RAISE_APPLICATION_ERROR / P6 DROP CONSTRAINT IF EXISTS(DM8 语法错误;postgresql 时放行)
+# 按已确认目标库加 --db <方言>:支持 dameng/mysql/postgresql/oracle/sqlserver;PostgreSQL 必须传 --db postgresql。
+# 未提供方言保持缺省 P6 检查;不得把本叶子的五种 choices 全部传给只支持 dameng 的 check_sql_identifiers.py。
 # 另出 Important 不占退出码、须读 --json 并入检查项 18: P3 末尾语句缺分号 / P7 不支持 IF EXISTS 的 DROP CONSTRAINT 不在脚本末尾或缺「重复执行报不存在可忽略」注释 /
 #      P8 「核对查询 + 带 NOT EXISTS 的 UPDATE」缺「冲突时不会报错,必须先看核对结果」声明
 # ⚠️ 只判 sql 围栏内的真实 SQL(先剥注释、屏蔽字符串);围栏外散文与首行 `-- ❌` 的反例块不判,豁免块数见 --json 的 exempt_blocks。

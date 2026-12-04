@@ -107,6 +107,10 @@
 
 供运行脚本导入 `runtime_root()`、`project_root()` 和 `runtime_text()`：从脚本位置识别模板仓库或 Agent 原生运行包，展开运行路径，不依赖 Git 查找项目根。它是库模块，不作为独立命令调用。
 
+## sensitive_mask.py — 明确敏感值的统一展示
+
+库模块，无独立 CLI；`sql_verify.py` 的 `make_masker` 与 `check_collector_readonly.py` 的证据输出共用。`mask_value` 处理已确认敏感的单值，`mask_text` / `mask_data` 逐值处理 URL、认证头、连接串和嵌套字段；不改配置原值。默认普通值 ≥8 字符为 3+3、11 位 phone/mobile 为 3+4、其他非空值为 1+1，中段固定 `****`；1～2 字符没有可隐藏中段，格式不是有效保密承诺。None/空原样、已脱敏值幂等；完整契约与适用范围见 `{{AIDP_HOME}}/rules/code.md` 40.6。
+
 ## vcs.py — Git 能力检测与非 Git 降级
 
 供脚手架和 Git 专属脚本导入 `detect_mode()`、`developer_identity()`、`unsupported()`；非 Git 能力返回 `vcs-disabled`，退出码为 3。
@@ -240,8 +244,12 @@ python3 {{AIDP_HOME}}/scripts/autopilot-preflight.py gate --require notify --int
 
 `/sprint-autopilot` / `/sprint-aiauto-test` 的**关键产出不许偷省**确定性硬门：`check` 子命令核验本 build 的
 AI执行报告 SPA + **AI测试报告 SPA（有浏览器测试时 `--will-browser-test 1`）** + **报告交付台账（`report_deliveries`，含内容摘要，非只落 markdown）**
-+ version-auditor 报告 + 里程碑通知台账（`--notify 1` 校台账；`--notify 0` = 合法降级，须有 baseline `notify_probe` 举证）+ 无违规 markdown 是否齐全，缺失且无合法降级 → exit 1 卡住收尾；
++ version-auditor 报告（真实父根已授权 `docs-audit` 时）+ 里程碑通知台账（`--notify 1` 校台账；`--notify 0` = 合法降级，须有 baseline `notify_probe` 举证）+ 无违规 markdown 是否齐全，缺失且无合法降级 → exit 1 卡住收尾；
 `record-card --node N --version V [--build B]` 把已发通知追加进台账（由 `notify.py` 发送成功后调用）。**test-only 路径两处强制跑**（委派前骨架门 + 收尾全量门），杜绝"以交互式/省时为由"把报告偷省成一份 markdown + 手搓通知。
+
+`audit-policy --version <V> --build <B>` 只读核验终审授权，输出 `REQUIRED` / `NOT_REQUESTED` 的 JSON；身份未核验返回 `UNVERIFIED`、exit 2。未授权不派终审、不要求档位，也不记审计通过；已授权仍须本 build 精确报告。
+
+`test-context --version <V> --build <B>` 只读恢复已委派测试 child 的路径，每个独立 Bash 调用前取回；校验父链、manifest 与部署 commit，缺失/失效 exit 2，不新建身份或授权。把该路径传给 `check --execution-context <路径>`；合法旧 build 收尾不推进新 build 的开发游标。
 
 ### `handback-check` — 中途交还控制权检测（与「产物齐全」同级的结构级门）
 
@@ -407,7 +415,7 @@ AIDP 允许**中间过渡版本**（做完需求/设计/开发但不单独打 ta
 
 ## check_object_storage.py — 对象存储自动建桶静态提示（B5）
 
-`python3 {{AIDP_HOME}}/scripts/check_object_storage.py --root . --json` 检查 MinIO/S3/OSS 的业务写调用缺确认/建桶线索（O1），以及无用户来源的不建桶/预建桶文案（O2）。调用 `aidp_config.object_storage()` 唯一读取策略；默认 true 两项 WARN，false 两项 INFO。复用 `code-verification-loop/scripts/scan_object_storage_bucket.py` 的 `analyze_file` 检查策略/ACL、读取建桶和密钥日志，输出 `SKILL:O2/O3/O4`，这些安全提示不随关闭开关降级；O1 暂保留本仓类作用域保护以避免上游已知漏检，不复制新增判据。`read_errors` 表示扫描不完整（含 SKILL 缺失），不能当干净结果；非法配置提示后按 true 检查。`--self-check` 接 `selfcheck.py` 双侧探针。调用方 = 编码规则与 `release_baseline_check.py` 第 24 项；测试 `tests/test_object_storage.py`，并发/缓存/真实存储权限须由下游业务单测验证。
+`python3 {{AIDP_HOME}}/scripts/check_object_storage.py --root . --json` 检查 MinIO/S3/OSS 的业务写调用缺确认/建桶线索（O1），以及无用户来源的不建桶/预建桶文案（O2）。调用 `aidp_config.object_storage()` 唯一读取策略；默认 true 两项 WARN，false 两项 INFO。代码判据复用 `code-verification-loop/scripts/scan_object_storage_bucket.py` 的 `analyze_file`，显式传入已解析策略；保留 `O1` 输出键，策略/ACL、读取建桶和密钥日志输出 `SKILL:O2/O3/O4`，这些安全提示不随关闭开关降级。类/receiver 作用域与真实调用识别统一由 SKILL 处理，本仓保留文案 O2，不维护平行代码判据。`read_errors` 表示扫描不完整（含 SKILL 缺失），不能当干净结果；非法配置提示后按 true 检查。`--self-check` 接 `selfcheck.py` 双侧探针。调用方 = 编码规则与 `release_baseline_check.py` 第 24 项；测试 `tests/test_object_storage.py`，并发/缓存/真实存储权限须由下游业务单测验证。
 
 ## check_constraint_provenance.py — 逆向陈述的来源标记（B1 / B4）
 

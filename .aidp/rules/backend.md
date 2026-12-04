@@ -55,7 +55,7 @@ paths:
 扫描业务代码的写调用缺少确认/建桶线索，以及文档/配置注释中的无用户来源「不自动建桶 / 必须预建桶」陈述；
 两项默认 WARN，开关 false 时均为 INFO。注释和字符串不算代码调用；跨类封装只保守提示，人工核对真实调用链。
 同句 `〔来源：用户确认 YYYY-MM-DD〕` 标记允许保留用户约束；单独 ADR / 代码依据不等于用户选择。
-同次扫描还调用 `code-verification-loop/scripts/scan_object_storage_bucket.py` 的 `analyze_file`，消费策略/ACL、读取路径建桶、密钥日志三项（输出 `SKILL:O2/O3/O4`，不随关闭开关降级）。O1 暂保留本仓类作用域与真实调用保护，上游把其它类/未调用方法声明算作确认的缺口未修复前不移除。CVL 与本门同输入的发现按位置和规则复用、去重，不叠扫。
+代码判据统一调用 `code-verification-loop/scripts/scan_object_storage_bucket.py` 的 `analyze_file`，显式传入已解析策略；写入缺确认输出 `O1`，策略/ACL、读取路径建桶、密钥日志输出 `SKILL:O2/O3/O4`（不随关闭开关降级）。类/receiver 隔离与真实调用识别由 SKILL 负责，本仓只保留文案检查。CVL 与本门同输入、同策略的发现按位置和规则复用、去重，不叠扫。
 静态扫描不能证明调用先后、缓存、并发处理或权限正确，不能替代上述单测。`--self-check` 接 `selfcheck.py` 双侧探针。
 
 ## 客户端能力开关的服务端一侧（★ 可选，仅当项目启用了客户端应用 MCP 等可选能力时适用）
@@ -118,6 +118,8 @@ paths:
 > 规则正文（必打字段 / 级别 / 脱敏 / 二进制降级 / 例外）以 `{{AIDP_HOME}}/rules/code.md` 约定 40 为**单一信源**，本节不复述。
 > 这里只放**后端才需要知道的接线细节**——放在这份按需加载的分片里，纯前端 / 非 JVM 项目一个字节都不必读。
 
+脱敏复用项目统一 helper，范围与默认长度遵循 `{{AIDP_HOME}}/rules/code.md` 40.6：只处理明确敏感值，真实头尾夹固定 `****`，不整值隐藏、不显示或生造数据。URL/query、认证头、连接串与异常消息逐值处理，不能将原始 Throwable 当最后一个日志参数绕过 helper；不改变 internal 凭据入提交策略。
+
 ### 挂载点（按所用客户端选一处，一次接线全局生效）
 
 | 客户端 | 挂载点 |
@@ -135,12 +137,13 @@ paths:
 在它上面挂拦截器打响应体，会把流读空，业务侧再读就是空——**表现为"加了日志之后功能坏了"**，
 极容易被误判成拦截器方案本身不可行而回退到"每个 client 手写两行 log"。
 
-**解法**：换 `BufferingClientHttpRequestFactory` 包装，或改用 `HttpComponentsClientHttpRequestFactory`。
+**解法**：用 `BufferingClientHttpRequestFactory` 包装实际请求工厂，确保响应体可重复读取；仅更换 HTTP 客户端不代表已具备缓冲。
 
 ```java
+// sensitiveLogFormatter 是已注入的统一脱敏实现，接口见下方参考骨架。
 RestTemplate rt = new RestTemplate(
         new BufferingClientHttpRequestFactory(new SimpleClientHttpRequestFactory()));
-rt.getInterceptors().add(new UpstreamCallLoggingInterceptor());
+rt.getInterceptors().add(new UpstreamCallLoggingInterceptor("订单中心", sensitiveLogFormatter));
 ```
 
 ### 拦截器抵扣的边界（机器门口径，避免误解为"挂了就全免"）

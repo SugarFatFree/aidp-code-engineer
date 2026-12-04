@@ -1027,7 +1027,8 @@ def _retire_static_config_keys(have: str):
             continue
         label = ".".join(path)
         raw = lines[node["start"]].rstrip("\r\n")
-        value = re.sub(r"\s+#.*$", "", raw.split(":", 1)[1]).strip()
+        # 静态表记录完整随附标量；不能剥掉用户行内注释后把整行误判为默认值。
+        value = raw.split(":", 1)[1].strip()
         tail = [x for x in lines[node["start"] + 1:node["end"]]
                 if x.strip() and not x.lstrip().startswith("#")]
         if node["mapping"] or node["multiline"] or tail or value not in entry["shipped"]:

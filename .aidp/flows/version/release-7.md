@@ -15,8 +15,8 @@
 
 ```bash
 # ★ 自取版本号（见 rationale）
-VERSION="{version}"; case "$VERSION" in "{version}"|"") VERSION=$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py current-version);; esac
-[ -n "$VERSION" ] || { echo "⛔ 取不到版本号"; exit 1; }
+VERSION="{version}"
+case "$VERSION" in ""|*'{'*|*'/'*|*'\'*|.|..) echo "⛔ 缺少有效发布版本上下文" >&2; exit 2;; esac
 BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"
 BUILD=$($BE --version "$VERSION" get current_build --default "")
 set -e
@@ -101,8 +101,8 @@ PY
 ```bash
 set -e
 # ★ 自取版本号（见 rationale）
-VERSION="{version}"; case "$VERSION" in "{version}"|"") VERSION=$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py current-version);; esac
-[ -n "$VERSION" ] || { echo "⛔ 取不到版本号"; exit 1; }
+VERSION="{version}"
+case "$VERSION" in ""|*'{'*|*'/'*|*'\'*|.|..) echo "⛔ 缺少有效发布版本上下文" >&2; exit 2;; esac
 BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"
 TAG_NAME="v$(echo "$VERSION" | sed -E 's/^[Vv]//')"; BRANCH_NAME="V${TAG_NAME#v}"
 EXISTING_TAG=$(git tag -l "$TAG_NAME")
@@ -129,8 +129,10 @@ if [ "$REPUBLISH" = "1" ] && [ "$FORCE_AUTHORIZED" != "1" ]; then
     --locate "$TAG_NAME / $BRANCH_NAME 已被占用；发布提交 $(git rev-parse HEAD)" \
     --redo "交互式重跑 /version $VERSION 并在授权门选①，或改用新补丁号"
   # ★ 欠账必须落库（3.4.1 提交在本步之前，同 release-7c.md）
-  if [ -n "$(git status --porcelain docs/audit/)" ]; then
-    git add "docs/audit/$VERSION/" && git commit -m "docs($VERSION): 登记发布欠账（tag 撞名未授权）"
+  DEBT_FILE="docs/audit/$VERSION/发布欠账.md"
+  if [ -n "$(git --literal-pathspecs status --porcelain -- "$DEBT_FILE")" ]; then
+    git --literal-pathspecs add -- "$DEBT_FILE"
+    git --literal-pathspecs commit --only -m "docs($VERSION): 登记发布欠账（tag 撞名未授权）" -- "$DEBT_FILE"
   fi
   TAG_NAME=""; BRANCH_NAME=""        # ★ 置空 = Step 3.4.3 push 段的跳过信号
 elif [ "$REPUBLISH" = "1" ]; then
@@ -153,8 +155,8 @@ $BE --version "$VERSION" set release_republish "$REPUBLISH" \
 
 ```bash
 # ★ 自取版本号（见 rationale）
-VERSION="{version}"; case "$VERSION" in "{version}"|"") VERSION=$(python3 {{AIDP_HOME}}/scripts/baseline_edit.py current-version);; esac
-[ -n "$VERSION" ] || { echo "⛔ 取不到版本号"; exit 1; }
+VERSION="{version}"
+case "$VERSION" in ""|*'{'*|*'/'*|*'\'*|.|..) echo "⛔ 缺少有效发布版本上下文" >&2; exit 2;; esac
 BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"
 BUILD=$($BE --version "$VERSION" get current_build --default "")
 if [ -n "$BUILD" ]; then
@@ -190,11 +192,13 @@ if [ -n "$BRANCH_NAME" ]; then
 fi
 # 授权已在首次 push 前消费，后续失败处置不得凭历史位继续强推 / 删除远端 ref。
 if [ -n "$PUSH_FAILED" ]; then
-  $BE --version "$VERSION" set release_push_failed "$PUSH_FAILED" >/dev/null 2>&1 || true
+  $BE --version "$VERSION" set release_push_failed "$PUSH_FAILED" || exit "$?"
   echo "⛔ 推送失败（$PUSH_FAILED）→ 转 Step 3.4.4 失败处置（release-7c.md）"
   exit 1
 fi
 
+# 所有本次所需 ref 推送成功后，清除之前的失败状态；重试不得沿用旧失败结论。
+$BE --version "$VERSION" set release_push_failed "" || exit "$?"
 PUSH_COMMIT=$(git rev-parse HEAD)
 # 同一提交重入沿用首次 push 时刻，避免每次降级都重新等满。
 PUSH_AT=$($BE --version "$VERSION" get release_push_at --default "")
@@ -210,10 +214,9 @@ if [ "$CICD_SKIPPED" = "true" ]; then
   echo "✅ 发布 push 判定为 docs-only → 不触发 CICD、不监听、不跑就绪探针"
 else
   eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"
-  # --shell 仅输出 TARGET_VERSION，本块重取 VERSION。
+  # 仍绑定本次发布版本；开发 tick 的 TARGET_VERSION 可能已经是下一版。
   VERSION="{version}"
-  [ -z "$VERSION" ] || case "$VERSION" in "{version}") VERSION="${TARGET_VERSION:-}";; esac
-  [ -n "$VERSION" ] || { echo "⛔ 取不到版本号"; exit 1; }
+  case "$VERSION" in ""|*'{'*|*'/'*|*'\'*|.|..) echo "⛔ 缺少有效发布版本上下文" >&2; exit 2;; esac
   BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"
   # 部署决策取 PRD frontmatter。
   PRD_FILE=$(find "docs/requirements/$VERSION/产品提供" -maxdepth 1 -name '*.md' 2>/dev/null | sort | head -1)

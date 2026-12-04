@@ -268,6 +268,14 @@ class UnitReportEmitTests(unittest.TestCase):
     def payload_path(self, kind="AI测试报告"):
         return self.root / "docs/reports/V0.1.0" / kind / "data" / (BUILD + ".js")
 
+    def start_build(self):
+        """测试报告 → 执行报告仍在同一未定稿 build 中；只有 report_finalize 才冻结。"""
+        baseline = self.root / 'memory/.sprint-autopilot-baseline.json'
+        baseline.parent.mkdir(parents=True, exist_ok=True)
+        baseline.write_text(json.dumps({'versions': {'V0.1.0': {'current_build': BUILD,
+            'builds': [{'build': BUILD, 'push_commit': COMMIT, 'status': 'running',
+                        'ai_report_finalized': False}]}}}))
+
     def test_cli_merge_backend_only_and_smoke(self):
         payload = {"build": BUILD, "version": "V0.1.0", "commit": COMMIT}
         proc, result = self.emit(payload, unit(), ["--browser-na-reason", "纯后端无浏览器适用面"])
@@ -301,6 +309,7 @@ class UnitReportEmitTests(unittest.TestCase):
         self.assertFalse(result["freeze_ready"])
 
     def test_cli_emits_ai_source_and_exec_inherits_identical_provenance(self):
+        self.start_build()
         result = unit_not_applicable()
         result['testScope']['case_sources'] = {'mode': 'ai-development-baseline', 'primary': 'ai-development',
                                              'counts': {'human-formal': 0, 'ai-development': 1}}
@@ -348,6 +357,7 @@ class UnitReportEmitTests(unittest.TestCase):
         self.assertIn("baseline build.commit", out["error"])
 
     def test_exec_derives_combined_summary_and_is_not_done(self):
+        self.start_build()
         proc, _ = self.emit(browser_payload(), unit("FAIL"))
         self.assertEqual(proc.returncode, 0, proc.stdout)
         payload = {"build": BUILD, "version": "V0.1.0", "overview": {"statusKind": "done", "testPassRate": 1},
@@ -401,17 +411,21 @@ class UnitReportEmitTests(unittest.TestCase):
         self.assertTrue(joined["bug_ids"])
 
     def test_phase3_notification_and_standalone_final_fences(self):
-        directory = self.root / 'memory/.aidp/build-unit/V0.1.0' / BUILD
-        directory.mkdir(parents=True)
-        (directory / 'plan.json').write_text(json.dumps({'version': 'V0.1.0', 'build': BUILD,
-            'commit': COMMIT, 'standalone': True, 'deployment': {'verified': True,
-            'commit': COMMIT, 'evidence': 'verified deployment endpoint'}}))
+        fixture_root = self.root
         for status in ("PASS", "TIMEOUT", "RUNNING"):
+            # 三种独立终态各用新项目，不能在无 baseline 的 standalone 中回写同一旧报告。
+            self.root = fixture_root / status
+            self.root.mkdir()
+            directory = self.root / 'memory/.aidp/build-unit/V0.1.0' / BUILD
+            directory.mkdir(parents=True)
+            (directory / 'plan.json').write_text(json.dumps({'version': 'V0.1.0', 'build': BUILD,
+                'commit': COMMIT, 'standalone': True, 'deployment': {'verified': True,
+                'commit': COMMIT, 'evidence': 'verified deployment endpoint'}}))
             proc, _ = self.emit(browser_payload(), unit(status))
             self.assertEqual(proc.returncode, 0, proc.stdout)
             for name, marker, args in (
                 ("phase-3-3b.md", "JOINT_CARDS", [str(self.payload_path()), "V0.1.0", BUILD, "0"]),
-                ("phase-3-5.md", "JOINT_FINAL", ["V0.1.0", BUILD, "0", "0"])):
+                ("phase-3-5.md", "JOINT_FINAL", ["V0.1.0", BUILD, "0", "0", ""])):
                 with self.subTest(status=status, flow=name):
                     raw = (ROOT / ".aidp/flows/sprint-aiauto-test" / name).read_text(encoding="utf-8")
                     code = raw.split("<<'" + marker + "'\n", 1)[1].split("\n" + marker, 1)[0]
@@ -442,9 +456,22 @@ class UnitReportEmitTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertEqual(json.loads(proc.stdout)['next_action'], 'classify')
         self.assertIn('分类未完成', proc.stderr)
+        import hashlib
+        from entry_context import resolve_autopilot_root, fork_test_build
+        parent = resolve_autopilot_root(self.root, 'V0.1.0', authorization_source={
+            'kind': 'explicit-command', 'request_id': 'triage-final',
+            'command': '/sprint-autopilot'})['execution_context']
+        acceptance = self.root / 'acceptance.json'
+        acceptance.write_text('{}')
+        (self.root / 'test_case.py').write_text('def test_case(): assert True\n')
+        manifest = self.root / 'test-plan.json'
+        manifest.write_text(json.dumps({'version': 'V0.1.0', 'build': BUILD, 'commit': COMMIT,
+            'acceptance_baseline': {'path': 'acceptance.json', 'sha256': hashlib.sha256(acceptance.read_bytes()).hexdigest()},
+            'acceptance_tests': ['test_case.py'], 'dependencies': [], 'suites': [{'id': 'fixture'}]}))
+        context = fork_test_build(self.root, parent, 'V0.1.0', BUILD, manifest=manifest)['execution_context']
         for name, marker, args in (
             ('phase-3-3b.md', 'JOINT_CARDS', [str(self.payload_path()), 'V0.1.0', BUILD, '0']),
-            ('phase-3-5.md', 'JOINT_FINAL', ['V0.1.0', BUILD, '1', '0'])):
+            ('phase-3-5.md', 'JOINT_FINAL', ['V0.1.0', BUILD, '1', '0', context])):
             raw = (ROOT / '.aidp/flows/sprint-aiauto-test' / name).read_text()
             code = raw.split("<<'" + marker + "'\n", 1)[1].split('\n' + marker, 1)[0]
             code = code.replace('{{AIDP_HOME}}', str(ROOT / '.aidp'))

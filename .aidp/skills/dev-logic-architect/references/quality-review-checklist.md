@@ -1358,7 +1358,7 @@ python3 <SKILL_DIR>/scripts/check_sql_identifiers.py <设计文档目录> --db d
 python3 <SKILL_DIR>/scripts/check_sql_script_portability.py <设计文档目录> --json   # P1/P2/P4/P5/P6 = Critical；P3/P7/P8 = Important（读 --json）
 ```
 
-> ⚠️ 只判 `sql` 围栏内的真实 SQL（先剥注释、屏蔽字符串字面量），**围栏外的禁令散文不判**；首行为 `-- ❌` 的反例块与「反模式/不适用」类章节整块豁免且计入 `exempt_blocks`。`skipped: true`（无 sql 围栏）⛔ 不等于通过。目标库为 PostgreSQL 时 P6 放行（`--db postgresql`，该方言文档所述支持 `DROP CONSTRAINT IF EXISTS`）。
+> ⚠️ 只判 `sql` 围栏内的真实 SQL（先剥注释、屏蔽字符串字面量），**围栏外的禁令散文不判**；首行为 `-- ❌` 的反例块与「反模式/不适用」类章节整块豁免且计入 `exempt_blocks`。`skipped: true`（无 sql 围栏）⛔ 不等于通过。可移植性检查器 `--db` 支持 `dameng/mysql/postgresql/oracle/sqlserver`，按调用方 `db_dialect` 或已确认选型传入；目标库为 PostgreSQL 时必须带 `--db postgresql` 才能按 P6 放行（该方言文档所述支持 `DROP CONSTRAINT IF EXISTS`）。未传时保持缺省 P6 检查。批量入口 `run_qr_checks.py` 的串行与并发路径采用同一透传契约；`check_sql_identifiers.py` 的 `--db` 仅支持 `dameng`，其它库仍执行不带 `--db` 的通用标识符检查，不得传入不支持的值或整项跳过。
 
 **自动化辅助:** `scripts/check_sql_style_consistency.py` 扫描项目中历史 SQL 与本次设计文档,自动归纳历史 8 维度风格并核验本次设计的一致性。支持 `--json` 输出供 Agent 解析。
 

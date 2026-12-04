@@ -1,4 +1,3 @@
-<!-- 二次切分 · phase-3 片3b/6：覆盖 3.4 里程碑通知 #R（每轮结束）+ #F（最终完成）-->
 <!-- flowvar-check: allow THIS_ROUND_DIRECT_NOEV 由 phase-3-3 落盘、本片经 tick_flags --shell 回读 -->
 <!-- flowvar-check: allow THIS_ROUND_NA 由 phase-3-3 落盘、本片经 autopilot_tick_flags --shell 回读 -->
 # sprint-aiauto-test · 执行分片 [3b/6]（3.4 里程碑通知 #R（每轮结束）+ #F（最终完成））
@@ -90,14 +89,16 @@ fi
 **★ 连续未收敛护栏 + 冻结级熔断**：每轮末更新 `versions.{V}.aiauto_test_unconverged_streak`——收敛清零、未收敛 +1。
 - **告警级**（`≥ aiauto_unconverged_alert_threshold`，默认 5；由本段散文判定）：#R 之外额外发一条 **#4**（红色 + @用户），列出反复出现的失败用例 / 待修复 bug 清单。不停 loop、每轮仍重测。
 - **冻结级**（`≥ aiauto_unconverged_freeze_threshold`，默认 10；★ 下方围栏**真判**这个阈值，不是散文）：**冻结前必须先做仪式产物收口**，四步顺序不可颠倒——
-  ① 经 `emit-report.py --kind exec`（同 3.7 R-4，仅结论为不通过）把本 build 的 AI执行报告 finalize 为「不通过·未收敛」终态：`testSummary` **从同 build 的 AI测试报告 summary 派生**（`gen_report.py --json`，⛔ 不手填），口径与 3.7 R-4 相同：`{total,pass,fail,block,skip,na,passRate,coverage,browserTested:true, unconverged:true}`（**`passRate` 分母 = `total-na`**；字段映射同 `phase-3-5.md` Step 1：`total` ← `.total`、四态 ← `.counts.*`、`skip` ← `.counts.skip // 0`、`passRate` ← `.pass_rate`、`coverage` ← `null`——`counts` 本身无 `total/skip/passRate` 键）、`overview.statusKind=fail`、`testPassRate`=实测通过率；
+  ① 经 `emit-report.py --kind exec` 把本 build AI执行报告定稿为「不通过·未收敛」。`testSummary` 从同 build AI测试报告 summary 派生、不手填；字段映射严格沿用 `phase-3-5.md` Step 1（`gen_report.py --json`，`passRate` 分母 `total-na`），另加 `unconverged:true`；`overview.statusKind=fail`、`testPassRate`=实测通过率；
   ② 发终态 **#F**（红色·不通过，标注「连续 {streak} 轮未收敛，判定不通过、暂停本版自动重测待人工介入」）+ **#3**（携不通过结论 + 报告路径）；
   ③ 校 ①② 是否真落地——**⛔ 必传 `--expect-cards`**（不传即落进退化分支，「一整轮测试期通知零推送」照样 PASS，
      而本步恰恰承诺「绝不冻结仪式产物残缺的 build」）；⛔ 变量用真值、不留 `{V}`/`{BUILD}` 字面占位：
      ```bash
      eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command aiauto-test --shell)"
+     EXECUTION_CONTEXT=$(python3 {{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py test-context --version "$TARGET_VERSION" --build "$BUILD") || exit $?
      python3 {{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py check \
        --version "$TARGET_VERSION" --build "$BUILD" --stage final --will-browser-test 1 \
+       --execution-context "${EXECUTION_CONTEXT:?沿用固定build测试身份}" \
        --notify "${NOTIFY_ENABLED:-1}" --expect-cards "#D,#R,#F" \
        --baseline memory/.sprint-autopilot-baseline.json
      ```

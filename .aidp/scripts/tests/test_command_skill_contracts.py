@@ -318,6 +318,73 @@ def test_selftest_move_contract():
                   target.read_text(encoding="utf-8") == "原件" and not source.exists())
 
 
+def test_init_verification_does_not_swallow_tool_failures():
+    """真实执行两入口的核验围栏，缺工具和非目录 ERROR 均不得报通过。"""
+    print('\n[初始化核验失败状态]')
+    for name in ('sprint-init', 'sprint-init-complete'):
+        text = (REPO / '.aidp/commands' / (name + '.md')).read_text(encoding='utf-8')
+        block = next(b for b in re.findall(r'```bash\n(.*?)```', text, re.S)
+                     if 'verify.py' in b and '目录骨架核验通过' in b)
+        for code in (None, 0, 1, 2):
+            with tempfile.TemporaryDirectory() as td:
+                home = Path(td) / '.agents'
+                tool = home / 'skills/aidp-code-engineer/scripts/verify.py'
+                tool.parent.mkdir(parents=True)
+                if code is not None:
+                    # 故障注入：底层核验器失败但消息没有“目录”，不能靠 grep 分类放行。
+                    tool.write_text('print(' + repr('[INFO] valid' if code == 0 else '[ERROR] manifest invalid')
+                                    + ')\nraise SystemExit(' + str(code) + ')\n', encoding='utf-8')
+                script = block.replace('{{AIDP_HOME}}', str(home)).replace('{version}', 'V0.2.0').replace('{user}', 'test')
+                result = subprocess.run(['bash', '-c', script], cwd=td,
+                                        capture_output=True, text=True, timeout=10)
+                check(f'{name} 底层状态={code} 如实阻断或通过',
+                      (result.returncode == 0) == (code == 0)
+                      and ('目录骨架核验通过' in result.stdout) == (code == 0))
+
+
+def test_cvl_object_storage_policy_handoff():
+    """执行命令中的策略读取围栏，再调用真实 SKILL 的单文件入口。"""
+    print('\n[CVL 对象存储策略显式交接]')
+    text = (REPO / '.aidp/commands/sprint-test.md').read_text(encoding='utf-8')
+    block = re.search(r'```bash\n# cvl-object-storage-policy\n(.*?)```', text, re.S)
+    check('CVL 派发前读取项目策略，失败不继续', bool(block))
+    check('CVL prompt 明确传入策略并消费原始严重度',
+          all(token in text for token in ('OBJECT_STORAGE_POLICY', '--auto-create-bucket',
+                                          'auto_create_bucket_source', '不二次降级')))
+    if not block:
+        return
+    script = block.group(1).replace('{{AIDP_HOME}}', str(REPO / '.aidp'))
+    scanner = REPO / '.aidp/skills/code-verification-loop/scripts/scan_object_storage_bucket.py'
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / 'memory').mkdir()
+        source = root / 'Store.java'
+        source.write_text('class Store { MinioClient client; void save() { client.putObject(args); } }',
+                          encoding='utf-8')
+        for value, level in (('false', 'INFO'), ('true', 'WARN'), ('perhaps', None)):
+            (root / 'memory/aidp-config.yaml').write_text(
+                'object_storage:\n  auto_create_bucket: ' + value + '\n', encoding='utf-8')
+            result = subprocess.run(['bash', '-c', script + '\nprintf "%s" "$OBJECT_STORAGE_POLICY"\n'],
+                                    cwd=root, capture_output=True, text=True, timeout=10)
+            if level is None:
+                check('非法策略 rc2，派发被阻断且不冒充有效策略',
+                      result.returncode == 2 and not result.stdout.strip())
+                continue
+            check(value + ' 策略读取成功', result.returncode == 0)
+            if result.returncode:
+                continue
+            policy = json.loads(result.stdout)
+            actual = 'true' if policy['auto_create_bucket'] else 'false'
+            scan = subprocess.run([sys.executable, '-B', str(scanner), str(source),
+                                   '--auto-create-bucket', actual, '--json'],
+                                  capture_output=True, text=True, timeout=10)
+            data = json.loads(scan.stdout)
+            check(value + ' 单文件扫描保持显式策略及来源', scan.returncode == 0
+                  and data['auto_create_bucket_source'] == 'cli'
+                  and data['auto_create_bucket_mode'] == value
+                  and [f['level'] for f in data['findings']] == [level])
+
+
 def test_skill_invocation_contracts():
     print("\n[命令 ↔ SKILL 调用契约]")
     st = (REPO / ".aidp/commands/sprint-test.md").read_text(encoding="utf-8")
@@ -1464,6 +1531,8 @@ def main():
     test_aiauto_client_mcp_flag()
     test_aiauto_report_summary_mapping()
     test_cvl_callsite_contract_details()
+    test_cvl_object_storage_policy_handoff()
+    test_init_verification_does_not_swallow_tool_failures()
     test_memory_snapshot()
     test_scaffold_invocations_in_commands()
     test_release_debt_ledger()

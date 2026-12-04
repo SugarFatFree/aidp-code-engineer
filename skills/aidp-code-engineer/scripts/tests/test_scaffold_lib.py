@@ -87,6 +87,277 @@ class MemoryShapeTest(unittest.TestCase):
 
 
 class MarkerAndFinalizeTest(unittest.TestCase):
+    def _prepare_finalize(self, root):
+        config = root / scaffold_marker.CONFIG_REL
+        config.parent.mkdir()
+        config.write_bytes(b"scaffold:\r\n  version: V1.0.0 # delivered\r\n"
+                           b"  pending: V1.1.0 # review\r\ncustom_user: {note: keep}")
+        (root / "docs").mkdir()
+        (root / "tpl").mkdir()
+        target, template = root / "docs/README.md", root / "tpl/README.md"
+        target.write_text("# docs\n项目自定义正文\n", encoding="utf-8")
+        template.write_text("# docs\n新骨架\n", encoding="utf-8")
+        L.uf_record(root, "unrelated", b"keep baseline")
+        L.enqueue(root, "docs/README.md", template)
+        target.write_text("# docs\n新骨架\n项目自定义正文\n", encoding="utf-8")
+        return config, target
+
+    def _finalize(self, root, *args):
+        import contextlib
+        import io
+        from unittest import mock
+        import finalize_upgrade
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), mock.patch.object(L, "configure_console"):
+            code = finalize_upgrade.main(["--root", str(root), "--json", *args])
+        return code, json.loads(output.getvalue())
+
+    def _assert_finalize_retry(self, root, target, content, *args):
+        config = root / scaffold_marker.CONFIG_REL
+        expected = config.read_bytes().replace(b"version: V1.0.0", b"version: V1.1.0").replace(
+            b"pending: V1.1.0", b"pending: null")
+        mode = config.stat().st_mode & 0o777
+        code, status = self._finalize(root, "--status", *args)
+        self.assertEqual((code, status["state"]), (0, "ready"), status)
+        code, result = self._finalize(root, *args)
+        self.assertEqual(config.read_bytes(), expected, "版本值之外的配置字节与注释不得变化")
+        self.assertEqual(config.stat().st_mode & 0o777, mode)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(scaffold_marker.read_version(root), "V1.1.0")
+        self.assertIsNone(scaffold_marker.read_pending(root))
+        self.assertFalse((root / L.REWRITE_QUEUE_FILE).exists())
+        self.assertEqual(target.read_bytes(), content)
+        ledger = L._uf_load(root)
+        self.assertEqual(ledger["unrelated"], L.sha256(b"keep baseline"))
+        self.assertEqual(ledger["docs/README.md"], L.sha256((root / "tpl/README.md").read_bytes()))
+        code, result = self._finalize(root)
+        self.assertEqual((code, result["state"]), (0, "nothing-pending"))
+
+    def test_version_write_failure_keeps_queue_for_retry(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            config, target = self._prepare_finalize(root)
+            before, content = config.read_bytes(), target.read_bytes()
+            queue = (root / L.REWRITE_QUEUE_FILE).read_bytes()
+            with mock.patch.object(scaffold_marker, "write_version", side_effect=OSError("injected version failure")):
+                with self.assertRaisesRegex(OSError, "injected version failure"):
+                    self._finalize(root)
+            self.assertTrue((root / L.REWRITE_QUEUE_FILE).is_file(), "版本未提交时不能删除恢复队列")
+            self.assertEqual((root / L.REWRITE_QUEUE_FILE).read_bytes(), queue)
+            self.assertEqual(config.read_bytes(), before)
+            self._assert_finalize_retry(root, target, content)
+
+    def test_explicit_accept_can_be_repeated_after_version_write_failure(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _config, target = self._prepare_finalize(root)
+            target.write_text("# docs\n项目自定义正文\n", encoding="utf-8")
+            args = ("--accept", "docs/README.md")
+            with mock.patch.object(scaffold_marker, "write_version", side_effect=OSError("injected version failure")):
+                with self.assertRaisesRegex(OSError, "injected version failure"):
+                    self._finalize(root, *args)
+            self._assert_finalize_retry(root, target, target.read_bytes(), *args)
+
+    def test_version_commit_then_interruption_keeps_queue_for_cleanup_retry(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            config, target = self._prepare_finalize(root)
+            content = target.read_bytes()
+            replace = os.replace
+
+            def interrupt_after_replace(src, dst):
+                replace(src, dst)
+                if Path(dst) == config:
+                    raise OSError("injected interruption after version commit")
+
+            with mock.patch.object(os, "replace", side_effect=interrupt_after_replace):
+                with self.assertRaisesRegex(OSError, "injected interruption after version commit"):
+                    self._finalize(root)
+            self.assertEqual(scaffold_marker.read_version(root), "V1.1.0")
+            self.assertIsNone(scaffold_marker.read_pending(root))
+            self.assertTrue((root / L.REWRITE_QUEUE_FILE).is_file())
+            self._assert_finalize_retry(root, target, content)
+
+    def test_memory_ledger_retry_keeps_custom_body_and_template_fingerprints(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _config, target = self._prepare_finalize(root)
+            main, memory = root / "AGENTS.md", root / L.MEMORY_TEMPLATES[0][1]
+            main.write_text(MemoryMergeTest.OLD, encoding="utf-8")
+            memory.write_text("# 项目记忆\n团队约束\n", encoding="utf-8")
+            main_tpl, memory_tpl = root / "tpl/AGENTS.md", root / "tpl/memory.md"
+            main_tpl.write_text(MemoryMergeTest.NEW, encoding="utf-8")
+            memory_tpl.write_text("# 项目记忆\n{{date}}\n新版骨架\n", encoding="utf-8")
+            L.enqueue(root, "AGENTS.md", main_tpl)
+            L.enqueue(root, L.MEMORY_TEMPLATES[0][1], memory_tpl)
+            main.write_text(MemoryMergeTest.NEW + "\n团队约定 A\n", encoding="utf-8")
+            memory.write_text("# 项目记忆\n2026-01-01\n新版骨架\n团队约束\n", encoding="utf-8")
+            before = {path: path.read_bytes() for path in (target, main, memory)}
+            with mock.patch.object(scaffold_marker, "write_version", side_effect=OSError("injected version failure")):
+                with self.assertRaisesRegex(OSError, "injected version failure"):
+                    self._finalize(root)
+            self._assert_finalize_retry(root, target, before[target])
+            self.assertEqual({path: path.read_bytes() for path in before}, before)
+            ledger = L._uf_load(root)
+            self.assertEqual(ledger["template:main-memory"], L.sha256(main_tpl.read_bytes()))
+            self.assertEqual(ledger["merged:main-memory"],
+                             L.sha256(L.memory_managed_text(L.read_text(main)).encode()))
+            self.assertNotIn("pristine:main-memory", ledger)
+            for label in (L.MEMORY_TEMPLATES[0][1], "template:" + L.MEMORY_TEMPLATES[0][1]):
+                self.assertEqual(ledger[label], L.sha256(memory_tpl.read_bytes()))
+
+    def test_partial_marker_write_never_corrupts_project_config(self):
+        from unittest import mock
+        for write_number in (1, 2):
+            with self.subTest(write_number=write_number), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                config, target = self._prepare_finalize(root)
+                before, content = config.read_bytes(), target.read_bytes()
+                write = scaffold_marker._write
+                calls = []
+
+                def fail_partial(path, text):
+                    calls.append(path)
+                    if len(calls) == write_number:
+                        Path(path).write_bytes(b"scaffold:\n  version: ")
+                        raise OSError("injected partial marker write")
+                    return write(path, text)
+
+                with mock.patch.object(scaffold_marker, "_write", side_effect=fail_partial):
+                    with self.assertRaisesRegex(OSError, "injected partial marker write"):
+                        self._finalize(root)
+                self.assertEqual(config.read_bytes(), before)
+                self.assertTrue((root / L.REWRITE_QUEUE_FILE).exists())
+                self._assert_finalize_retry(root, target, content)
+
+    def test_partial_ledger_write_is_not_silently_finalized(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            config, target = self._prepare_finalize(root)
+            before, content = config.read_bytes(), target.read_bytes()
+            ledger = root / L.USER_FILLABLE_BASELINE
+            ledger_before = ledger.read_bytes()
+            write = L.write_text_lf
+
+            def fail_partial(path, text):
+                if Path(path).name == L.USER_FILLABLE_BASELINE:
+                    Path(path).write_bytes(b'{"partial":')
+                    raise OSError("injected partial ledger write")
+                return write(path, text)
+
+            with mock.patch.object(L, "write_text_lf", side_effect=fail_partial):
+                with self.assertRaisesRegex(OSError, "injected partial ledger write"):
+                    self._finalize(root)
+            self.assertEqual(ledger.read_bytes(), ledger_before)
+            self.assertEqual(config.read_bytes(), before)
+            self._assert_finalize_retry(root, target, content)
+
+    def _prepare_finalize_runtimes(self, root):
+        import runtime_layout as R
+        relative = "reference/子Agent必读.md"
+        targets = {}
+        for source, home in R.RUNTIME_HOME.items():
+            runtime = root / home
+            for name in L.RUNTIME_DIRS:
+                (runtime / name).mkdir(parents=True)
+            target = runtime / relative
+            target.write_text("# 团队自定义约定\n", encoding="utf-8")
+            template = runtime / "skills/aidp-code-engineer/assets/aidp" / relative
+            template.parent.mkdir(parents=True)
+            template.write_text("# 新版骨架\n", encoding="utf-8")
+            manifest = R.build_runtime_manifest(runtime, "V1.1.0", source, home)
+            manifest["user_files"] = [relative]
+            R._write_manifest(runtime, manifest)
+            L.enqueue(root, f"{home}/{relative}", template)
+            target.write_bytes(template.read_bytes() + target.read_bytes())
+            targets[target] = target.read_bytes()
+        return targets
+
+    def test_partial_manifest_write_preserves_all_published_metadata(self):
+        from unittest import mock
+        import runtime_layout as R
+        for home in (".claude", ".agents"):
+            with self.subTest(home=home), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                config, target = self._prepare_finalize(root)
+                targets = self._prepare_finalize_runtimes(root)
+                targets[target] = target.read_bytes()
+                paths = [config, root / L.USER_FILLABLE_BASELINE, root / L.REWRITE_QUEUE_FILE,
+                         *(root / h / R.RUNTIME_MANIFEST for h in (".claude", ".agents"))]
+                before = {path: path.read_bytes() for path in paths}
+                write = R._write_manifest
+
+                def fail_partial(runtime, manifest):
+                    if runtime.name == home:
+                        (runtime / R.RUNTIME_MANIFEST).write_bytes(b'{"partial":')
+                        raise OSError("injected partial manifest write")
+                    return write(runtime, manifest)
+
+                with mock.patch.object(R, "_write_manifest", side_effect=fail_partial):
+                    with self.assertRaisesRegex(OSError, "injected partial manifest write"):
+                        self._finalize(root)
+                self.assertEqual({path: path.read_bytes() for path in paths}, before)
+                self._assert_finalize_retry(root, target, targets[target])
+                for h in (".claude", ".agents"):
+                    R.validate_runtime(root / h, expected_home=h)
+                self.assertEqual({path: path.read_bytes() for path in targets}, targets)
+
+    def test_each_metadata_replace_failure_is_retryable(self):
+        from unittest import mock
+        import runtime_layout as R
+        for relative in (f".claude/{R.RUNTIME_MANIFEST}", f".agents/{R.RUNTIME_MANIFEST}",
+                         L.USER_FILLABLE_BASELINE, scaffold_marker.CONFIG_REL):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                config, target = self._prepare_finalize(root)
+                targets = self._prepare_finalize_runtimes(root)
+                targets[target] = target.read_bytes()
+                before = config.read_bytes()
+                queue = (root / L.REWRITE_QUEUE_FILE).read_bytes()
+                replace = os.replace
+
+                def fail_replace(src, dst):
+                    if Path(dst) == root / relative:
+                        raise OSError("injected metadata replace failure")
+                    return replace(src, dst)
+
+                with mock.patch.object(os, "replace", side_effect=fail_replace):
+                    with self.assertRaisesRegex(OSError, "injected metadata replace failure"):
+                        self._finalize(root)
+                self.assertEqual(config.read_bytes(), before)
+                self.assertEqual((root / L.REWRITE_QUEUE_FILE).read_bytes(), queue)
+                self._assert_finalize_retry(root, target, targets[target])
+                self.assertEqual({path: path.read_bytes() for path in targets}, targets)
+                for home in (".claude", ".agents"):
+                    R.validate_runtime(root / home, expected_home=home)
+
+    def test_queue_cleanup_failure_keeps_committed_version_retryable(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            config, target = self._prepare_finalize(root)
+            content = target.read_bytes()
+            queue = root / L.REWRITE_QUEUE_FILE
+            unlink = Path.unlink
+
+            def fail_queue(path, *args, **kwargs):
+                if path == queue:
+                    raise OSError("injected queue cleanup failure")
+                return unlink(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "unlink", fail_queue):
+                with self.assertRaisesRegex(OSError, "injected queue cleanup failure"):
+                    self._finalize(root)
+            self.assertEqual(scaffold_marker.read_version(root), "V1.1.0")
+            self.assertIsNone(scaffold_marker.read_pending(root))
+            self.assertTrue(queue.is_file())
+            self._assert_finalize_retry(root, target, content)
+
     def test_marker_self_check(self):
         self.assertEqual(H.run_script("scaffold_marker.py", "--self-check", check=False).returncode, 0)
 

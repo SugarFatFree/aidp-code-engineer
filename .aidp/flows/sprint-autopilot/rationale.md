@@ -491,7 +491,7 @@ Phase 2 是**准发布归档**语义（S2 版本，规划期的交互决策早�
 
 ### Phase 3.4 收尾门相关根因（对应 `phase-3-9.md`）
 
-- **`--stage` 分流（final vs skeleton）**——根因：收尾门若一律按 `final` 校，会在浏览器路径上**要求尚未产生的产物**（exec 交付台账 + 测试 SPA 都要等测试链路 Phase 3.7 才写）→ 时序死结、每 tick FAIL。故按 build 关闭方分流：静态-only 时 autopilot 自己就是关闭方、已在 step2 经 `emit-report` 写了交付台账 → `final`；浏览器路径下 autopilot 只产 exec 骨架 → `skeleton`，只校骨架 + 无 markdown + 终审 + 通知台账。autopilot 侧**永不产测试 SPA / test 交付**，测试产物统一归测试链路 Phase 3.7 的 `final` 门校。`--will-browser-test` 传**真实值**而非写死 0：gate 里受它门控的三项（3b 测试 SPA / 3b2 测试链路运行证据 / 3c 的 test 交付）都另有 `--stage final` 守卫，而 autopilot 在浏览器路径下恒 `skeleton`，故行为不变；传真实值只是不让参数与事实相悖，免得后来人据此以为 autopilot 从不做浏览器测试判定。
+- **`--stage` 分流（final vs skeleton）**——根因：收尾门若一律按 `final` 校，会在浏览器路径上**要求尚未产生的产物**（exec 交付台账 + 测试 SPA 都要等测试链路 Phase 3.7 才写）→ 时序死结、每 tick FAIL。故按 build 关闭方分流：静态-only 时 autopilot 自己就是关闭方、已在 step2 经 `emit-report` 写了交付台账 → `final`；浏览器路径下 autopilot 只产 exec 骨架 → `skeleton`，只校骨架 + 无 markdown + 已授权的终审 + 通知台账。autopilot 侧**永不产测试 SPA / test 交付**，测试产物统一归测试链路 Phase 3.7 的 `final` 门校。`--will-browser-test` 传**真实值**而非写死 0：gate 里受它门控的三项（3b 测试 SPA / 3b2 测试链路运行证据 / 3c 的 test 交付）都另有 `--stage final` 守卫，而 autopilot 在浏览器路径下恒 `skeleton`，故行为不变；传真实值只是不让参数与事实相悖，免得后来人据此以为 autopilot 从不做浏览器测试判定。
 - **`EXPECT_CARDS` 必须与各通知节点实际发送条件逐条同源**——根因：期望集里只要出现一个本轮"明确不发"的通知节点，台账就恒缺 → 收尾门每 tick FAIL → `dev_fail_streak` 3 次即冻结版本。历史事故：静态-only 路径下期望集既留 `#1d`（该路径不部署、不发）又加 `#3`，必缺。**注意 `#1b` 与 `#1` 不同**：`#1` 规划开始仅在真跑规划时发，`#1b` 规划完成由 `phase-3-3.md` step 3 **无条件**发（含"复用已有规划"），故 `#1b` 恒期望——曾被误写成与 `#1` 同条件，与发送侧相反。
 - **`--stage final` 的终审判据必须带 build 号**——根因：用 `version-output-audit*.md` glob 会被 `/version` 内部审计留下的 `-YYYY-MM-DD.md` 顶掉，使 autopilot 终审"没跑也能过"（`PLANNING_DONE=1` 跳过规划、上游文件早已在时尤其如此）。
 - **收尾门失败禁止裸 `exit 1`**——根因：`/loop` 会每 tick 重撞同一处，零 `#4`、零 streak、零冻结，无人值守下表现为静默空转。故结构性不可自愈（SPA 模板 / `emit-report.py` 缺失、终审子 Agent 每轮失败）归口「失败处置」：`dev_fail_streak` + `dev_fail_phase="3.4-ceremony-gate"`，未达阈记账让位本 tick（不逐次发通知，免得正常重试期每 10 分钟一张红色告警）、达阈按「冻结字段写入契约」冻结并发 `#4`。**瞬态漏写**（模板齐全、只是这一轮漏产）仍走"就地补建 + 复跑直到全 ✅"，不累 streak。
@@ -642,7 +642,7 @@ early-exit），冻结或被去重门跳过的空转 loop 心跳照样新鲜（5
   误跑一次收尾门（必 FAIL）并白烧熔断额度。故 `FIRST_SPRINT` 也不得留空。
 - **出口不得硬编码 `next="3.2-dev"`**——`test-only` 整片跳过 Phase 3.2 开发循环，硬编码会把它路由进
   一个对它不适用的 Phase → 又一个无人消费的游标。而 `test-only` 的 `next` 写 `3.3-audit` 而非
-  `3.4-finish`：跳过 version-auditor 终审会让收尾门每 tick FAIL、3 tick 冻结版本。
+  `3.4-finish`：3.3 统一核验真实 `docs-audit` 授权，未授权明确 `NOT_REQUESTED` 后进入3.4；已授权才必须审本 build。直接按 test-only 豁免会漏掉追加授权，无条件强制审计又会让合法测试请求因缺 req_scale/审计报告冻结。
 
 ### 测试链路缺失为何不能交给收尾门（根因分诊必须先于 ceremony 闸）
 

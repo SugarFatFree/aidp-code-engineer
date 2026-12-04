@@ -25,6 +25,8 @@ project:
   # 由 init / migrate / upgrade 向用户询问一次后写入（脚手架 --visibility），也可
   # `aidp_config.py set project.visibility internal|public`；读取走 `aidp_config.py visibility`。
   # 只影响凭据写法：自有系统标识（园区 ID / 地址 / 端口 / context-path 等）无论哪种性质都写基线环境真实值（约定 37.4-7）。
+  # 明确需要脱敏的展示值按 rules/code.md 40.6：真实头部 + 固定 **** + 真实尾部；禁整值隐藏、不显示、假数据。
+  # 短值/缺失态按该条处理，展示掩码不回写配置原值，也不改变 internal 凭据可提交策略。
   visibility: public
 
 development:

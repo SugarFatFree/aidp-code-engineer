@@ -76,7 +76,7 @@
    | **H1** | Phase 0（拉码 + 前置检查）完成 | 「0 拉码」「1 前置检查」→ ✅（本步已发生，骨架即标 ✅）|
    | **H2** | Phase 3.1.5 铸造 build + 本计划生成完成 | 「铸造 build + 写执行数据」→ actualStatus done |
    | **H3** | Phase 3.2 **每个 Sprint `close` 时** | 该 Sprint 行（含 `start→dev→test→bugfix→close` 子状态）→ ✅ + 实际耗时（**每关一个 Sprint 回写一次**，不攒到最后）|
-   | **H4** | Phase 3.3 终审（version-auditor）完成 | 「终审」→ ✅ |
+   | **H4** | Phase 3.3 终审授权判定后 | 已授权审计完成才标 done；未授权标 skip、output 写 `docs-audit: NOT_REQUESTED` |
    | **H5** | 部署动作完成（写 `last_deployed_at` 后）| 「部署」→ ✅ + 访问 URL |
    | **H6** | AI 自动化测试 | 由测试链路 `/sprint-aiauto-test` 回写：每轮刷「AI 测试」为 `🔶 进行中（第 N 轮）`、收敛后 `✅ 完成`（见其 Phase 3.7；细粒度每用例/每套件进度落 AI测试报告 SPA，不灌执行数据）|
    | **H7** | AI测试报告 + #F 完成 | 「生成 AI执行报告 / 测试报告」→ actualStatus done（由测试链路 Phase 3.7 回写）|
@@ -101,9 +101,8 @@ $BE --version "$V" set deployment_mode "${DEPLOY_MODE:-none}"
 $BE --version "$V" del prerelease_test_hold_streak || true
 # ★ 必须按 ENTRY_MODE 分流：test-only 整片跳过 Phase 3.2 开发循环（见 phase-3-5.md）；
 #   ⛔ 不得硬编码 next="3.2-dev"（理据见 rationale.md）。
-#   ⛔ test-only 的 next 是 **3.3-audit 而非 3.4-finish**：version-auditor 终审是
-#   「任何入口都不豁免」的强制仪式（命令主体 Phase 3 骨架表 + ceremony-gate 都无条件校
-#   `docs/audit/{V}/version-output-audit-{BUILD}.md`）。
+#   test-only 仍经 3.3-audit 统一核验 docs-audit 授权：未授权 NOT_REQUESTED 后进3.4，
+#   不派 auditor、不索要 req_scale；已授权则必须产本 build 精确终审文件。
 if [ "${ENTRY_MODE:-full}" = "test-only" ]; then
   NEXT_PHASE="3.3-audit"; NEXT_SPRINT="done"
 else

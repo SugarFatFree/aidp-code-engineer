@@ -2,27 +2,39 @@
 # -*- coding: utf-8 -*-
 """对象存储「自动建桶」静态采集(对应 code-verification-loop 维度 5「技术债与风险识别」的子检查)
 
-识别使用 MinIO / S3 / OSS 等对象存储客户端的类(文件),检查「首次写入前是否确保桶存在」。
+识别使用 MinIO / S3 / OSS 等对象存储客户端的类,采集「是否有确保桶存在的调用」证据。
 纯静态词法分析:不起服务、不发请求、不连对象存储。
 
 判据(严重度走 --json 的 level 字段,不占退出码):
   O1  有写入调用(putObject / put_object / PutObject / upload ...)而整个类里没有任何
       「桶是否存在 / 建桶」调用(bucketExists / makeBucket / head_bucket / ensureBucket ...)   -> WARN
-      项目配置 object_storage.auto_create_bucket=false 时降为 INFO。
+      有效策略 auto_create_bucket=false 时仅 O1 降为 INFO,O2~O4 始终独立 WARN。
   O2  出现建桶调用的类里还改桶策略 / ACL(setBucketPolicy / put_bucket_policy / public-read)   -> WARN
       (只建桶,不改桶策略,默认私有)
   O3  同一方法体内同时有读取与建桶、且无写入(读取路径不建桶)                                   -> WARN(弱判据)
   O4  建桶失败的 catch / except 里把 secret / accessKey / password 类变量写进日志               -> WARN
 
 判据局限(登记在案,不是放宽理由):
-  · 只看「类(文件)内是否出现建桶调用」。建桶封装在别的类 / 启动配置类 / 基础设施脚本里时会误报 O1,
-    跨类封装需人工核。
-  · 判不准是不是对象存储客户端时不报(只认 MinioClient / AmazonS3 / S3Client / OSSClient / boto3 s3 /
-    minio-go / aws-sdk s3 / ali-oss 等有明确特征的类型与导入);仅有读取调用不报。
-  · 词法层先剥注释与字符串字面量(注释 / 字符串里的 putObject 不算);正则字面量等罕见写法不处理。
+  · Java/Kotlin/C#/JS/TS 按命名类与嵌套类隔离,Python 按缩进类隔离,Go 按 receiver 类型归组;
+    有名/无名 Go receiver 同类型归组;无类区域作为 <module> 单独扫描。
+    跨类/模块证据不互抵,发现项 scope 标记作用域,行号保持原文。
+  · 只看类内是否出现真实调用形态,方法声明、方法引用、裸请求类型不抵扣 O1;
+    AWS SDK v3 只认 send(new ...Command(...)) 直接派发,不认仅构造未派发的 Command。
+    不证明可达性、执行先后、同一个桶/接收者、检查失败后的行为;未调用方法体中的实际 SDK 调用仍可计入。
+    建桶封装在别的类 / 启动配置类 / 基础设施脚本里时,跨类封装需人工核。
+  · 判不准是不是对象存储客户端时不报(只认明确 SDK 类型/导入/boto3 服务创建);
+    导入或模块客户端可为类提供生态识别背景,不解析每个变量的类型,同生态文件里通用 upload 可能误报。
+    仅有读取调用不报。跨文件 partial 类/Go receiver 不合并,匿名类、复杂泛型/参数内花括号、动态别名、
+    反射、计算属性调用与完整 JS 正则/嵌套插值语法不解析,不能把零发现读成已验证运行行为。
+  · 先剥注释与字符串;类型名在普通字符串内不参与识别,仅在实际导入/服务创建位置读取模块/服务名字面量。
 
-配置降级:扫描根目录下 application*.yml|yaml|properties、bootstrap*、.env*、config*.json|yml|yaml|toml、
+策略:--auto-create-bucket auto|true|false,默认 auto。调用方已解析 object_storage.auto_create_bucket 时
+  必须显式传 true/false;未指定才用 auto,不得自行另做一遍严重度降级。显式值优先且不读配置。
+  auto 扫描根目录下 application*.yml|yaml|properties、bootstrap*、.env*、config*.json|yml|yaml|toml、
   *.toml 里,键路径归一化(去掉 - _ . 并小写)后含 objectstorage 且以 autocreatebucket 结尾、值为 false/0/no/off。
+  沿用任一 false 即降级(不解析部署 profile/覆盖顺序);未发现 false 默认不降级。单文件模式不向上搜配置,
+  调用方需传实际策略。auto_create_bucket_source=cli/config/default 分别表示显式值/发现关闭配置/未发现关闭配置;
+  config_files 仅列实际生效的关闭配置文件,cli 时为空。
 
 扫描范围:.java .kt .go .py .ts .tsx .js .jsx .mjs .cjs .cs;测试目录 / 测试文件默认跳过
   (src/test、tests、__tests__、*_test.*、test_*.py、*.spec.*、*.test.*、*Test(s).java|kt|cs),--include-tests 打开。
@@ -34,12 +46,14 @@
   2 = 入参或环境错(路径不存在、不可读、全部候选文件都读不出来),stderr 打印原因
 
 用法:
-  python scan_object_storage_bucket.py <代码目录或文件> [--json] [--strict] [--include-tests]
+  python scan_object_storage_bucket.py <代码目录或文件> --auto-create-bucket auto [--json] [--strict] [--include-tests]
+  python scan_object_storage_bucket.py <代码目录或文件> --auto-create-bucket false --json
 
 JSON 输出:
-  {"scanned_files": N, "client_files": M, "findings": [{"rule","level","file","line","method","message","hint"}],
+  {"scanned_files": N, "client_files": M, "findings": [{"rule","level","file","line","scope","method","message","hint"}],
    "warn": n, "info": n, "read_errors": [{"file","error"}], "skipped": bool,
-   "auto_create_bucket_disabled": bool, "config_files": [...]}
+   "auto_create_bucket_disabled": bool, "auto_create_bucket_mode": "auto|true|false",
+   "auto_create_bucket_source": "cli|config|default", "config_files": [...]}
   skipped 仅在「没有任何对象存储客户端使用类且无读失败」时为 true,绝不与 findings 并存;
   read_errors 非空时结果是残缺样本,skipped 不会为 true。
 
@@ -79,7 +93,7 @@ HINT = ("在首次写入前确保桶存在:先 bucketExists(或 head_bucket)、�
         "进程内缓存「已确认」状态(同一进程只检查一次);只建桶,不改桶策略,默认私有;"
         "并发建桶失败后复查桶是否已存在,已存在则放行,复查仍不存在才抛出,并在日志提示"
         "「请检查账号是否有建桶权限」,日志不得输出密钥(secretKey / accessKey / password);"
-        "读取路径不建桶。若项目明确不需要自动建桶,在配置里设 object_storage.auto_create_bucket=false(本检查降为 INFO)。")
+        "读取路径不建桶。若项目明确不需要自动建桶,传 --auto-create-bucket false 或设 object_storage.auto_create_bucket=false(仅 O1 降为 INFO)。")
 
 
 # ───────────────────────── 词法:剥注释 / 字符串 ─────────────────────────
@@ -214,10 +228,7 @@ _WRITE_NAMES = (r"putObject|putObjectAsync|put_object|PutObject|PutObjectAsync|P
                 r"upload_fileobj|uploadFileObj|uploadStream|upload|Upload|putFile|put_file|appendObject|"
                 r"multipartUpload|putStream|putBuffer|uploadPart")
 WRITE_RE = re.compile(r"(?:\.|::)\s*(?:" + _WRITE_NAMES + r")\s*\(|"
-                      r"\bnew\s+(?:PutObjectRequest|PutObjectArgs|PutObjectCommand|PutObjectInput|"
-                      r"UploadObjectArgs|PutObjectOptions|Upload)\b|"
-                      r"\b(?:PutObjectArgs|UploadObjectArgs)\s*\.\s*builder|"
-                      r"\b(?:PutObjectOptions|PutObjectInput|PutObjectCommand|PutObjectRequest)\b")
+                      r"\.\s*send\s*\(\s*new\s+PutObjectCommand\s*\(")
 ALIOSS_PUT_RE = re.compile(r"\.\s*put\s*\(")
 
 _ENSURE_PREFIX = r"(?:ensure|create|init|initialize|make|prepare|check|verify|setup|assert)"
@@ -225,7 +236,7 @@ CREATE_RE = re.compile(
     r"\b(?:makeBucket|MakeBucket|make_bucket|createBucket|CreateBucket|create_bucket|putBucket|put_bucket|"
     r"CreateBucketCommand|CreateBucketRequest|MakeBucketArgs|MakeBucketOptions|"
     r"[A-Za-z_]*" + _ENSURE_PREFIX + r"[A-Za-z]*Bucket[A-Za-z_]*|"
-    r"[A-Za-z_]*" + _ENSURE_PREFIX + r"_\w*bucket\w*)\b")
+    r"[A-Za-z_]*" + _ENSURE_PREFIX + r"_\w*bucket\w*)\b", re.I)
 CHECK_RE = re.compile(
     r"\b(?:bucketExists|BucketExists|bucket_exists|doesBucketExist\w*|DoesBucketExist\w*|headBucket|HeadBucket|"
     r"head_bucket|HeadBucketCommand|HeadBucketRequest|BucketExistsArgs|getBucketInfo|getBucketStat|"
@@ -253,21 +264,78 @@ NAME_CALL_RE = re.compile(r"(?<![@\w])(\w+)\s*\(")
 
 
 def is_ensure_ident(m: "re.Match[str]") -> bool:
-    return not m.group(0).endswith(NOT_AN_ENSURE_SUFFIX)
+    # CREATE_RE 大小写不敏感;排除桶名/策略/配置辅助函数也须同口径(含 snake_case)。
+    return not m.group(0).lower().endswith(tuple(s.lower() for s in NOT_AN_ENSURE_SUFFIX))
+
+
+def is_call(code: str, m: "re.Match[str]") -> bool:
+    """窄口词法调用识别:声明、方法引用、裸请求类型均不是调用;不证明可达性。"""
+    tail = re.match(r"\s*\(", code[m.end():])
+    if not tail:
+        return False
+    before = code[:m.start()]
+    if m.group(0).endswith(("Command", "Request", "Args", "Options")):
+        # AWS SDK v3 的真实派发,单独构造请求对象不抵扣 O1。
+        return m.group(0).endswith("Command") and bool(re.search(r"\.\s*send\s*\(\s*new\s*$", before))
+    if re.search(r"\b(?:def|fun|function|new)\s*$", before):
+        return False
+    op = m.end() + tail.end() - 1
+    depth, end = 1, op + 1
+    while end < len(code) and depth:
+        depth += (code[end] == "(") - (code[end] == ")")
+        end += 1
+    after = code[end:]
+    # Java/C#/JS 方法体、TS 返回类型、Kotlin 表达式体、Java throws。
+    if re.match(r"\s*(?:(?:throws\s+[^;{]+|:\s*[^;{=\n]+)\s*)?(?:\{|=>)", after):
+        return False
+    start = max(before.rfind(";"), before.rfind("{"), before.rfind("}"), before.rfind("\n")) + 1
+    prefix = before[start:].strip()
+    if re.search(r"\b(?:def|fun|func|function)\b", prefix):
+        return False
+    if re.search(r"\.\s*$", before):
+        return True
+    if re.match(r"\s*:", after) and not re.match(r"(?:if|elif|while)\b", prefix):
+        return False  # TypeScript 接口签名;Python 条件中的调用不是声明。
+    # Java 注解是声明修饰符;不剥它会让 abstract 声明逃过返回类型判定。
+    prefix = re.sub(r"@\w+(?:\.\w+)*(?:\s*\([^()]*\))?\s*", "", prefix)
+    # 无方法体的接口/abstract 声明:返回类型 + 方法名。return await 等调用保留。
+    if re.fullmatch(r"(?:[\w<>\[\],?.]+\s+)*[\w<>\[\],?.]+", prefix) \
+            and not re.fullmatch(r"(?:return|await|yield|throw)(?:\s+await)?", prefix):
+        return False
+    return True
 
 
 def find_idents(rx: "re.Pattern[str]", text: str) -> List["re.Match[str]"]:
-    return [m for m in rx.finditer(text) if is_ensure_ident(m)]
+    return [m for m in rx.finditer(text) if is_ensure_ident(m) and is_call(text, m)]
 
 
-def detect_ecosystems(nocomment: str) -> Set[str]:
+def import_evidence(nocomment: str, code: str) -> str:
+    """只在真实 import/from/require 位置恢复模块路径字面量,不恢复任意字符串。"""
+    parts = []
+    for m in re.finditer(r"\b(?:from\s+|require\s*\(\s*|import\s*\(\s*|import\s+(?:(?:\w+|\.)\s+)?)"
+                         r"['\"][^'\"\n]+['\"]", nocomment):
+        token = re.match(r"\w+", m.group(0)).group(0)
+        if code[m.start():m.start() + len(token)] == token:
+            parts.append(m.group(0))
+    # Go 的分组 import 只恢复其中的路径;括号必须在实际代码里。
+    for m in re.finditer(r"\bimport\s*\([^)]*\)", code):
+        parts.append(nocomment[m.start():m.end()])
+    return "\n".join(parts)
+
+
+def detect_ecosystems(nocomment: str, code: str) -> Set[str]:
+    evidence = code + "\n" + import_evidence(nocomment, code)
     eco: Set[str] = set()
     for name, rx in CLIENT_SPECS:
-        if rx.search(nocomment):
-            if name == "aws" and rx is CLIENT_SPECS[2][1] and not BOTO_RE.search(nocomment):
-                continue  # client('s3') 单独出现不够,须有 boto3 导入(避免别的库的同名 client())
+        if rx is CLIENT_SPECS[2][1]:
+            # boto3 的服务名是参数字面量,但 client/resource 本身必须是可执行代码。
+            if BOTO_RE.search(code) and any(
+                    code[m.start():m.start() + 6] in ("client", "resour")
+                    for m in rx.finditer(nocomment)):
+                eco.add(name)
+        elif rx.search(evidence):
             eco.add(name)
-    if ALIOSS_JS_RE.search(nocomment):
+    if ALIOSS_JS_RE.search(evidence):
         eco.add("alioss_js")
     return eco
 
@@ -405,11 +473,77 @@ def catch_bodies(code: str, lang: str) -> List[Tuple[int, int, int, int]]:
     return out
 
 
+def scope_views(nocomment: str, code: str, lang: str) -> List[Tuple[str, str, str]]:
+    """同文件命名类隔离,嵌套类属于最内层;Go 方法按 receiver 类型归组。
+
+    返回保留原始长度/行号的视图。无类区域为 <module>,不把其建桶调用授予类。
+    不做类型解析、跨文件合并、匿名类或完整跨语言语法分析。
+    """
+    spans: List[Tuple[str, int, int]] = []
+    if lang == "py":
+        lines = code.splitlines(True)
+        offsets, pos = [], 0
+        for line in lines:
+            offsets.append(pos)
+            pos += len(line)
+        for i, line in enumerate(lines):
+            m = re.match(r"^(\s*)class\s+(\w+)\b", line)
+            if not m:
+                continue
+            indent = len(m.group(1))
+            j = i + 1
+            while j < len(lines):
+                if lines[j].strip() and len(lines[j]) - len(lines[j].lstrip()) <= indent:
+                    break
+                j += 1
+            spans.append((m.group(2), offsets[i], offsets[j] if j < len(lines) else len(code)))
+    elif lang == "go":
+        for m in re.finditer(r"\bfunc\s*\(\s*(?:\w+\s+)?\*?\s*(\w+)(?:\[[^]]+\])?\s*\)\s*\w+\s*\(", code):
+            op = code.find("{", m.end())
+            if op >= 0:
+                spans.append((m.group(1), m.start(), match_brace(code, op) + 1))
+    else:
+        for m in re.finditer(r"\b(?:class|interface|enum|struct|object|record)\s+(\w+)\b[^;{}]*\{", code):
+            spans.append((m.group(1), m.start(), match_brace(code, m.end() - 1) + 1))
+
+    # 外层先写、内层覆盖,故父类不能使用子类的建桶证据。
+    owners = [0] * len(code)
+    labels = ["<module>"]
+    go_ids: Dict[str, int] = {}
+    for name, a, b in sorted(spans, key=lambda item: (item[1], -item[2])):
+        if lang == "go" and name in go_ids:
+            owner = go_ids[name]
+        else:
+            labels.append(name)
+            owner = len(labels) - 1
+            go_ids[name] = owner
+        owners[a:b] = [owner] * (b - a)
+    return [(name,
+             "".join(ch if owners[i] == owner or ch == "\n" else " " for i, ch in enumerate(nocomment)),
+             "".join(ch if owners[i] == owner or ch == "\n" else " " for i, ch in enumerate(code)))
+            for owner, name in enumerate(labels)]
+
+
 def analyze_file(rel: str, text: str, lang: str, disabled: bool) -> Tuple[bool, List[Dict]]:
     nocomment, code = lex(text, lang)
-    eco = detect_ecosystems(nocomment)
-    if not eco:
-        return False, []
+    views = scope_views(nocomment, code, lang)
+    module_eco = detect_ecosystems(views[0][1], views[0][2])
+    findings: List[Dict] = []
+    is_client = False
+    for scope, nc, cd in views:
+        eco = module_eco | detect_ecosystems(nc, cd)
+        if not eco:
+            continue
+        is_client = True
+        for finding in analyze_scope(rel, nc, cd, lang, disabled, eco):
+            finding["scope"] = scope
+            findings.append(finding)
+    findings.sort(key=lambda f: (f["line"], f["rule"]))
+    return is_client, findings
+
+
+def analyze_scope(rel: str, nocomment: str, code: str, lang: str,
+                  disabled: bool, eco: Set[str]) -> List[Dict]:
     findings: List[Dict] = []
 
     writes = list(WRITE_RE.finditer(code))
@@ -426,9 +560,9 @@ def analyze_file(rel: str, text: str, lang: str, disabled: bool) -> Tuple[bool, 
             "rule": "O1", "level": "INFO" if (disabled and DOWNGRADE_ON_CONFIG) else "WARN",
             "file": rel, "line": line_of(code, w.start()), "method": "",
             "message": "使用对象存储客户端写入对象(%s),但整个类里没有「桶是否存在 / 建桶」调用(bucketExists / "
-                       "makeBucket / head_bucket / ensureBucket 等):桶不存在时首次写入将失败%s"
+                       "makeBucket / head_bucket / ensureBucket 等):存在首次写入失败风险,跨类封装需人工核%s"
                        % (w.group(0).strip(" .(:").strip() or "写入调用",
-                          "(项目配置 object_storage.auto_create_bucket=false,降为 INFO)" if disabled else ""),
+                          "(有效策略 auto_create_bucket=false,仅 O1 降为 INFO)" if disabled else ""),
             "hint": HINT,
         })
 
@@ -474,7 +608,7 @@ def analyze_file(rel: str, text: str, lang: str, disabled: bool) -> Tuple[bool, 
                     "message": "建桶失败的异常处理里把 %s 写进日志:日志不得输出密钥(secretKey / accessKey / password),"
                                "只提示「请检查账号是否有建桶权限」" % sm.group(0), "hint": HINT,
                 })
-    return True, findings
+    return findings
 
 
 # ───────────────────────── 配置降级 ─────────────────────────
@@ -606,6 +740,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--json", action="store_true", help="JSON 输出")
     ap.add_argument("--strict", action="store_true", help="存在 WARN 时返回 1(INFO 不计)")
     ap.add_argument("--include-tests", action="store_true", help="同时扫描测试目录 / 测试文件")
+    ap.add_argument("--auto-create-bucket", choices=("auto", "true", "false"), default="auto",
+                    help="auto 自动发现配置(默认);true/false 显式策略优先,仅影响 O1 严重度")
     args = ap.parse_args(argv)
 
     root: Path = args.path
@@ -619,13 +755,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     sources, configs, walk_errors = collect(root, args.include_tests)
     read_errors: List[Dict] = list(walk_errors)
 
-    disabled = False
+    disabled = args.auto_create_bucket == "false"
+    policy_source = "default" if args.auto_create_bucket == "auto" else "cli"
     config_files: List[str] = []
-    if root.is_dir():
+    if args.auto_create_bucket == "auto" and root.is_dir():
         for p, rel in configs:
             try:
                 if config_disables(p, read_text(p)):
                     disabled = True
+                    policy_source = "config"
                     config_files.append(rel)
             except OSError as e:
                 read_errors.append({"file": rel, "error": str(e)})
@@ -659,10 +797,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         "warn": warn, "info": info, "read_errors": read_errors,
         "skipped": client_files == 0 and not read_errors,
         "auto_create_bucket_disabled": disabled, "config_files": config_files,
+        "auto_create_bucket_source": policy_source,
+        "auto_create_bucket_mode": args.auto_create_bucket,
     }
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
+        print("自动建桶策略: mode=%s, disabled=%s, source=%s" %
+              (args.auto_create_bucket, str(disabled).lower(), policy_source))
         if result["skipped"]:
             print("未发现对象存储客户端使用,跳过(skipped,不等于通过)。")
         for f in findings:
@@ -671,7 +813,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("修复提示: " + HINT)
         for e in read_errors:
             print("读取失败(结果为残缺样本): %s %s" % (e["file"], e["error"]), file=sys.stderr)
-        print("共扫描 %d 个文件,对象存储使用类 %d 个,WARN %d / INFO %d" % (ok_reads, client_files, warn, info))
+        print("共扫描 %d 个文件,对象存储使用文件 %d 个,WARN %d / INFO %d" % (ok_reads, client_files, warn, info))
     return 1 if (args.strict and warn) else 0
 
 

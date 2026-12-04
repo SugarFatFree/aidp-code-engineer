@@ -331,7 +331,7 @@ digraph verification_loop {
 #### 维度 9: 客户端应用 MCP 业务能力实现合规（**条件启用**·WebMCP 为 Web 专项）
 
 - **入参门控**：仅调用方显式 `client_mcp.enabled: true` 或旧 Web `webmcp_enabled: true`（`client_mcp` 默认关闭；旧别名 `webmcp.enabled` 同义）时启用；均未启用 → 整维度不告警、**报告不留行**；声明冲突须报错。⛔ **严禁自行探测**——不 grep PRD/代码，也不据 Chrome/Appium **测试驱动** MCP 推断应用已提供业务工具。
-- **通用静态半场（已声明端均查）**：必读 [`references/flow-client-mcp.md`](./references/flow-client-mcp.md)；9.4 写操作未绕开业务既有通道 / 9.5 敏感字段不经工具通道外泄（含脱敏片段）/ 9.6 可调用对象白名单 = 🔴 Critical，端无关。
+- **通用静态半场（已声明端均查）**：必读 [`references/flow-client-mcp.md`](./references/flow-client-mcp.md)；9.4 写操作未绕开业务既有通道 / 9.5 敏感字段不经工具通道外泄（原本未授权返回的字段含脱敏片段也不给；已允许展示且要求脱敏的字段保留真实头****尾、不得整值隐藏、不得因局部脱敏放宽权限）/ 9.6 可调用对象白名单 = 🔴 Critical，端无关。
 - **Web 专项（仅 Web+WebMCP）**：9.1 单一适配层（入口标识符命中文件数 == 1，注释也算）/ 9.2 无「先登记后撤销」、出现 `unregisterTool` 即 Critical = 🔴；9.3 错误契约无死文案 = 🟡。机器门 `python3 <SKILL_DIR>/scripts/check_webmcp_adapter.py <前端源码目录> --entry-symbols <符号...> --json`（未传 `--entry-symbols` 即 exit 2，⛔ 不猜默认值；判据全文见 [`references/flow-webmcp.md`](./references/flow-webmcp.md)）。**脚本全绿 ≠ 维度 9 通过**。
 - 门控表、检查表、命令块、概念前提 → [`references/flow-dims-delegated.md`](./references/flow-dims-delegated.md)「维度 9」。
 
@@ -351,7 +351,7 @@ digraph verification_loop {
 
 - **双重门控**：脚本 `python3 {{AIDP_HOME}}/scripts/check_upstream_call_log.py --json` 未下发 → 标「未核验（工具缺失）」**仍留行**；非 JVM 栈（`outbound_files: 0`）→ 标「不适用」**仍留行**；`exit 2` 不是维度违规。⛔ 不得另写一份 C1–I3 实现，⛔ 不复述脚本内部口径（以 `--json` 实际输出为准）。
 - **全程静态**：查代码里的日志语句，⛔ 不是把服务跑起来看日志。C1 出站零日志 / C2 成功路径不可见 = 🔴；I1/I2/I3 = 🟡。**「成功路径必须可见」是核心，别弱化成「有日志就行」。**
-- 语义半场三条均 🔴：12.1 脱敏覆盖嵌套结构（发生在序列化环节）/ 12.2 二进制只打元信息 / 12.3 拦截器覆盖全部出站客户端（差集逐个点名，抵扣以 `waived` 为准）。上游「上游调用日志与脱敏声明表」有则强制消费，无表报 🟡 Important。
+- 语义半场三条均 🔴：12.1 脱敏覆盖嵌套结构且保留字段（发生在序列化环节，输出为真实头****尾，⛔ `@JsonIgnore` 删字段/整值隐藏不算合规，须核实际输出）/ 12.2 二进制只打元信息 / 12.3 拦截器覆盖全部出站客户端（差集逐个点名，抵扣以 `waived` 为准）。上游「上游调用日志与脱敏声明表」有则强制消费，无表报 🟡 Important。
 - 详情 → [`references/flow-dims-delegated.md`](./references/flow-dims-delegated.md)「维度 12」。
 
 #### 维度 13: 实现偏离设计（委派外部脚本·设计锚点落点）

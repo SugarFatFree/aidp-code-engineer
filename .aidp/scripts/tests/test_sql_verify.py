@@ -95,6 +95,30 @@ class SensitiveMaskTest(unittest.TestCase):
         self.assertEqual(mask("abc****xyz"), "abc****xyz")
         self.assertEqual(mask("ordinary status=ok"), "ordinary status=ok")
 
+    def test_preview_shaped_real_secret_is_not_skipped_by_shape(self):
+        # 真实值恰与预览同形时，按形态跳过等于把明文放行（约定 40.6）。
+        mask = sql_verify.make_masker({"password": "ab****d"})
+        self.assertEqual(mask("failed ab****d"), "failed a****d")
+        self.assertEqual(mask('password="ab****d"'), 'password="a****d"')
+        self.assertEqual(mask("https://u:ab****d@host/db"), "https://u:a****d@host/db")
+        # 已脱敏的 11 位手机号保持幂等，不被二次侵蚀。
+        phone = sql_verify.make_masker({"phone": "12345674567"})
+        self.assertEqual(phone("123****4567"), "123****4567")
+        # 嵌套对象的敏感字段走同一来源优先规则，非敏感字段原样保留。
+        nested = json.loads(mask(json.dumps({"password": "ab****d", "status": "ready", "data": [1, 2]})))
+        self.assertEqual(nested, {"password": "a****d", "status": "ready", "data": [1, 2]})
+
+    def test_shape_only_preview_is_not_treated_as_already_masked(self):
+        # 无来源标记时，非规范形态的“形似预览”按真值硬遮；规范形态（3+3/3+4/1+1）幂等放行。
+        mask = sql_verify.make_masker({})
+        self.assertEqual(mask('password=ab****d mode=read'), 'password=a****d mode=read')
+        self.assertEqual(mask('{"password": "ab****d", "status": "ready"}'),
+                         '{"password": "a****d", "status": "ready"}')
+        # 已正确脱敏的规范值不二次侵蚀。
+        for value in ('abc****fgh', 'a****b'):
+            self.assertEqual(mask(f"token={value}"), f"token={value}")
+        self.assertEqual(mask('phone=138****5678'), 'phone=138****5678')
+
     def test_url_userinfo_query_and_nested_redirect_are_masked_separately(self):
         mask = sql_verify.make_masker({})
         url = ("jdbc://user:S3cretPw@host/db?token=abcdefghij&password=xy&mode=read"

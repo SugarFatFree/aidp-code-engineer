@@ -62,7 +62,9 @@ HTTP_WRITE = (
 )
 HARDCODED_SECRET_RE = re.compile(
     r"(?i)\b(?:password|passwd|pwd|secret|token)\w*\s*[=:]\s*['\"](?![^'\"]*\$\{)(?!\s*['\"])[^'\"\s]{6,}['\"]")
-MASK_RE = re.compile(r"(?i)\b(?:mask|redact|sanitiz|obfuscat)\w*|\*\*\*")
+MASK_RE = re.compile(
+    r"(?i)\b(?:mask|redact|sanitiz|obfuscat)\w*|\*\*\*"
+    r"|sensitive_mask|make_masker")
 READ_RE = re.compile(r"(?i)\bSELECT\b[^;\n]*\bFROM\b|['\"]GET['\"]|\.get\(|\bcurl\b(?![^\n]*-X)|\bGET\s+/|HttpGet\b|fetch\(")
 COMMENT_PREFIX = ("#", "//", "--", "*", "/*")
 
@@ -141,7 +143,8 @@ def run(root=".", directory=DEFAULT_DIR, paths=()):
     if files and not reads:
         warnings.append({"file": directory, "line": 0, "kind": "未发现任何 SELECT / GET 读取语句：采集器似乎没有采集动作", "text": ""})
     if files and not masks:
-        warnings.append({"file": directory, "line": 0, "kind": "未见输出打码痕迹（mask / redact / ***）：规约要求报告与日志自动打码",
+        warnings.append({"file": directory, "line": 0,
+                         "kind": "未见输出打码痕迹（sensitive_mask / make_masker 调用，或 mask/redact/*** 存在性信号）：规约要求报告与日志自动打码；存在性信号不等于已按真实头尾脱敏，正确性另由验证阶段核",
                          "text": ""})
     if not files:
         warnings.append({"file": directory, "line": 0, "kind": "目录下没有可扫描的采集器源码", "text": ""})

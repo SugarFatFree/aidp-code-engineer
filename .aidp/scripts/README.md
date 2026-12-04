@@ -109,7 +109,7 @@
 
 ## sensitive_mask.py — 明确敏感值的统一展示
 
-库模块，无独立 CLI；`sql_verify.py` 的 `make_masker` 与 `check_collector_readonly.py` 的证据输出共用。`mask_value` 处理已确认敏感的单值，`mask_text` / `mask_data` 逐值处理 URL、认证头、连接串和嵌套字段；不改配置原值。默认普通值 ≥8 字符为 3+3、11 位 phone/mobile 为 3+4、其他非空值为 1+1，中段固定 `****`；1～2 字符没有可隐藏中段，格式不是有效保密承诺。None/空原样、已脱敏值幂等；完整契约与适用范围见 `{{AIDP_HOME}}/rules/code.md` 40.6。
+库模块，无独立 CLI；`sql_verify.py` 的 `make_masker` 与 `check_collector_readonly.py` 的证据输出共用。`mask_value` 处理已确认敏感的单值，`mask_text` / `mask_data` 逐值处理 URL、认证头、连接串和嵌套字段；不改配置原值。默认普通值 ≥8 字符为 3+3、11 位 phone/mobile 为 3+4、其他非空值为 1+1，中段固定 `****`；1～2 字符没有可隐藏中段，格式不是有效保密承诺。None/空原样；幂等只认来源：`make_masker` 登记的已知真值即便形似预览也强制遮，无来源时仅规范头尾形态（3+3 / 3+4 / 1+1）按形态放行，非规范“形似预览”按真值再遮。完整契约与适用范围见 `{{AIDP_HOME}}/rules/code.md` 40.6。
 
 ## vcs.py — Git 能力检测与非 Git 降级
 

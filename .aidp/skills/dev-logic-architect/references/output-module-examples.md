@@ -1952,13 +1952,13 @@ stateDiagram-v2
 ```markdown
 | 上游中文名 | 完整 URL(含环境变量占位) | 请求段必打字段 | 响应段必打字段 | 脱敏字段清单 | 二进制/大对象降级说明 |
 | :- | :- | :- | :- | :- | :- |
-| 阿里云短信 | `https://${ALIYUN_SMS_HOST}/?Action=SendSms&PhoneNumbers={mobile}` | traceId、method、完整 URL(含 query)、入参 JSON | status、上游业务 Code、出参 JSON、耗时 ms | PhoneNumbers、AccessKeySecret、验证码 | 无(本调用无二进制) |
-| 支付宝退款 | `https://${ALIPAY_GATEWAY}/gateway.do?method=alipay.trade.refund` | traceId、method、完整 URL(含 query)、out_trade_no、退款金额 | status、上游业务 code(`sub_code`)、out_request_no、耗时 ms | app_private_key、sign、买家账号 | 无(本调用无二进制;响应体超 2KB 截断并标注原始长度) |
+| 阿里云短信 | `https://${ALIYUN_SMS_HOST}/?Action=SendSms&PhoneNumbers={mobile}` | traceId、method、完整 URL(含 query)、入参 JSON | status、上游业务 Code、出参 JSON、耗时 ms | PhoneNumbers(`MaskUtil.phone`,3+4)、AccessKeySecret(`MaskUtil.secret`,1+1)、验证码(`MaskUtil.code`,1+1) | 无(本调用无二进制) |
+| 支付宝退款 | `https://${ALIPAY_GATEWAY}/gateway.do?method=alipay.trade.refund` | traceId、method、完整 URL(含 query)、out_trade_no、退款金额 | status、上游业务 code(`sub_code`)、out_request_no、耗时 ms | app_private_key(`MaskUtil.secret`,1+1)、sign(`MaskUtil.secret`,1+1)、买家账号(`MaskUtil.account`,3+3) | 无(本调用无二进制;响应体超 2KB 截断并标注原始长度) |
 ```
 
 > **成功路径必须 INFO**(整节声明一次即可):请求行与响应行**成功时同样打**,并用同一 traceId/调用序号配对。
 > ⛔ 只在失败时打日志 = 「只有出事才出声」——既定位不了"对方成功返回了但内容不对",也拿不到耗时基线。
-> **「脱敏字段清单」允许写「无」但不允许留空**——留空无法区分"确认过没有敏感字段"与"根本没考虑"。
+> **「脱敏字段清单」允许写「无」但不允许留空**——留空无法区分"确认过没有敏感字段"与"根本没考虑";清单须逐项写清**实际字段 + 脱敏 helper + 默认头尾策略**,脱敏一律**保留真实头尾**(如 `138****5678`),⛔ 不得整值隐藏(`REDACTED`/纯星号)、⛔ 不得删字段(`@JsonIgnore`)、⛔ 不得造假数据(统一契约见 `core-principles.md` 核心原则 27)。
 > **「上游中文名」必须是中文业务服务名**,不得写 `demo-ops-service` 这类内部代号(与 B.2 错误契约表同一口径)。
 > 硬门:`python3 <SKILL_DIR>/scripts/check_upstream_call_log_spec.py <设计目录> --json`(**传目录**)。
 

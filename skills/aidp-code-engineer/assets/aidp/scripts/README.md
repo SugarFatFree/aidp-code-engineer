@@ -974,8 +974,8 @@ M2 从未执行且无任何告警**（不报错、不重试、结论是"成功"�
 ## check_design_anchor.py — 实现偏离设计门
 
 实现偏离设计门：详细设计点名过的字段/常量到源码里找落点，抓「换了数据来源却编译过、
-界面完整、不报错」那类偏离。Important 级。接线 = `/sprint-close` Step 2.5.1 +
-`code-verification-loop` 维度 13（**比维度 10/12 多一个必填 `--version`**）。
+界面完整、不报错」那类偏离。Important 级。接线 = `/sprint-close` Step 2.5（设计锚点复核条）+
+`code-verification-loop` 维度 13（**比维度 10/12 多一个必填 `--version`，任何调用模式都要给**）。
 用法：`python3 {{AIDP_HOME}}/scripts/check_design_anchor.py --version V0.14.0 [--root .] [--code code] [--design <额外设计目录>] [--json] [--paths <文件...>] [--changed-only]`。
 范围模式（CVL 范围模式调用）：`--paths` 给文件清单、`--changed-only` 取 git 改动文件（工作区+暂存+未跟踪，可并用）；范围只裁剪被核验的锚点（出处在范围内设计 `.md` 的才核验，范围外同类违规不报），落点语料仍是完整源码目录 + 范围内源码文件；范围内无设计文档 → 明确 SKIP；仍要求 `--version`。
 退出码：`0`=全部锚点可定位（或无设计/无代码/范围内无设计 → N/A 跳过）/ `1`=有找不到落点的锚点（Important），或路径不可读（fail-closed）/ `2`=用法错（缺 `--version`、`--paths` 文件不存在、`--changed-only` 无 git → unsupported）。

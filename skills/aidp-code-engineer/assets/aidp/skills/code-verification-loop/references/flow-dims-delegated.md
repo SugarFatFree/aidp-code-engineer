@@ -236,7 +236,9 @@ python3 {{AIDP_HOME}}/scripts/check_design_anchor.py --version <版本号> --pat
 python3 {{AIDP_HOME}}/scripts/check_design_anchor.py --version <版本号> --changed-only --json
 ```
 
-两者都没有 → `未核验（scope-unsupported）`，⛔ 不得回退成整版本扫描；任务 / Sprint 级调用不强制「验收版本号」，脚本仍要求 `--version` 而调用方没传时记 `未核验（缺 --version 值）`。以脚本 `--help` 实际输出为准，本节只给选用规则。
+两者都没有 → `未核验（scope-unsupported）`，⛔ 不得回退成整版本扫描。**`--version` 与 `--paths` / `--changed-only` 同时必需、不是二选一**（实测：`--paths a.py` 不传 `--version` → exit 2；`--version V0.x --paths a.py` → 正常核验）：范围模式（含任务 / Sprint 级调用）照样要传 `--version <值>`，脚本除 `--self-check` 外任何调用缺它都按 argparse 用法错落 `exit 2`；缺值一律记「未核验（缺 `--version` 值）」并留行。以脚本 `--help` 实际输出为准，本节只给选用规则。
+
+**`exit 0` 不等于核验通过**：脚本在「范围内没有任何设计文档、可核验锚点为 0」时输出 `applicable: false` + `ok: true` + exit 0——那是**没有可核验对象**，按「未核验（范围内无设计文档）」登记并留行，⛔ 不得记 `Pass`。
 
 > ⚠️ **本维度比维度 10 / 维度 12 多一个必填参数 `--version`，且它是「带值」参数、不是查版本号的开关。**
 > `check_ui_fidelity.py`（维度 10）与 `check_upstream_call_log.py`（维度 12）都只需 `--json`，
@@ -244,7 +246,7 @@ python3 {{AIDP_HOME}}/scripts/check_design_anchor.py --version <版本号> --cha
 > 这类**用法错**按退出码约定（0/1/2）落在 `exit 2`（「入参/环境错」，**不是**维度违规）——调用方据此
 > 「修正参数后重跑」，于是这一档在报告里既不算过也不算不过，实际是**静默没跑**。
 > **`--version` 的值由调用方脚手架契约传入**（当前验收的版本号，如 `V0.14.0`），⛔ 不得由本 SKILL 自拟或省略；
-> 版本级调用取不到版本号时按「未核验（缺 `--version` 值）」标注留行（任务/Sprint 级不强制传版本号，见 SKILL「范围模式」），**不得**用一个猜的版本号把脚本跑绿。
+> **任何调用模式**（版本级 / 范围模式 / 任务·Sprint 级）取不到版本号时，按「未核验（缺 `--version` 值）」标注留行，⛔ 不得落成 `exit 2` 的入参错后静默跳过；**不得**用一个猜的版本号把脚本跑绿。
 >
 > ⚠️ **参数形态以下发到被测项目的那份脚本 `--help` 为准，本节只给「必须带 `--version <值>`」这条结论。**
 > 脚本不在本 SKILL 内（随脚手架下发到被测项目侧），本 SKILL **没有任何机制能发现这里的参数描述过期**——与维度 12 的同款注记是同一条纪律，

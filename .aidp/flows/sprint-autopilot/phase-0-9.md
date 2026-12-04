@@ -21,7 +21,7 @@ python3 {{AIDP_HOME}}/scripts/check_env_archive.py --version "$TARGET_VERSION"  
 
 - **反向对账 exit 1**（正文已写环境 / 账号、权威文件里没有）→ 按约定 38 补录进 `01_测试环境与账号.md`（prod / UAT 存凭据文件）后复跑，不弹窗问人；地址或账号来源不明、判不准环境的，无人值守下留 WARN 进 0.7（细则 38.9）。
 
-- **`no-casebook`（exit 0）** → 用例册由 `/version` Step 2.4.3.5 才生成，**不是缺陷**：放行，由 **Phase 3.1.5 补账**（`phase-3-4.md`）。
+- **`no-casebook`（exit 0）** → 用例册由 `/version` Step 2.4.3.5 才生成，**不是缺陷**：放行，由 **Phase 3.1bis 补账**（`phase-3-3.md`；`full` 模式下这是唯一有效补账落点，3.1.5 不补）。
 - **`reconciled`（exit 0）** → 通过，进 0.7。
 - **`gaps`（exit 1）** → 分流（与 0.6 同构）：**交互式** 属「Phase 0 必问白名单」，现在一次性 `AskUserQuestion` 问清全部缺口 → 写回 `docs/testing/{V}/研发自测/01_测试环境与账号.md`（约定 38 机器消费权威）+ 同步 `01_研发自测方案.md` §3 → commit → 复跑本门；**`/loop` 无人值守** 不弹窗，留占位 + WARN + 里程碑通知提一句，进 0.7。
 - ⛔⛔ **本门跑过之后「缺前置数据/缺测试账号」永久不再是暂停理由**（已进 `phase-3-1.md` 非法跳过借口清单）：真缺时**该用例标 `block` + 写明缺什么、继续跑完其余用例**（同 `dev-manual-testcase`「前置不满足记 block、不得换变体凑 pass」），**不是**停下来问人。凭据仍归 `/sprint-aiauto-test` Phase 0.4 收（本门只对账、不收凭据，不越批 6 边界）。
@@ -48,7 +48,7 @@ python3 {{AIDP_HOME}}/scripts/check_env_archive.py --version "$TARGET_VERSION"  
 | 自动降级 | 远程 chrome 不可达/需重启 → 本机无头 cli | chrome-mcp 时 | 委派 `/sprint-aiauto-test` 0.1.5 A0/B0 | 非强制远程 + 本机可用 → **自动降级本地无头 cli，零交互**；强制远程 → 交互式 3 分钟重启窗口、超时/无人值守自动切 cli（B0）；**需重启 + 本机无 cli 兜底**（极端）→ 开发照常 + 完成后经里程碑通知（#4）告知原因 + 退出（见 #1d「`chrome_preflight=blocked-no-fallback` 终止处理」）|
 
 **收口判定**：
-- **必需项**（含 `test_strategy=chrome-mcp` 时的 chrome 工具/环境/账号）缺失 → **在 Phase 0（现在）提示用户补充**（AskUserQuestion 收集 / 打印安装命令 / 写回配置），收齐才进 Phase 1；`--strict-prd` 下则记入缺失清单退出。
+- **必需项**（含 `test_strategy=chrome-mcp` 时的 chrome 工具/环境/账号）缺失 → **交互式**在 Phase 0（现在）提示用户补充（AskUserQuestion 收集 / 打印安装命令 / 写回配置），收齐才进 Phase 1；**`/loop` 无人值守**按各表行降级继续（如 `deployment.mode=none`），留 WARN/占位、不等待收齐，不阻塞 7×24 主流程；`--strict-prd` 下则记入缺失清单退出。
 - **可选 / 可降级项**缺失 → 打印一行提示 + 自动降级（不阻塞 7×24 主流程）。
 - **`test_strategy=static-only` / 非前端 web** → chrome 相关行整组跳过（仅静态自测，不需要浏览器工具/环境/账号）。
 - ★ 与 0.6 铁律一致：所有"可能中途阻塞 Phase 2/3"的就绪项都在此收口，**绝不允许跑到测试链路才发现工具/环境/配置缺失**。

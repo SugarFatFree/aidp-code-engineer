@@ -20,10 +20,14 @@
 ```bash
 eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"
 BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"; V="${TARGET_VERSION}"
+# 仅准发布稳态（本 tick 只有 PRE_RELEASE_VERSION、TARGET_VERSION 为空）→ 无自动复测可裁，直接让位 Phase 2，
+# 避免对空 --version 反复调用打印错误、污染无人值守日志。
+if [ -z "$V" ]; then echo "ℹ️ 本 tick 无 TARGET（仅准发布）→ 跳过自动复测裁定，照常走 Phase 2"; else
 AFP=$($BE --version "$V" get auto_fixable_pending --default false)
 NH=$($BE  --version "$V" get needs_human          --default false)
 STREAK=$($BE --version "$V" get auto_retest_streak --default 0)
 CAP=$($BE    --version "$V" get retest_auto_cap    --default 3)
+fi
 ```
 
 **按序三选一**（⛔ 严禁把"达上限该冻结"混进"否则照常走 Phase 3"——那会既不转人工、又重部署刷新 `last_deployed_at` 干扰测试链路判据）：

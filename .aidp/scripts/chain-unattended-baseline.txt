@@ -43,7 +43,7 @@
 {{AIDP_HOME}}/flows/sprint-autopilot/phase-3-2.md	裸委派 /sprint-aiauto-test	2
 {{AIDP_HOME}}/flows/sprint-autopilot/phase-3-3.md	/version {TARGET_VERSION} {规划意图参数}	1
 {{AIDP_HOME}}/flows/sprint-autopilot/usage-guard.md	/version --no-tag	1
-{{AIDP_HOME}}/flows/sprint-batch/step-6.md	/sprint-aiauto-test --once	2
+{{AIDP_HOME}}/flows/sprint-batch/step-6.md	/sprint-aiauto-test --once	1
 {{AIDP_HOME}}/flows/sprint-batch/step-6b.md	/sprint-aiauto-test --once	3
 {{AIDP_HOME}}/flows/sprint-dev/formal-increment.md	/version {V}	2
 {{AIDP_HOME}}/flows/sprint-dev/output-examples.md	/sprint-bugfix sprint-{NNN}	1

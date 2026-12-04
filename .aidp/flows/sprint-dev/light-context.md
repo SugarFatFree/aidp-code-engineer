@@ -1,10 +1,10 @@
 # 执行上下文、动作授权与轻量能力
 
-本片是**执行策略单一信源**；日常 light 先读 `reference/light-entry.md`，授权/预算/收口细则按需读本片。formal 保留编号、开工、规格、归档，不扩权；light 不建 Sprint/卡片/审批文档。未请求的可选项为 NOT_REQUESTED，不是欠账或 PASS。
+**执行策略单一信源**。light 先读 `reference/light-entry.md`，授权/预算/收口再按需读本片。formal 保留编号、开工、规格、归档，不扩权；light 不建 Sprint/卡片/审批文档。未请求项为 NOT_REQUESTED，非欠账或 PASS。
 
 ## 业务目标与动作模型
 
-目标写可核验的业务结果。普通开发/修复默认 `implement + static + related-test`，含必要修复复验，不另问是否跑单测；仅真实只分析/只修改/skip 请求收窄，static-only 不算开发完整完成。排障必要低影响复现不重复确认，细则见 `{{AIDP_HOME}}/reference/diagnostic-reproduction.md`。下表组合须显式调用，路由/嵌套不借组合。
+目标为可核验业务结果。普通开发/修复默认 `implement + static + related-test`，必要复验不另问；仅真实只分析/只修改/skip 请求收窄，static-only 非开发完成。低影响排障复现不重复确认，见 `{{AIDP_HOME}}/reference/diagnostic-reproduction.md`。下表组合须显式调用，路由/嵌套不借组合。
 
 | 用户意图 / 公开入口 | 动作范围 | 不自动追加 |
 |---|---|---|
@@ -21,7 +21,7 @@
 
 动作键：`implement/static/document/related-test/review/full-cvl/docs-audit/full-regression/migration-rehearsal/deployment-tool-development/commit/push/deploy/live-tests/equivalent-evidence`。`verification_level` 仅为派生摘要。部署=运行项目现有部署脚本，备份属项目自身运维、AIDP不要求。DB目标及不可逆操作仍守原门。push 只允许观察由本次 push 自动触发的流水线；主动 trigger/retry 必须有 `deploy`。旧 `auto_trigger=true`、机器可用或模板“所有者常驻授权”不构成 grant。
 
-`authorization_source` 保留真实 request_id、原文/命令与显式持久选择；模板true不当grant。已授权直接做，未请求可选项跳过；缺事实报缺口。
+`authorization_source` 留真实 request_id、原文/命令及显式持久选择；模板true非grant。已授权直接做，未请求可选项跳过；缺事实报缺口。
 
 ## 入口、继承与 grant revision
 

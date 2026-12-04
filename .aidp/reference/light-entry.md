@@ -43,7 +43,7 @@ python3 {{AIDP_HOME}}/scripts/light_task.py all --root . \
 |---|---|
 | 测试命令 | 只跑显式测试文件/节点 ID；**禁止整目录、无参数、全量**（`test_command_guard.py` 拒绝，`light_task.py` 不生成此类命令）；手工运行也走 `test_command_guard.py wrap -- CMD...` |
 | 失败基线 | **禁止 `git stash` 对照**；已有失败用 `test_baseline.py record/diff` 的「已知失败基线」，只处理「新失败」 |
-| 长时测试 | 后台跑用 `test_command_guard.py wrap --background --log FILE -- CMD...`，Monitor 等 `FILE.exit`，不轮询 sleep |
+| 长时测试 | 宿主后台工具运行 `test_command_guard.py wrap --timeout 300 --log FILE -- CMD...`，接收自然完成通知；超时按规模设定，失败/取消/异常退出均收尾，不无限等日志或 `.exit`；详见 `rules/code.md` 约定35 |
 | 授权 | 默认只有 `implement`、`static`、`related-test`；review / full-cvl / 文档须本轮真实请求，不得自行追加；普通 commit / push / deploy 由用户一句话授权，只做 git commit、git push、项目现有部署脚本，不建 context/grant/回执文件，不为纯交付调用 check/complete |
 | 普通推送 | 按约定31.5：CICD 未启用不观察；启用且分类需监听时只读 `cicd_watch.py`，现场取得 commit，不需 version/context、不写 baseline、不 trigger/retry/探针 |
 | 提交前门禁 | `commit_gate.py --quiet` 只输出决定性摘要（有无欠账、退出码、级联总数、错误前 5 条，<2KB），完整 JSON 已写 `memory/.aidp/commit-gate-last.json`；要完整内容才加 `--full` |

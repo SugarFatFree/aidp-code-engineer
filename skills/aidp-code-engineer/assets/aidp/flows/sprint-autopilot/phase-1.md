@@ -114,8 +114,7 @@ else
   # ★ 变化检测内核 = {{AIDP_HOME}}/scripts/autopilot-prd-watch.py（单一信源，命令端不自行拼哈希比对）
   #   判定顺序：无 PRD 文件 → skip(no-prd-files)｜无 baseline 记录 → run(no-baseline)｜
   #             last_commit_hash 变了 → run(new-commit)｜tracked_files 归一后不等 → run(uncommitted-change)｜否则 skip(no-change)。
-  #   ⚠️ 判据两侧必须**同构**后比对（都归一到 [{"path","sha256"}] 排序列表）——脚本已保证；
-  #      绝不要用"`sha256sum` 文本行的哈希 vs `jq … | tostring` JSON 串的哈希"这种不可比写法（理据见 rationale.md）。
+  #   两侧由脚本归一为 [{"path","sha256"}] 排序列表再比对，不混比文本/JSON 哈希；理据见 rationale.md。
   #   --heartbeat：无论是否命中都写顶层 autopilot_loop_heartbeat_at，供运维区分「loop 存活无变化」与「loop 掉了」
   #                （与测试链路的 aiauto_test_heartbeat_at 对称）。
   eval "$(python3 {{AIDP_HOME}}/scripts/autopilot-prd-watch.py --version "$TARGET_VERSION" --heartbeat --shell)"

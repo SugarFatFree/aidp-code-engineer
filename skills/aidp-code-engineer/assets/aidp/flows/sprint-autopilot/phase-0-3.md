@@ -64,10 +64,8 @@ PREFLIGHT_THRESHOLD=3
 command -v jq >/dev/null || { echo "⛔ 缺少 jq（Phase 3 多处只读查询依赖，缺失会静默得空）：请先安装后重试"; exit 1; }
 # ★ 起始短路（B3）：已达阈冻结（preflight_frozen_at 非空）→ 本 tick 一行日志静默退出，
 #   不再重复 fetch/pull 尝试、不再让 streak 无界膨胀。
-# ⚠️ 短路**之前必须先做一次只读复检**：本段末尾的"成功一次自动清零/解冻"在短路之后，
-#   若无脑短路则那段代码**永远执行不到** —— 一次 `git pull --rebase` 冲突后即便工作区早已恢复，
-#   也只能靠人工 `--reset-baseline` 才起得来，与"工作区恢复后自动解冻"的承诺不符。
-#   复检只读、不改工作区（`git status` + `git fetch --dry-run`），命中即就地解冻继续跑本 tick。
+# ⚠️ 短路前必须只读复检（git status + git fetch --dry-run，不改工作区）；
+#   恢复即就地解冻继续本 tick，避免下游成功清零路径被短路挡住。
 if [ -f "$BASELINE_FILE" ] && [ -n "$(python3 {{AIDP_HOME}}/scripts/aidp_json.py get preflight_frozen_at --file "$BASELINE_FILE" --default '' 2>/dev/null)" ]; then
   # ⛔ 解冻判据必须与冻结原因**同域**：只有 0.1 自己那些 reason（脏树 / detached / pull 冲突 /
   #    远端不可达）才由"树干净 + 远端可达"证明已恢复。对 `prd-root-missing` 这类**非 0.1 域**的原因，

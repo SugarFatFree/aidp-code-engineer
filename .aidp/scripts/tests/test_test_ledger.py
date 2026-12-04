@@ -323,6 +323,48 @@ class TestLedgerTests(unittest.TestCase):
         self.ledger().write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.assertFalse(self.invoke()["reused"])
 
+    def test_legacy_run_has_finite_default_timeout(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import test_ledger
+        from unittest.mock import patch
+        with patch.object(test_ledger.aidp_proc, 'run_tee', wraps=test_ledger.aidp_proc.run_tee) as runner:
+            result, code = test_ledger.run(self.root, '.', 'targeted', 'local-test', self.command)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['status'], 'PASS')
+        self.assertEqual(self.count_value(), 1)
+        self.assertEqual(runner.call_args.kwargs['timeout'], 900.0)
+
+    def test_lock_wait_has_deadline_with_and_without_cancel_event(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import test_ledger
+        for event in ('None', '__import__("threading").Event()'):
+            with self.subTest(event=event), test_ledger.lock(self.root, 'held'):
+                code = ('import sys; sys.path.insert(0, sys.argv[1]); import test_ledger as ledger\n'
+                        'try:\n'
+                        f' with ledger.lock(sys.argv[2], "held", cancel_event={event}, wait_seconds=0.1):\n'
+                        '  print("unexpected-acquire")\n'
+                        'except ledger.LedgerError as exc:\n'
+                        ' print(str(exc)); raise SystemExit(2)\n')
+                result = subprocess.run([sys.executable, '-c', code, str(SCRIPT.parent), str(self.root)],
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('LOCK_TIMEOUT', result.stdout)
+                self.assertNotIn('unexpected-acquire', result.stdout)
+            # 超时者不能释放持有者的锁；持有者正常退出后可再次获取。
+            with test_ledger.lock(self.root, 'held', wait_seconds=0.1):
+                pass
+
+    def test_lock_wait_can_be_cancelled_without_claiming_timeout(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import test_ledger
+        import threading
+        event = threading.Event()
+        event.set()
+        with test_ledger.lock(self.root, 'held'):
+            with self.assertRaisesRegex(test_ledger.LedgerError, 'CANCELLED'):
+                with test_ledger.lock(self.root, 'held', cancel_event=event, wait_seconds=0.1):
+                    self.fail('已取消的等待不得进入临界区')
+
     def test_two_simultaneous_same_commands_execute_once(self):
         command = self.command.copy()
         command[2] += "; import time; time.sleep(0.3)"

@@ -306,18 +306,16 @@ SHELL-MARKERS: .外壳类名,.外壳子类名      # 写在 shell 文件里，�
 - **项目测试入口**：`{{AIDP_HOME}}/templates/scripts/run_tests.sh` 是下游可直接采用的包装范例（下游自有文件，模板不自动安装）：复制到 `scripts/run_tests.sh`，改 `AIDP_HOME` 与 `TEST_CMD` / `LINT_CMD` 两处；`--related` 取白名单后只跑相关测试，无参数或目录参数拒绝，`--lint` 只检查改动文件，`--allow-full` 经护栏核验授权。
 - **基线对照**：改动前在干净树跑一次，`python3 {{AIDP_HOME}}/scripts/test_baseline.py record --from-log <日志>`；改动后 `test_baseline.py diff --from-log <日志>`，「新失败 = 本次失败 − 基线」。基线那次没有执行迹象时拒绝记录与比较。
 
-**后台跑测试的标准写法**：输出重定向到文件，用 `.exit` 标记或「最终汇总行」判定结束，⛔ 不用会被用例名误命中的 `grep` 轮询（`grep -i fail` 会命中 `test_failed_login` 这类用例名，提前或永不结束）。
+**后台测试与一次性等待**：优先把下面整条命令交给宿主后台执行工具（如 Bash `run_in_background`），由工具自然完成通知取回退出码与日志；不要再套日志监控任务。按测试规模设置有限超时，宿主上限应覆盖命令超时及清理时间。日志每次用独立路径，避免旧结果串轮。
 
 ```bash
-# 1) 后台执行（Bash run_in_background）：输出进日志，结束时写 /tmp/t.log.exit（内容为退出码）
-python3 {{AIDP_HOME}}/scripts/test_command_guard.py wrap --background --log /tmp/t.log -- python3 -m pytest -q tests/test_a.py
-# 2) 等待（Monitor 或 Bash run_in_background）：until 循环等标记文件，命中即退出，只通知一次
-until [ -f /tmp/t.log.exit ]; do sleep 2; done; cat /tmp/t.log.exit; tail -n 30 /tmp/t.log
-# 需要边跑边看时，Monitor 只匹配行首锚定的最终汇总行（pytest：`=== N passed, M failed in 3.2s ===`），并同时兜住崩溃
-tail -f /tmp/t.log | grep --line-buffered -E '^=+ .* in [0-9.]+s|Traceback|Killed|^\S*Error'
+# 宿主后台运行本命令；示例执行上限 300 秒，超时/取消停止进程树，结束写日志.exit。
+python3 {{AIDP_HOME}}/scripts/test_command_guard.py wrap --timeout 300 --log /tmp/task-test-a.log -- python3 -m pytest -q tests/test_a.py
 ```
 
-没有 Monitor 的 Agent 用带上限的 `until` 循环加定时回读日志（见 `reference/agent-tools.md`）；无论哪种，结论取 `.exit` 内容与汇总行，不取中间输出。
+`wrap` 默认上限 900 秒；`--timeout` 必须为正有限数。兼容旧 `--background --log FILE` 会返回 worker `pid`、`timeout_seconds` 和 `exit_marker`，启动退出 0 **不代表测试完成**。无自然通知能力时只做有截止时间的状态回读，同时核对任务/进程终态；进程已退出、失败、取消、超时或日志不可读都须停止等待并收尾，缺退出证据记未核验。SIGKILL/宿主崩溃可能来不及写 `.exit`，不得无限等文件。
+
+⛔ 不用无期限 `until grep`、等标记循环或 `tail -f` 等一次性结果，也不靠成功汇总行推断进程终态。需要进度监控时设独立期限、覆盖成功/失败/取消/超时/异常退出，生产任务结束后关闭监控；监控到期只说明观察结束，不能当测试通过或自动重新挂监听。结论须同时核对实际退出状态与完整测试证据。明确要求的 7×24 调度可常驻，每个 tick 的超时、取消和收尾仍按调度契约执行。
 
 ### ★ 编码期两条易碎测试约定
 

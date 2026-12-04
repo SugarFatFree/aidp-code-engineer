@@ -135,7 +135,7 @@ Python API：`build_unit_test.py::run_build` / `read_status`（签名见源码�
 - `lifecycle.lock` 覆盖校验、worktree 创建、各套执行、清理和结果落盘；并发同 build 的另一 `run` 立即返回 `RUNNING` 或已完成结果，不排队。每套调用 `test_ledger.run(scope='version', ledger_root=本build专属目录)`，保留 `run_id`。
 - `RUNNING` 持久化 pid、started_at、deadline_at 与已完成 runs；`status` 以锁判活。执行器异常退出、锁已释放但文件停留 RUNNING 时返回 `UNVERIFIED / executor-interrupted`。
 - 计时从校验阶段开始，所有套件扣同一总预算；超时终止命令进程组，后续套件不再执行，最后清理本次创建的 worktree。已有目录、既有 worktree 注册或中断遗留现场均不接管、不递归删除，不运行全局 `worktree prune`。
-- 结果与日志留本地目录，删 worktree 不丢证据。同 build 再唤起 PASS 不重测；本 build 专属账本不能给另一个 build 冒充通过。
+- 结果/日志保留，删 worktree 不丢证据；同 build PASS 不重测，专属账本不跨 build 复用。
 - `run` / `status` 的业务状态通过单个 JSON 返回，FAIL/TIMEOUT/UNVERIFIED 都退出 0，调用方必须读取 `status`；参数错误由 argparse 报错。执行器不写 freeze、不登记 BUG、不通知、不触发浏览器取消。
 - 可独立验收 `python3 {{AIDP_HOME}}/scripts/build_unit_test.py --self-check`（真实临时 Git 与标准库 unittest，不联网，不跑全量回归）。
 

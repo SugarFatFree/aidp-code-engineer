@@ -4,7 +4,7 @@
 > 在 Codex 或 DeepSeek Harness 下执行时，按本表换成等价能力——**语义不变，只换手段**。
 > 当前 Agent 由 `python3 {{AIDP_HOME}}/scripts/agent_env.py detect` 判定。
 
-> **文件生成 ≠ hook 已启用（统一口径）**：`agent_sync.py` 的安装结果含机器可读字段 `hook_activation`（每个 Agent 一条 `status`）。DSH 的 Stop / 请求标识 hook 标记为 `NOT-ACTIVATED-unverified`：文件已写入，但是否生效取决于用户自己的 DSH profile 是否挂载官方桥接，项目不能代为挂载（全局目录）。`hooks/README.md` 与本文件同口径；未证实的接线不得对外写成「已生效」。
+> **文件生成 ≠ hook 已启用（统一口径）**：`agent_sync.py` 的结果含 `hook_activation`（每个 Agent 一条 `status`，`runtime_verified:false`），只说明激活前提，不证明宿主已加载；写入动作看 `actions/applied`，`--check` 不写文件。Claude Code/Codex 标 `NOT-VERIFIED`；DSH 标 `NOT-ACTIVATED-unverified`：只生成 Stop 配置，请求标识与 PreToolUse 不装配。Stop 生效还须用户自己的 DSH profile 挂载官方桥接，项目不能代为挂载（全局目录）。`hooks/README.md` 与本文件同口径；未证实的接线不得对外写成「已生效」。
 
 ## 一、判定与记忆文件
 
@@ -178,9 +178,9 @@ Bash 解析覆盖常见 sed 原地写、输出重定向、tee、cp/mv/install/rm
 
 hook 不可用时，这两项约束退回「命令入口 + 脚本强制」，不得因此跳过：
 
-1. **测试范围**：一律经 `python3 {{AIDP_HOME}}/scripts/test_command_guard.py wrap -- <命令>`（或 `light_task.py` 单一入口，它内部走 wrap）执行测试 / ruff 等命令；先 `select_related_tests.py` 取相关测试白名单，只传显式文件。后台跑法用 `wrap --background --log FILE`，结束读 `FILE.exit`。需要「改动前基线对照」时用 `test_baseline.py` 的已知失败基线或 `git worktree`，⛔ 不用 `git stash`。
+1. **测试范围**：一律经 `python3 {{AIDP_HOME}}/scripts/test_command_guard.py wrap -- <命令>`（或 `light_task.py` 单一入口，它逐条 check 后由 test_ledger 受控执行）执行测试 / ruff 等命令；先 `select_related_tests.py` 取相关测试白名单，只传显式文件。后台由宿主工具承载 `wrap --timeout 300 --log FILE` 并接收自然完成通知，上限按规模设定；无通知能力也须有限期限及进程终态判定，不无限等 `.exit`，详见 `rules/code.md` 约定35。需要「改动前基线对照」时用 `test_baseline.py` 的已知失败基线或 `git worktree`，⛔ 不用 `git stash`。
 2. **入口协议**：命令正文已要求先 `entry_context.py resolve`、先读 `branch-policy`；hook 缺席的端上，改 `code/**` 之前执行体须先运行 `python3 {{AIDP_HOME}}/scripts/entry_gate.py check --root . --target <拟改文件>`，退出 2 就按提示补步骤，不得继续编辑。派发子 Agent 时把这条写进派单简报。
-3. **兜底**：Stop hook（`autopilot-stop-guard.py`）与收尾核验（`entry_context.py check` / `complete`、`test_ledger.py`）在结束前核对证据；未走入口协议或超范围测试的产物在此处判缺，而不是静默通过。
+3. **收尾核验**：结束前显式运行 `entry_context.py check` / `complete`、`test_ledger.py` 核对证据；未走入口协议或超范围测试的产物判缺。Stop hook（`autopilot-stop-guard.py`）仅在宿主接线已验证时提供额外兜底；DSH 未证实挂载时不得依赖它或宣称能自动阻止结束。
 4. **DeepSeek Harness 若装了某款 hooks 插件**：可由项目负责人按该插件文档自行把同一脚本接成 PreToolUse（仅在该插件明确兼容本脚本的 stdin 与 exit 2 协议后；没有验证则不宣称可用）；确认官方契约后再改 `agent_sync.py::PRETOOL_MATCHER` 纳入自动装配，未确认前保持不写。
 
 ### 查证来源

@@ -109,9 +109,7 @@ JOINT_FINAL
   ```
   脚本自动：写结果态 data + 注册两页（报告只落本地 `docs/reports/`）→ 回写 baseline `report_deliveries.exec_report`；返回的 `access_url` 为仓库相对路径（带 `#/build` hash），#3 通知直接附该路径。**⛔ 不手工写 data / 注册**。
 
-> ⛔ **本段 bash 一律用真实变量 `$TARGET_VERSION` / `$BUILD`，绝不写字面 `{V}`/`{BUILD}` 占位符**：
-> 否则 ① 门指向不存在的路径恒 FAIL；② `bump`/`set` 会把 streak 与冻结字段**记进一个字面名为 `{V}` 的假版本键**，
-> 真实版本的熔断永不触发。
+> ⛔ bash 只用 `$TARGET_VERSION` / `$BUILD`，禁用字面 `{V}`/`{BUILD}`，避免路径错位及冻结字段写入假版本。
 
 **Step 1.5 — ★ 最终收尾钢门（`--stage final` · 发 #3 之前必过 · 本 build 唯一权威仪式门）**：此刻 exec + test 两份报告都已 finalize 落盘（交付台账 `report_deliveries.{exec_report,test_report}` 均已由 emit-report 写入），跑**全量校验**——执行报告 SPA + 测试报告 SPA + **两份交付台账** + 无 markdown + 通知台账：
    ```bash

@@ -1,6 +1,6 @@
 # sprint-autopilot · Phase 3 详情分片 [5b/15]（3.2 步骤 2–4：批量执行 + 推送 + 部署动作 + #2 通知）
 
-> 续接 `phase-3-5.md`：前片处理步骤 0–1 及 run-state 出口；本片处理批量执行、推送/部署、安全网、交接、通知和 `--single-sprint`。不得跳步，结束后返回前片执行出口。理据见同目录 `rationale.md`。
+> 续接 `phase-3-5.md` 步骤0–1；执行本片全部步骤后返回前片 run-state 出口，不得跳步。理据见 `rationale.md`。
 
 ---
 

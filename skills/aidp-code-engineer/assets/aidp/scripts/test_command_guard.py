@@ -5,8 +5,9 @@ API：evaluate(command, root=".", execution_context=None, allow_full=False)
      -> {"allowed","reason","hint","kind"}；kind=none 表示不是测试命令（放行）。
 CLI：
   check --command STR [--root .] [--execution-context CTX] [--json]   允许退 0，拒绝退 2
-  wrap [--allow-full] [--background --log FILE] [--root .] [--execution-context CTX] -- CMD...
-       先 evaluate 再执行；--background 时分离执行，输出写 FILE，结束写 FILE.exit（内容为退出码）
+  wrap [--allow-full] [--timeout SECONDS] [--log FILE] [--background] [--root .] [--execution-context CTX] -- CMD...
+       先 evaluate 再执行；默认 900 秒超时，停止整树。--log 写 FILE 与 FILE.exit（退出码）。
+       优先由宿主后台工具承载 wrap，接收自然完成通知；兼容 --background 返回受控 worker PID。
   changed [--root .] [--ext .py ...]       打印改动文件（git diff HEAD + 未跟踪），供 ruff 等只检查改动
 规则：无位置参数或参数为目录 → 拒绝；显式文件须属于白名单（memory/.aidp/test-allowlist/<key>.json，
 由 select_related_tests.py 生成）。有上下文时仅接受本任务白名单，缺失/损坏/身份错误即拒绝；
@@ -19,11 +20,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -738,38 +742,114 @@ def changed_files(root, exts=()):
     return sorted(n for n in names if (Path(root) / n).is_file() and (not exts or n.endswith(tuple(exts))))
 
 
+def _publish_exit(marker, rc):
+    if marker is None:
+        return
+    with tempfile.NamedTemporaryFile(mode="w", dir=marker.parent, delete=False,
+                                     prefix=marker.name + ".", encoding="utf-8") as tmp:
+        temp_path = Path(tmp.name)
+        tmp.write(str(rc) + "\n")
+    try:
+        temp_path.replace(marker)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
 def _wrap(args):
+    log = Path(args.log).resolve() if args.log else None
+    marker = Path(str(log) + ".exit") if log else None
+    if log:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        marker.unlink(missing_ok=True)
+        log.write_bytes(b"")
+
+    def refuse(message, code=2):
+        print(message, file=sys.stderr)
+        if log:
+            log.write_text(message + "\n", encoding="utf-8")
+        _publish_exit(marker, code)
+        return code
+
     cmd = list(args.cmd)
     if cmd and cmd[0] == "--":
         cmd = cmd[1:]
     if not cmd:
-        print("wrap：缺少要执行的命令", file=sys.stderr)
-        return 2
+        return refuse("wrap：缺少要执行的命令")
     res = evaluate(shlex.join(cmd), args.root, args.execution_context, args.allow_full)
     if not res["allowed"]:
-        print(f"[test_command_guard] 拒绝：{res['reason']}\n提示：{res['hint']}", file=sys.stderr)
-        return 2
+        return refuse(f"[test_command_guard] 拒绝：{res['reason']}\n提示：{res['hint']}")
     if res.get("hint"):
         print(f"[test_command_guard] {res['hint']}", file=sys.stderr)
-    if not args.background:
+    if args.background and not args.log:
+        return refuse("wrap --background 需要 --log FILE")
+    if args.background:
+        # 兼容旧入口；worker 自己持有测试树与超时，启动成功不代表测试通过。
+        worker = [sys.executable, str(Path(__file__).resolve()), "wrap", "--root", str(Path(args.root).resolve()),
+                  "--timeout", str(args.timeout), "--log", str(log)]
+        if args.allow_full:
+            worker.append("--allow-full")
+        if args.execution_context:
+            worker.extend(["--execution-context", args.execution_context])
         try:
-            return subprocess.call(cmd, cwd=args.root)
+            with log.open("ab") as output:
+                process = subprocess.Popen([*worker, "--", *cmd], cwd=args.root, start_new_session=True,
+                                           stdin=subprocess.DEVNULL, stdout=output, stderr=output)
         except OSError as exc:
-            print(f"[test_command_guard] 无法执行 {cmd[0]}：{exc}", file=sys.stderr)
-            return 127
-    if not args.log:
-        print("wrap --background 需要 --log FILE", file=sys.stderr)
-        return 2
-    log = Path(args.log).resolve()
-    marker = Path(str(log) + ".exit")
-    log.parent.mkdir(parents=True, exist_ok=True)
-    marker.unlink(missing_ok=True)
-    script = '"$@" > "$LOG" 2>&1; rc=$?; echo "$rc" > "$MARK.tmp"; mv "$MARK.tmp" "$MARK"'
-    subprocess.Popen(["bash", "-c", script, "_", *cmd], cwd=args.root, start_new_session=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     env=dict(os.environ, LOG=str(log), MARK=str(marker)))
-    print(json.dumps({"log": str(log), "exit_marker": str(marker)}, ensure_ascii=False))
-    return 0
+            return refuse(f"[test_command_guard] 后台 worker 启动失败：{exc}",
+                          127 if isinstance(exc, FileNotFoundError) else 125)
+        print(json.dumps({"log": str(log), "exit_marker": str(marker), "pid": process.pid,
+                          "timeout_seconds": args.timeout}, ensure_ascii=False))
+        return 0
+    return _run_managed(cmd, args.root, args.timeout, log, marker)
+
+
+def _run_managed(cmd, root, timeout, log, marker):
+    """宿主跟踪本进程；可捕获的取消、超时和启动失败均留下终态，SIGKILL 无法保证标记。"""
+    import aidp_proc
+
+    cancelled = 130
+
+    def interrupt(signum, _frame):
+        nonlocal cancelled
+        cancelled = 128 + signum
+        raise KeyboardInterrupt
+
+    old_handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
+    rc = 125  # 包装器/证据错误，绝不能留下成功标记。
+    output = None
+    try:
+        if log:
+            output = log.open("ab")
+        try:
+            outcome = aidp_proc.run_tee(cmd, cwd=root, timeout=timeout, kill_after=5,
+                                       on_chunk=(lambda _name, chunk: output.write(chunk)) if output else None)
+            rc = outcome["rc"]
+        except KeyboardInterrupt:
+            rc = cancelled
+        except OSError as exc:
+            rc = 127 if isinstance(exc, FileNotFoundError) else 125
+            print(f"[test_command_guard] 执行失败：{exc}", file=sys.stderr)
+        if output:
+            output.flush()
+        return rc
+    except BaseException:
+        rc = 125
+        raise
+    finally:
+        try:
+            if output:
+                output.close()
+            _publish_exit(marker, rc)
+        finally:
+            for sig, handler in old_handlers.items():
+                signal.signal(sig, handler)
+
+
+def _positive_seconds(value):
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("timeout 必须为正有限秒数")
+    return seconds
 
 
 def main(argv=None):
@@ -783,6 +863,8 @@ def main(argv=None):
     wr = sub.add_parser("wrap")
     wr.add_argument("--allow-full", action="store_true")
     wr.add_argument("--background", action="store_true")
+    wr.add_argument("--timeout", type=_positive_seconds, default=900.0,
+                    help="测试执行上限秒数（默认 900；必须为正有限数，超时整树停止）")
     wr.add_argument("--log", default="")
     wr.add_argument("--root", default=".")
     wr.add_argument("--execution-context", default=None)

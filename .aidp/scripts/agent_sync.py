@@ -63,9 +63,9 @@ PROMPT_UNSUPPORTED_NOTE = {
             "该端没有消息级 request_id 注入，授权来源须显式给出 request_id（取不到仍按 UNAUTHORIZED 拒绝，不放宽）")}
 # 激活状态（machine-readable，随 agent_sync 结果输出；文件生成 ≠ hook 已启用）。
 HOOK_ACTIVATION = {
-    "claude": "files-written:loaded-by-host-when-project-trusted",
-    "codex": "files-written:requires-codex_hooks-feature-and-trusted-project",
-    "dsh": "files-written:NOT-ACTIVATED-unverified(requires-user-profile-mount-of-@deepseek-ai/dsh-hooks-claude-code-with-configPath)",
+    "claude": "NOT-VERIFIED(requires-host-hook-loading-and-project-trust)",
+    "codex": "NOT-VERIFIED(requires-hooks-feature-and-project-trust)",
+    "dsh": "NOT-ACTIVATED-unverified(requires-user-profile-mount-of-@deepseek-ai/dsh-hooks-claude-code-with-configPath)",
 }
 # PreToolUse 装配范围（依官方文档查证，见 reference/agent-tools.md 第五节）：
 #   Claude Code：Bash 与文件编辑类工具；Codex：Bash 与 apply_patch（matcher 别名 Edit / Write）；
@@ -75,7 +75,7 @@ PRETOOL_MATCHER = {"claude": "Bash|Edit|Write|MultiEdit|NotebookEdit",
 PRETOOL_UNSUPPORTED_NOTE = {
     "dsh": ("DeepSeek Harness 的 PreToolUse hooks 契约未证实（依赖第三方 hooks 插件、schema 各异），"
             "未写入 .dsh/hooks.json；入口协议与测试范围护栏改走命令正文前置 Read、"
-            "test_command_guard.py wrap / light_task.py 入口与 Stop hook 兜底，见 reference/agent-tools.md")}
+            "test_command_guard.py wrap / light_task.py 入口与显式收尾核验；Stop hook 仅在用户已验证挂载后可兜底，见 reference/agent-tools.md")}
 # 运行根即 Agent 自己的目录（契约平铺其下）。字面量刻意拆写是为了躲开
 # check_runtime_paths 的"硬编码旧运行根"正则 —— 这里是定义处，不是引用。
 AGENT_RUNTIME_HOME = {"claude": "." + "claude", "codex": "." + "agents",
@@ -1848,8 +1848,9 @@ def run(root: Path, agents: list, mode: str, apply: bool) -> dict:
               if a in PROMPT_UNSUPPORTED_NOTE and PROMPT_HOOK_SOURCE.is_file()]
     if notes:
         result["notes"] = notes
-    # ★ 机器可见：文件生成 ≠ hook 已启用。激活状态按宿主官方能力分级，DSH 未证实的一律不写「已生效」。
-    result["hook_activation"] = [{"agent": a, "status": HOOK_ACTIVATION[a]} for a in agents if a in HOOK_ACTIVATION]
+    # 装配器不启动宿主，不能证明运行时激活；--check 甚至没有写入。文件动作见 actions/applied。
+    result["hook_activation"] = [{"agent": a, "status": HOOK_ACTIVATION[a], "runtime_verified": False}
+                                 for a in agents if a in HOOK_ACTIVATION]
     return result
 
 

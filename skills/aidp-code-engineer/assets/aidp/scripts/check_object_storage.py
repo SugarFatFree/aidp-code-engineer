@@ -127,7 +127,12 @@ def _is_confirmation_call(code, match):
         elif code[index] == ")":
             depth -= 1
             if depth == 0:
-                return not re.match(r"\s*(?:throws\s+[^{};]+)?\{", code[index + 1:])
+                suffix = code[index + 1:]
+                # TypeScript 方法的返回类型夹在右括号与函数体/声明分号之间。
+                # 排除调用表达式中的括号，避免把三元表达式的另一分支当作类型。
+                if re.match(r"\s*:\s*[^{};()\n]+[{};]", suffix):
+                    return False
+                return not re.match(r"\s*(?:throws\s+[^{};]+)?\{", suffix)
     return False
 
 

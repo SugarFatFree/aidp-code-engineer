@@ -29,7 +29,7 @@
 
 可选字段：`persistent`（须配 `text`）、`restriction`（`analysis-only|modify-only|skip-verification`）、`skip_actions`、`options`。
 
-**各宿主能力差异（如实标注）**：
+**各宿主能力差异（如实标注）**：`agent_sync.py` 的 `hook_activation` 仅声明激活前提，三端均 `runtime_verified:false`；写入事实以 `actions/applied` 为准，`--check` 不写文件。装配与模拟测试不等于真实宿主已加载。
 
 | | Claude Code | Codex | DeepSeek Harness |
 |---|---|---|---|

@@ -24,7 +24,7 @@
 - **非前端 web 项目** / `deployment.mode=none` → 跳过本预检
 - 与 0.5/0.6 的关系：0.5/0.6 收 PRD `deployment` 部署配置；本步收**测试方案 chrome-devtools-mcp 段 + 连接/账号信息**，两者互补不重复，但**同属"Phase 0 一次性收齐、禁止中途阻塞"铁律**
 
-> ★ **本步只补"测试方案的 chrome-mcp 段 + 连接/账号"，不校验"测试用例是否存在"**：研发自测用例由 **Phase 3.1 `/version` 规划阶段**经 Step 2.4.3.5 `/sprint-selftest` 调 `dev-manual-testcase` 生成，规划未跑时本就不存在，故 Phase 0 不设"用例存在性"门。实际存在性 + 来源优先级（人工正式用例为主 / 研发自测为补）由 `/sprint-aiauto-test` Phase 2.0 统一判定，命令端不前移、不复算。
+> ★ **本步只补测试方案 chrome-mcp 段及连接/账号，不设用例存在性门**。研发自测用例由 Phase 3.1 `/version` Step 2.4.3.5 `/sprint-selftest` 调 `dev-manual-testcase` 生成；存在性与来源优先级（人工正式为主、研发自测为补）统一由 `/sprint-aiauto-test` Phase 2.0 判定，不前移、不复算。
 
 > 🔧 **chrome-devtools-mcp 安装预检（测试方案声明用 chrome-mcp 时执行，不阻塞开发链路）**：当下版**测试方案明确使用 chrome-devtools-mcp**（`autopilot_decisions.test_strategy=chrome-mcp`，即前端 web 项目走浏览器实测）时，本步**核验驱动就绪**——**委派 `python3 {{AIDP_HOME}}/scripts/chrome-mcp-doctor.py check-cli --json`**（检测单一信源，两命令共用；探**真实 cli 命令 `chrome-devtools`**（非技能名 `chrome-devtools-cli`）+ 四独立信号 `CLI_OK/NPM_PKG_OK/CHROME_BIN_OK/REMOTE`，**不把"npm 包在"当"cli 可用"**，避免误判后静默降级 MCP）：
 >   - ✅ 已安装 → 仅记一行 INFO，继续。

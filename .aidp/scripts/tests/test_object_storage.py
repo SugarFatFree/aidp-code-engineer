@@ -191,6 +191,18 @@ class CodeScanTests(Fixture):
         self.put("src/store.java", "class Store { MinioClient client; void ensureBucket() {} void save() { client.putObject(args); } }")
         self.assertEqual(len(self.scan()["findings"]), 1)
 
+    def test_typed_typescript_method_declaration_does_not_confirm_writer(self):
+        source = ("import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';\n"
+                  "class Store { client = new S3Client({});\n"
+                  "ensureBucket(): Promise<void> { return Promise.resolve(); }\n"
+                  "save() { this.client.send(new PutObjectCommand(args)); } }\n")
+        self.put('src/store.ts', source)
+        findings = self.scan()['findings']
+        self.assertEqual([f['rule'] for f in findings], ['O1'], findings)
+        # 真正的同类确认调用仍可抵扣，不能为修漏报变成恒报。
+        self.put('src/store.ts', source.replace('save() {', 'save() { this.ensureBucket();'))
+        self.assertEqual(self.scan()['findings'], [])
+
     def test_import_text_in_string_is_not_sdk_import(self):
         self.put("src/noise.js", 'const text = "import OSS from \'ali-oss\'"; other.upload(data);')
         self.assertEqual(self.scan()["findings"], [])

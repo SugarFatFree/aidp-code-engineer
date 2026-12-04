@@ -169,8 +169,7 @@ NO_JOINT_FREEZE
 **★ CONVERGED=0 缺陷分流（item 3 — 自动修复复测闭环的判定源，与报告不可变铁律配套）**：本轮未收敛（有失败/待修 bug）时，把每条失败/缺陷按**可自动化修复程度**二分类，写 baseline 供 autopilot 消费。
 
 > ⛔ **分流第 0 步：先摘出环境阻塞项，不计产品缺陷**。直接消费 `auto-test-runner` 的 `gen_report.py::is_env_issue`（显式布尔值优先于枚举推断，不能另写 OR 判据）；合法枚举以 `scripts/check_result.py::BLOCK_REASON_ENUM` 为准。收敛排除严格沿用 3.3：先经 `split_entries` 剔除巡检项，`precondition-unmet` 不自动豁免、须逐条复评。
-> 漏做这步的后果见 `rationale.md`「环境阻塞项不进缺陷分流」。
-> 环境阻塞项的正确去向：在报告「测试概况」段如实标注为环境阻塞（不计入产品缺陷），并按 Phase 0.2「冻结字段写入契约」走对应的环境类冻结/复探路径。
+> 环境阻塞写报告「测试概况」，按 Phase 0.2「冻结字段写入契约」走环境类冻结/复探；理据见 `rationale.md`「环境阻塞项不进缺陷分流」。
 
 分流两类：
 
@@ -180,7 +179,7 @@ NO_JOINT_FREEZE
 > ⛔ **二分类判据 = `/sprint-bugfix`「缺陷处置默认决策纪律」（单一信源，约定 21 不复述）**：对每条缺陷先问「不做这个修复，当前行为是不是错的？」——是即【可自动修复类】。
 - **可自动修复类**（代码缺陷，根因明确、无语义分歧：如接口 500 / 字段映射错 / 空指针 / 校验缺失）→ 回写「问题汇总清单」（`R-`/`C-` 前缀，供`/sprint-bugfix` 拾取），并按下方落盘块置 `auto_fixable_pending=true`——**只有原开发父任务已有 implement/deploy 授权时，autopilot 才自动修复→重部署→新build复验；test-only只返回失败，不附带开发/提交/推送/部署**（见 sprint-autopilot「测试失败自动修复复测闭环」；**已有开发授权的复测上限3轮；人工修复后按原门恢复**）。**注意：复测是【新 build】**（本 build 一旦 R-4 finalize 即冻结，报告不可变铁律——绝不在旧 build 上重测重写）。
 - **需人工确认类**（语义/范围问题，根因是"该不该这样"而非"写错了"——如入口是否该存在、字段是否本期需求）→ **不阻塞本轮**：记 baseline `versions.{V}.pending_clarifications[]`（`{question, affected_cases[], interim_verdict, raised_build, at}`），对应用例在本 build 报告记 **BLOCK/待确认**，**本轮照常 finalize 出报告**（结论按实测：有真失败=不通过、仅待确认=部分通过/带待确认标注）。#F 通知**列出待确认项清单**（问题 + 影响用例 + 暂行判定）。用户确认后由 `/sprint-autopilot --once` 铸**新 build** 复测，**严禁回头改旧 build 报告**。
-- **纯待确认、无真实代码失败**时：本轮即可 finalize（待确认项不算"未收敛需自动修"，`auto_fixable_pending` 不置真），避免为纯产品分歧空跑自动修复。
+- **仅待确认、无代码失败**：本轮 finalize，`auto_fixable_pending` 不置真，不空跑自动修复。
 
 > `pending_clarifications[]` 用下方加锁追加；不能用 dict 点号路径替代数组追加。
 

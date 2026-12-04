@@ -334,9 +334,9 @@ from contextlib import contextmanager
 sys.path.insert(0,sys.argv[1]); import test_ledger as ledger
 original=ledger.lock
 @contextmanager
-def observed(root,name,cancel_event=None):
+def observed(root,name,cancel_event=None,wait_seconds=60.0):
  if name != 'write': Path(sys.argv[4]).write_text('waiting')
- with original(root,name,cancel_event) as fd: yield fd
+ with original(root,name,cancel_event,wait_seconds=wait_seconds) as fd: yield fd
 ledger.lock=observed
 out,status=ledger.run_scope(Path(sys.argv[2]),sys.argv[3],'lock')
 print(json.dumps(out)); sys.exit(status)

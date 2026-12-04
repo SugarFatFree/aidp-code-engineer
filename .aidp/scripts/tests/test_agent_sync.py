@@ -210,6 +210,13 @@ def test_sync_all_agents_managed_copy():
     print("【agent_sync：Claude Code + Codex + DeepSeek Harness 同时装配（managed-copy）】")
     root = _mkrepo(markers=(".claude", ".codex", ".dsh"))
     try:
+        rc, preview, _, _ = _run(SYNC_PY, "--root", str(root), "--check")
+        check("只读预览不宣称已写文件或实测激活",
+              rc == 1 and preview.get("applied") is False
+              and len(preview.get("hook_activation", [])) == 3
+              and all("files-written" not in row["status"] and row.get("runtime_verified") is False
+                      for row in preview["hook_activation"]))
+        check("只读预览不生成 hook 文件", not (root / '.dsh/hooks.json').exists())
         rc, out, _, _ = _run(SYNC_PY, "--root", str(root))
         check("首次装配 exit 0 且有动作", rc == 0 and out.get("drift") is True and out.get("applied") is True)
         check("未传 --agents → 按标记检测三种", sorted(out.get("agents", [])) == ["claude", "codex", "dsh"])

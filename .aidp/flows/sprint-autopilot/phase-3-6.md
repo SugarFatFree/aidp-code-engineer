@@ -19,7 +19,7 @@
 > **不适用（回落轻量路径）**：分类明确跳过，或 `cicd.provider=none`、未配置有效 `cicd.pipelines` 且没有显式 `--pipeline`、`manual-script`、`mode=local`、`mode=none`。无 CI/流水线由 `cicd_watch.py` 在构造 provider 前返回 `rc=3, configuration_degraded=true, next_action=none`，`consume` 核当前配置与本 build SHA 后保留 `UNVERIFIED/NOT_REQUESTED`、清本段待办并转既有下一阶段；立即结束 A/B/C/D，不再 list/detect/poll，不运行就绪探针、不冻结、不写部署成功。显式合法 pipeline 仍支持。CLI/凭据故障与配置未接入不同，按原故障恢复分支处理。
 > 检测 / 轮询 / 触发 / 重试一律经 `{{AIDP_HOME}}/scripts/cicd_watch.py`（`--mode detect|poll|trigger|retry`，平台差异收在 `cicd_providers.py`，⛔ 命令端不直接调任何平台 CLI）。每次调用及 consume 都传 `--execution-context "$EXECUTION_CONTEXT"`，每个独立围栏从当前版本 baseline 的 `execution_context` 重新读取，不能新建上下文或自行补 deploy grant。push 权限只允许必要只读监听；只有真实 deploy 授权才可主动写或交接部署探针。缺上下文/无 deploy 时返回 `NOT_REQUESTED,next_action=none`，保留 `observed_verdict` 与原平台事实，立即结束本部署段：不进入后续 A/B/C/D、不弹授权请求、不冻结、不补欠账。只读观测到真实失败仍 `rc=2,ok=false`，不得改报成功。
 >
-> ⛔ **本片引用的 `GIT_PUSH_COMMIT` / `GIT_PUSH_AT` 一律从 baseline 读，不要当成上一分片传下来的 shell 变量**——它们赋在 `phase-3-5b.md` 的推送围栏里，跨不过 Bash 调用边界；取空会让下面所有 commit 强绑定判据退化成"抓最近一条运行"，而那正是本片反复禁止的事：
+> ⛔ `GIT_PUSH_COMMIT` / `GIT_PUSH_AT` 必须重读 baseline；`phase-3-5b.md` 的变量不跨 Bash 持久。禁止缺失时改抓最近运行，始终绑定本次 push：
 > ```bash
 > eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --command autopilot --shell)"
 > BE="python3 {{AIDP_HOME}}/scripts/baseline_edit.py"; V="${TARGET_VERSION:?}"

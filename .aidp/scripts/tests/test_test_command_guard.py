@@ -295,7 +295,107 @@ class RuleTests(GuardBase):
 
 class CliTests(GuardBase):
     def run_cli(self, *args):
-        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, cwd=self.root)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
+                              cwd=self.root, timeout=15)
+
+    def test_logged_wrap_reports_success_failure_and_missing_executable(self):
+        for command, expected in (([sys.executable, '-c', 'print("done")'], 0),
+                                  ([sys.executable, '-c', 'raise SystemExit(7)'], 7),
+                                  ([str(self.root / 'missing-runner')], 127)):
+            log = self.root / 'result.log'
+            result = self.run_cli('wrap', '--log', str(log), '--root', str(self.root), '--', *command)
+            self.assertEqual(result.returncode, expected, result.stderr)
+            self.assertEqual(Path(str(log) + '.exit').read_text().strip(), str(expected))
+            self.assertTrue(log.exists())
+
+    def test_rejected_run_replaces_stale_success_marker(self):
+        log = self.root / 'rejected.log'
+        marker = Path(str(log) + '.exit')
+        marker.write_text('0\n')
+        result = self.run_cli('wrap', '--log', str(log), '--root', str(self.root), '--', 'pytest', 'tests')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(marker.read_text().strip(), '2')
+        self.assertIn('拒绝', log.read_text(encoding='utf-8'))
+
+    def test_background_launch_failure_publishes_failure_marker(self):
+        from unittest.mock import patch
+        from argparse import Namespace
+        log = self.root / 'start-failure.log'
+        args = Namespace(cmd=['missing-command'], root=str(self.root), execution_context=None,
+                         allow_full=False, background=True, timeout=1, log=str(log))
+        with patch.object(guard, 'evaluate', return_value={'allowed': True}), \
+                patch.object(guard.subprocess, 'Popen', side_effect=FileNotFoundError('worker executable missing')):
+            rc = guard._wrap(args)
+        self.assertEqual(rc, 127)
+        self.assertEqual(Path(str(log) + '.exit').read_text().strip(), '127')
+
+    def test_log_flush_failure_cannot_publish_success_marker(self):
+        from unittest.mock import Mock, patch
+        import aidp_proc
+        log = Mock()
+        log.open.return_value.flush.side_effect = OSError('disk full')
+        marker = self.root / 'failed-log.exit'
+        with patch.object(aidp_proc, 'run_tee', return_value={'rc': 0}), self.assertRaises(OSError):
+            guard._run_managed(['tool'], self.root, 1, log, marker)
+        self.assertEqual(marker.read_text().strip(), '125')
+
+    def test_wrap_timeout_stops_command_and_records_terminal_code(self):
+        log = self.root / 'timeout.log'
+        result = self.run_cli('wrap', '--timeout', '0.2', '--log', str(log), '--root', str(self.root),
+                              '--', sys.executable, '-c', 'import time; print("started", flush=True); time.sleep(30)')
+        self.assertEqual(result.returncode, 124, result.stderr)
+        self.assertIn('started', log.read_text())
+        self.assertEqual(Path(str(log) + '.exit').read_text().strip(), '124')
+
+    def test_background_returns_owner_pid_and_finite_timeout(self):
+        log = self.root / 'background.log'
+        result = self.run_cli('wrap', '--background', '--timeout', '0.2', '--log', str(log),
+                              '--root', str(self.root), '--', sys.executable, '-c', 'import time; time.sleep(30)')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        owner = json.loads(result.stdout)
+        self.assertGreater(owner['pid'], 0)
+        self.assertEqual(owner['timeout_seconds'], 0.2)
+        marker = Path(owner['exit_marker'])
+        deadline = time.monotonic() + 10
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(marker.exists(), '受控后台命令未在有限期限内收尾')
+        self.assertEqual(marker.read_text().strip(), '124')
+
+    @unittest.skipUnless(os.name == 'posix', '真实信号取消仅验证 POSIX')
+    def test_sigterm_records_cancel_and_stops_child(self):
+        import signal
+        log = self.root / 'cancel.log'
+        pidfile = self.root / 'child.pid'
+        code = f'import os,time; from pathlib import Path; Path({str(pidfile)!r}).write_text(str(os.getpid())); time.sleep(30)'
+        process = subprocess.Popen([sys.executable, str(SCRIPT), 'wrap', '--log', str(log),
+                                    '--root', str(self.root), '--', sys.executable, '-c', code],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 5
+            while not pidfile.exists() and time.monotonic() < deadline and process.poll() is None:
+                time.sleep(0.05)
+            self.assertTrue(pidfile.exists(), '必须先启动被测子进程，才能验证取消分支')
+            process.send_signal(signal.SIGTERM)
+            self.assertEqual(process.wait(timeout=10), 143)
+            self.assertEqual(Path(str(log) + '.exit').read_text().strip(), '143')
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pidfile.read_text()), 0)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+            if pidfile.exists():
+                try:
+                    os.kill(int(pidfile.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_timeout_must_be_positive_finite(self):
+        for value in ('0', '-1', 'nan', 'inf'):
+            result = self.run_cli('wrap', '--timeout', value, '--', sys.executable, '-c', 'print("ran")')
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn('ran', result.stdout)
 
     def test_check_exit_codes_and_json(self):
         bad = self.run_cli("check", "--command", "pytest tests", "--root", str(self.root), "--json")

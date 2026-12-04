@@ -300,21 +300,28 @@ def snapshot_changed(before, after):
 
 
 @contextmanager
-def lock(root, name, cancel_event=None):
+def lock(root, name, cancel_event=None, wait_seconds=60.0):
+    """有限取锁；执行超时尚未开始计时，不能靠它终止锁等待。"""
+    if not math.isfinite(wait_seconds) or wait_seconds <= 0:
+        raise LedgerError("锁等待上限必须为正有限秒数")
     directory = Path(ensure_runtime_dir(root)) / "locks"
     directory.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + wait_seconds
     with (directory / ("test-ledger." + name + ".lock")).open("a+b") as stream:
-        if cancel_event is None:
-            file_lock.lock(stream)
-        else:
-            while True:
-                if cancel_event.is_set():
-                    raise LedgerError("CANCELLED：等待测试命令锁时已取消")
-                try:
-                    file_lock.lock(stream, blocking=False)
-                    break
-                except BlockingIOError:
-                    cancel_event.wait(.05)
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise LedgerError("CANCELLED：等待测试命令锁时已取消")
+            try:
+                file_lock.lock(stream, blocking=False)
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LedgerError(f"LOCK_TIMEOUT：等待测试账本锁 {name} 超过 {wait_seconds:g} 秒；未执行，不解除他人锁")
+                if cancel_event is not None:
+                    cancel_event.wait(min(.05, remaining))
+                else:
+                    time.sleep(min(.05, remaining))
         try:
             yield stream.fileno()
         finally:
@@ -763,6 +770,8 @@ def _run(root, cwd, scope, env_id, command, inputs=(), force=False, timeout=None
         else:
             from execution_policy import step_timeout
             timeout = step_timeout(root, execution_context, "command", timeout, action=action)
+    if timeout is None:
+        timeout = 900.0  # 无上下文的兼容入口也只执行一次有限任务。
     context = {"root": str(root), "cwd": str(cwd), "scope": scope, "env_id": env_id,
                "environment_hash": environment_hash(), "command": list(command),
                # full 默认剩余预算随结算变化，不能让同树已通过证据因此失效。
@@ -785,7 +794,8 @@ def _run(root, cwd, scope, env_id, command, inputs=(), force=False, timeout=None
     key = digest(context)
     selected_paths = scope_binding["plan"].get("validation_files") if scope_binding else None
     progress = getattr(_batch, "progress", None)
-    with lock(ledger, key, cancel_event=cancel_event) as command_lock:
+    with lock(ledger, key, cancel_event=cancel_event,
+              wait_seconds=timeout) as command_lock:
         if execution_context is not None and progress is None:
             estimate = snapshot_estimate(root, inputs, selected_paths)
             with lock(ledger, "write"):

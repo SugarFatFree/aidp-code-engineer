@@ -76,6 +76,7 @@
 | `test_docker_host_user.py` | `docker_host_user.py` 补 `--user`、容器内 `-u` 不算、脚本 `--check` 续行/豁免/退出码 | `python3 .aidp/scripts/tests/test_docker_host_user.py` | Python 标准库 |
 | `test_entry_gate.py` | `entry_gate.py` 入口协议判定（resolve 上下文新鲜期 / 归属 / 状态、branch-policy 读取标记、formal/tick 同门、只读身份切换不得复用旧写权限）及 `aidp_config.py branch-policy` 落标记 | `python3 .aidp/scripts/tests/test_entry_gate.py` | Python 标准库 + `git` |
 | `test_unattended_edges.py` | JSON渲染取证正反例、实测参数、脏树默认及旧运行路径说明 | `python3 .aidp/scripts/tests/test_unattended_edges.py` | Python标准库、Bash |
+| `test_autopilot_audit_authorization.py` | 终审真实授权（docs-audit 来源、NOT_REQUESTED 与 UNVERIFIED 边界）、按版本/build/父链定位只读测试子上下文、旧 build 收尾不推进游标 | `python3 .aidp/scripts/tests/test_autopilot_audit_authorization.py` | Python 标准库 |
 | `test_aidp_json.py` | `aidp_json.py` 取值语义、缺字段退出码 2、禁止命令/流程新增手写单字段取值 | `python3 .aidp/scripts/tests/test_aidp_json.py` | Python 标准库 |
 | `test_dispatch_retry.py` | C1/C2退避封顶、无唤醒源失败处置、成功清零及实际规划围栏 | `python3 .aidp/scripts/tests/test_dispatch_retry.py` | Python标准库、Bash |
 | `test_cicd_deployment.py` | CICD降级probe、need-accept边界、即时冻结及成功出口 | `python3 .aidp/scripts/tests/test_cicd_deployment.py` | Python标准库、离线提供方替身 |

@@ -972,7 +972,7 @@ def test_tick_flags_target_version_no_fallback():
     (d / "memory").mkdir()
     # 原生运行包使用实体副本；夹具至少复制执行链需要的三个脚本。
     (d / ".aidp/scripts").mkdir(parents=True)
-    for name in ("autopilot_tick_flags.py", "baseline_edit.py", "aidp_runtime.py"):
+    for name in ("autopilot_tick_flags.py", "baseline_edit.py", "aidp_runtime.py", "file_lock.py"):
         shutil.copy2(repo / ".aidp/scripts" / name, d / ".aidp/scripts" / name)
     (d / "memory/.sprint-autopilot-baseline.json").write_text(json.dumps({
         "autopilot": {"target_version": "", "pre_release_version": "V0.1.0"},
@@ -1021,8 +1021,11 @@ def _check_prerelease_cross_shell_gate():
         root = Path(td)
         (root / "memory").mkdir()
         (root / ".aidp/scripts").mkdir(parents=True)
-        for name in ("autopilot_tick_flags.py", "baseline_edit.py", "aidp_runtime.py", "vcs.py", "autopilot_fail_handle.py"):
-            shutil.copy2(repo / ".aidp/scripts" / name, root / ".aidp/scripts" / name)
+        # autopilot_tick_flags 经 file_lock 取 tick 锁；漏复制会让子进程 "No module named file_lock"
+        # 被误判成「另一 tick 在跑」而假红。按执行链补齐所需模块。
+        for _name in ("autopilot_tick_flags.py", "baseline_edit.py", "aidp_runtime.py", "vcs.py",
+                      "autopilot_fail_handle.py", "file_lock.py"):
+            shutil.copy2(repo / ".aidp/scripts" / _name, root / ".aidp/scripts" / _name)
         baseline = root / "memory/.sprint-autopilot-baseline.json"
         script = root / ".aidp/scripts/autopilot_tick_flags.py"
         baseline.write_text(json.dumps({"versions": {"V0.1.0": {"phase_beta_done_at": "2026-09-01"}},
@@ -2918,6 +2921,13 @@ def test_design_anchor_gate():
     cp = subprocess.run([sys.executable, script, "--root", str(root), "--version", "V0.1.0",
                          "--paths", "docs/nope.md"], capture_output=True, text=True)
     check("★ --paths 指向不存在文件 → exit 2 且点名", cp.returncode == 2 and "nope.md" in cp.stderr)
+    # 第二种 applicable:false 原因：--code 指向无源码目录（代码路径/cwd 传错）→ 按 reason 区分、不得记通过
+    empty_code = root / "code/empty"
+    empty_code.mkdir(parents=True)
+    (root / "docs/design/detail/V0.1.0/03_空码.md").write_text("字段 `EMPTY_ANCHOR_X` 须实现。\n", encoding="utf-8")
+    rc, d = gate("--code", "code/empty", "--paths", "docs/design/detail/V0.1.0/03_空码.md")
+    check("★ code 目录下无可扫源码 → applicable=false 且 reason 点名「无可扫源码」",
+          rc == 0 and d["applicable"] is False and "无可扫源码" in d.get("reason", ""))
     cp = subprocess.run([sys.executable, script, "--root", str(root), "--version", "V0.1.0",
                          "--changed-only"], capture_output=True, text=True)
     check("★ --changed-only 非 git 目录 → exit 2 unsupported（不静默通过）",
@@ -3746,7 +3756,10 @@ def test_autopilot_mainline_regressions():
     # 解冻脚本语义：只清同作用域、不误清他人
     tmp = Path(tempfile.mkdtemp())
     (tmp / ".aidp/scripts").mkdir(parents=True)
-    shutil.copy(repo / ".aidp/scripts/baseline_edit.py", tmp / ".aidp/scripts/baseline_edit.py")
+    # baseline_edit.py 依赖同目录运行包模块（aidp_runtime / aidp_paths 等），
+    # 只复制单个文件会让子进程 import 失败、解冻恒 cleared:false —— 整目录复制。
+    for _f in (repo / ".aidp/scripts").glob("*.py"):
+        shutil.copy(_f, tmp / ".aidp/scripts" / _f.name)
     (tmp / "memory").mkdir()
     (tmp / "memory/.sprint-autopilot-baseline.json").write_text(
         json.dumps({"preflight_fail_reason": "prd-root-missing",
@@ -6128,7 +6141,8 @@ def test_tick_namespace_isolation():
     scripts = Path(__file__).resolve().parents[1]
     root = Path(tempfile.mkdtemp())
     (root / ".aidp/scripts").mkdir(parents=True)
-    for n in ("autopilot_tick_flags.py", "baseline_edit.py", "aidp_runtime.py"):
+    # autopilot_tick_flags 以 file_lock 取 tick 锁；漏复制会 "No module named file_lock" 而假红。
+    for n in ("autopilot_tick_flags.py", "baseline_edit.py", "aidp_runtime.py", "file_lock.py"):
         shutil.copy(scripts / n, root / ".aidp/scripts" / n)
     (root / "memory").mkdir()
     (root / "memory/.sprint-autopilot-baseline.json").write_text('{"versions":{}}', encoding="utf-8")
@@ -6582,10 +6596,14 @@ def test_handback_check():
 
     # --record 落痕，供下一轮 Phase 0.0.0bis 开局识别
     import subprocess
-    shutil_src = os.path.join(os.path.dirname(HERE), "baseline_edit.py")
+    scripts_dir = os.path.dirname(HERE)
     (root / ".aidp/scripts").mkdir(parents=True, exist_ok=True)
     import shutil as _sh
-    _sh.copy(shutil_src, root / ".aidp/scripts/baseline_edit.py")
+    # baseline_edit 依赖同目录运行包模块；只复制单文件会让 --record 写入失败而假红。
+    for _n in ("baseline_edit.py", "aidp_runtime.py", "file_lock.py"):
+        _src = os.path.join(scripts_dir, _n)
+        if os.path.isfile(_src):
+            _sh.copy(_src, root / ".aidp/scripts" / _n)
     run(bl(0, "3.2-dev"), "--record")
     saved = json.loads((root / "memory/.sprint-autopilot-baseline.json").read_text(encoding="utf-8"))
     check("★ --record 把判定写回 autopilot.last_handback（下一轮开局可读）",
@@ -7283,7 +7301,7 @@ def test_deploy_pending_and_frontend_evidence():
         root = Path(td)
         (root / "memory").mkdir()
         (root / ".aidp/scripts").mkdir(parents=True)
-        for name in ("baseline_edit.py", "aidp_runtime.py", "vcs.py", "autopilot_tick_flags.py"):
+        for name in ("baseline_edit.py", "aidp_runtime.py", "vcs.py", "autopilot_tick_flags.py", "file_lock.py"):
             shutil.copy2(repo / ".aidp/scripts" / name, root / ".aidp/scripts" / name)
         baseline = root / "memory/.sprint-autopilot-baseline.json"
         poll = root / "memory/.aidp/cicd-poll.json"

@@ -44,6 +44,8 @@
     （锚点本就可能由范围外文件实现，只搜范围内文件会制造成片假阳性）。
   · 范围内没有任何设计文档 → 明确 `applicable=false`（`[SKIP] 范围内无设计文档…`，exit 0），
     JSON 带 `scope` 字段；调用方需把设计文档并入清单，否则本维度没有可核验对象。
+  · 另一路 `applicable=false`（exit 0）：`--code` 目录下无可扫源码（常见于代码路径 / cwd 传错）。
+    两种 N/A 都按 `reason` 区分，调用方须如实记「未核验」，⛔ 不得记通过。
   · 范围模式**仍要求 `--version`**（缺则 exit 2）；`--paths` 含不存在的文件 → exit 2 并列出；
     `--changed-only` 无 git / 非 git 仓库 → exit 2 报 unsupported，⛔ 不静默通过也不回退全量。
 

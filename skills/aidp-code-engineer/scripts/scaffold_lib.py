@@ -51,8 +51,13 @@ GATED_DIRS = ("agents", "commands", "rules", "flows", "reference", "hooks", "tem
 # 不受版本门控：字节不同即覆盖。
 UNGATED_DIRS = ("scripts",)
 MIRROR_DIRS = ("agents", "commands", "rules", "flows", "reference", "scripts", "hooks", "templates", "plugins")
-# 模板项目自有、不下发的资产（相对 `.aidp/`）：回归单测与设计目标棘轮 baseline（`设计目标.md` 本身不下发）
-TEMPLATE_OWNED = ("scripts/tests/", "scripts/design-goals-baseline.txt")
+# 模板项目自有、不下发的资产（相对 `.aidp/`）：
+# - `scripts/tests/`：本仓回归单测
+# - `scripts/design-goals-baseline.txt`：设计目标棘轮 baseline（`设计目标.md` 本身也不下发）
+# - `scripts/stale-phrases.txt`：陈旧短语黑名单数据，**内容全是本仓版本演进史**（旧目录名 / 旧
+#   口径 / 旧命令写法，按版本一行条）。随 `scripts/` 下发会让下游收到模板的维护史；而下游跑
+#   `check_stale_phrases` 时因根无 `版本变更历史.md` 恒 N/A（脚本在、数据不用），故数据文件不下发。
+TEMPLATE_OWNED = ("scripts/tests/", "scripts/design-goals-baseline.txt", "scripts/stale-phrases.txt")
 # Agent 原生运行包包含完整静态运行契约；脚手架自身与模板维护资产不递归下发。
 RUNTIME_DIRS = (
     "agents", "commands", "flows", "hooks", "plugins", "reference",
@@ -62,6 +67,7 @@ RUNTIME_EXCLUDES = (
     "skills/aidp-code-engineer/",
     "scripts/tests/",
     "scripts/design-goals-baseline.txt",
+    "scripts/stale-phrases.txt",
 )
 # 脚手架自身安装到下游时不带的子树（相对 skill 目录）：模板回归单测、下游模板真源（下游只用派生出的 assets/）
 SELF_INSTALL_EXCLUDE = ("scripts/tests/", "sources/")

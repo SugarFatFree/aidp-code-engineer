@@ -88,22 +88,9 @@ paths:
 
 **这是纯静态检查**（grep 级文本分析），**不编译、不打包、不起服务、不起 Spring 容器**，成本与现有 grep 类检查同量级，完全符合「开发期只做轻量校验」。
 
-**覆盖三类「编译无感、启动期爆炸」问题**：
+**判定口径（三类问题 / 来源命中 / severity 分档 / 「同类型既有惯例」提示）的单一信源 = `code-verification-loop` 的 `references/flow-dims-static-gates.md` 维度 6 与 `references/stack-java-spring.md` §一（含实测误报数据、`new T(` 惯例提示）——本文件不复述判据，只留动机与调用契约（约定 21）。**
 
-1. **DI bean 不可解析**：对本次变更类的注入点（`@Autowired`/`@Resource`/`@Inject` 字段、`@RequiredArgsConstructor`+`private final` 构造注入、显式构造参数、setter 注入），提取注入类型 `T`，在全仓判定是否存在 bean 来源——三类来源命中任一即可解析：
-   - **项目内组件**：`T` 的定义类带 `@Service`/`@Component`/`@Repository`/`@Controller`/`@RestController`/`@Configuration`/`@Mapper`/`@FeignClient`/`@Aspect` 或 `@ConfigurationProperties`（含 `@EnableConfigurationProperties(T.class)` 注册）；`T` 是接口/父类时，其带注解实现类 `implements/extends T` 也算来源；`@MapperScan` 约定下仓内 `*Mapper`/`*Dao` 接口视为已注册
-   - **显式 `@Bean`**：全仓存在返回类型为 `T` 的 `@Bean` 方法
-   - **框架自动配置**：命中白名单（`StringRedisTemplate`/`RedisTemplate`/`ObjectMapper`/`DataSource`/`JdbcTemplate`/`JavaMailSender`/`ElasticsearchOperations`/… 等 starter 自动装配 bean）
-2. **多 bean 无 `@Qualifier`**：注入类型有 ≥2 个候选 bean 且注入点未加 `@Qualifier`/未有 `@Primary` 消歧 → 启动期 `NoUniqueBeanDefinitionException` **风险**（Spring 会先按字段名匹配 beanName 兜底，故判 **Warn** 而非 Critical）
-3. **`@Value` 键缺失**：`@Value("${key}")` 无默认值、且 `application*.yml`/`.properties`（relaxed binding：忽略 `-`/`_`/大小写）与 `docs/deployment/*/配置文件/增量/` 下的同名增量配置文件均无该键 → 启动期占位符解析失败
-
-**severity 口径（高精度优先，避免噪音误阻断）**：
-- **Critical**（近乎确定不可解析）：① 框架不自动装配的常见误注入类型（`RestTemplate`/`WebClient`/`OkHttpClient`/`HttpClient` 等——本项目既有惯例是构造函数内 `new RestTemplate()`，误写成注入即必炸）；② 仓内已定义为**具体类**却无组件注解/`@Bean`/`@ConfigurationProperties`；③ `@Value` 键确缺无默认值
-- **Warn**（静态无法确证、容忍跨模块/外部 starter）：接口/抽象类无带注解实现、多 bean 无消歧、全仓无来源但可能来自未扫描模块
-
-**「同类型既有惯例」提示（最有用的一行）**：命中 DI 不可解析时，脚本 grep `new T(` 的现有位置一并给出——不只说「找不到 bean」，还告诉你**这个项目里同类型是怎么用的**，把一次告警直接变成一次修复。
-
-**落地**：确定性静态分析，Spring/Java 探测、非 Java 项目静默跳过。回检三处——① **主检测点** = `code-verification-loop` 维度 6「DI 依赖可解析性」（测试期，Critical 命中回 `/sprint-bugfix`）② **开发期前置门** = `/sprint-dev` 后端阶段静态门（`--changed-only`，与 `mvn compile`「编译查不出的那一半」并列，早于 CICD 拦下）③ 本详规写动机与判定口径。命令端只编排调脚本、不复述判定逻辑（约定 21）。
+**落地**：确定性静态分析，Spring/Java 探测、非 Java 项目静默跳过。回检三处——① **主检测点** = `code-verification-loop` 维度 6「DI 依赖可解析性」（测试期，Critical 命中回 `/sprint-bugfix`）② **开发期前置门** = `/sprint-dev` 后端阶段静态门（`--changed-only`，与 `mvn compile`「编译查不出的那一半」并列，早于 CICD 拦下）③ 本详规只写动机与调用契约。命令端只编排调脚本、不复述判定逻辑（约定 21）。
 
 > ★ **唯一实现 = `{{AIDP_HOME}}/skills/code-verification-loop/scripts/check_di_resolvability.py`**（CVL SKILL 内置），①主检测点与②开发期前置门**共用同一个脚本**，不存在第二份。
 > CLI：`<code_dir> [--changed-only [--base <ref>]] [--json] [--strict] [--config-keys-file <f>]`；退出码 `0`=通过/不适用 · `1`=有 Critical · `2`=入参或环境错（目录不存在等，修参数重跑、**不算违规**）**或 `--json.unreadable_files` 非空**（有 `.java` 读不出：权限 / 断链符号链接 → **本维度结论不可信**，须修好文件后重跑，⛔ 不得按「不算违规」略过）。

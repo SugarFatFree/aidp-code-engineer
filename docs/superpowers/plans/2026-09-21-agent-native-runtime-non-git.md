@@ -29,7 +29,7 @@
 ### Task 1: 锁定无 `.aidp` 的下游目录契约
 
 **Files:**
-- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`
+- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 - Modify: `.aidp/scripts/tests/test_agent_sync.py`
 - Modify: `.aidp/scripts/tests/test_agent_sync_router.py`
 
@@ -95,7 +95,7 @@ assert not (project / ".agents/skills/aidp-code-engineer").is_symlink()
 - [ ] **Step 5: 运行测试确认红灯**
 
 ```bash
-python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 python3 .aidp/scripts/tests/test_agent_sync.py
 python3 .aidp/scripts/tests/test_agent_sync_router.py
 ```
@@ -105,7 +105,7 @@ Expected: FAIL，现有实现仍创建根 `.aidp` 并依赖链接真源。
 - [ ] **Step 6: 提交测试**
 
 ```bash
-git add .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py \
+git add .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py \  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
   .aidp/scripts/tests/test_agent_sync.py .aidp/scripts/tests/test_agent_sync_router.py
 git commit -m "test: define agent-native runtime layout" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
 ```
@@ -465,7 +465,7 @@ git commit -m "refactor: sync agents from native runtime packages" -m "Co-Author
 
 **Files:**
 - Modify: `.aidp/skills/aidp-code-engineer/scripts/scaffold.py`
-- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`
+- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 
 - [ ] **Step 1: 移除 Git 硬门测试**
 
@@ -513,7 +513,7 @@ init、migrate、upgrade 只要包含 DSH 都调用一次。使用 `stdin=DEVNUL
 - [ ] **Step 5: 运行脚手架测试**
 
 ```bash
-python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 python3 -m unittest discover -s .aidp/skills/aidp-code-engineer/scripts/tests
 ```
 
@@ -523,7 +523,7 @@ Expected: Git/非 Git、三模式、DSH 三模式 ensure、失败继续、运行
 
 ```bash
 git add .aidp/skills/aidp-code-engineer/scripts/scaffold.py \
-  .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+  .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 git commit -m "feat: initialize agent-native runtime packages" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
 ```
 
@@ -532,7 +532,7 @@ git commit -m "feat: initialize agent-native runtime packages" -m "Co-Authored-B
 **Files:**
 - Modify: `.aidp/skills/aidp-code-engineer/scripts/scaffold.py`
 - Modify: `.aidp/skills/aidp-code-engineer/scripts/scaffold_lib.py`
-- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`
+- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 
 - [ ] **Step 1: 编写成功迁移测试**
 
@@ -586,7 +586,7 @@ def migrate_legacy_runtime(root: Path, agents: list[str], report: Report) -> boo
 - [ ] **Step 5: 运行测试**
 
 ```bash
-python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 ```
 
 Expected: 成功、备份、四类回滚和同版本 migrate 通过。
@@ -596,7 +596,7 @@ Expected: 成功、备份、四类回滚和同版本 migrate 通过。
 ```bash
 git add .aidp/skills/aidp-code-engineer/scripts/scaffold.py \
   .aidp/skills/aidp-code-engineer/scripts/scaffold_lib.py \
-  .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+  .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 git commit -m "feat: migrate legacy aidp runtime atomically" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
 ```
 
@@ -604,7 +604,7 @@ git commit -m "feat: migrate legacy aidp runtime atomically" -m "Co-Authored-By:
 
 **Files:**
 - Modify: `.aidp/skills/aidp-code-engineer/scripts/verify.py`
-- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`
+- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 
 - [ ] **Step 1: 增加新布局 verify 测试**
 
@@ -632,7 +632,7 @@ Git 跟踪、凭据跟踪、备份跟踪等检查在 `vcs_mode=none` 下输出 `
 - [ ] **Step 5: 运行测试**
 
 ```bash
-python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 python3 -m unittest discover -s .aidp/skills/aidp-code-engineer/scripts/tests
 ```
 
@@ -642,7 +642,7 @@ Expected: 新布局、双运行包和非 Git verify 用例全部通过。
 
 ```bash
 git add .aidp/skills/aidp-code-engineer/scripts/verify.py \
-  .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+  .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 git commit -m "feat: verify native runtimes without git" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
 ```
 
@@ -822,7 +822,7 @@ git commit -m "docs: document native runtime and non-git mode" -m "Co-Authored-B
 **Files:**
 - Generated: `.aidp/skills/aidp-code-engineer/assets/**`
 - Test: `.aidp/skills/aidp-code-engineer/scripts/tests/test_runtime_layout.py`
-- Test: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`
+- Test: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 
 - [ ] **Step 1: 同步记忆和 bundle**
 

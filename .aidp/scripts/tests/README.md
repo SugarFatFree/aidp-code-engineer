@@ -4,7 +4,7 @@
 
 > ★ **新增测试文件必须【同时】登记进 `run.sh` 与下方文件表**：漏登 `run.sh` = 该套件永远绿不了也红不了（`test_guard_scripts.py` 的「run.sh 收录全部 test_* 文件」用例会机器回检）；漏登文件表 = 维护者按表核对时会以为它不存在，改动相关脚本时不会想到要跑它。
 
-**执行范围以根 `AGENTS.md`「维护验证：默认按影响范围」为准**：日常选择下表中受影响的测试或用例；审计、提交本身不要求全量。需要完整验收时，在仓库根运行 `bash .aidp/scripts/tests/run.sh`，末尾汇总「套件数 · 断言 passed / failed / skipped」，任一套件失败即非零退出。它已包含脚手架侧测试，无需再单独重复跑整个脚手架测试目录。
+**执行范围以根 `AGENTS.md`「维护验证：默认按影响范围」为准**：日常选择下表中受影响的测试或用例；审计、提交本身不要求全量。需要完整验收时，在仓库根运行 `bash .aidp/scripts/tests/run.sh`，末尾汇总「套件数 · 断言 passed / failed / skipped」，任一套件失败即非零退出。可按核数提速：`RUN_JOBS=N bash .aidp/scripts/tests/run.sh`（默认 1 = 串行；套件输出顺序、计数口径与退出码不变）。它已包含脚手架侧测试，无需再单独重复跑整个脚手架测试目录。
 
 | 文件 | 覆盖 | 运行 | 依赖 |
 |------|------|------|------|
@@ -94,7 +94,8 @@
 | `test_doc_reference_guards.py` | 文档引用与开源卫生三道门，及后补四道文档描述面守卫（`check_readme_registry.py` README 登记 / `check_cn_count_claims.py` 中文数字计数 / `check_stale_phrases.py` 陈旧短语黑名单 / `check_identity_source.py` 扫描面扩到 `agents/` 与 `docs/init/`，另 `check_loop_examples.py` 的 `--no-loop` 判据在 `test_guard_scripts.py`）：`check_code_symbol_refs.py`（`脚本::符号` 存在性）/ `check_cli_invocation.py`（子命令与 flag 归属）/ `check_private_markers.py`（内网地址 / 主机名 / MCP 服务名 / 下游项目名 / 示例子项目名 / 本地名单）双侧对照 + `--self-check` | `python3 .aidp/scripts/tests/test_doc_reference_guards.py` | Python 标准库 |
 | `test_convention_coverage.py` | `reference/约定覆盖清单.md` 与 `light-entry.md`「动作 → 必读约定」表：约定 1–41 逐条恰好一行且与 `core-conventions.md` 编号一致、状态取值合法、表内引用的脚本 / hook / 函数真实存在、标 A/B/C 的行写出检查名、对照表并集覆盖全部编号、指针与 README 登记 | `python3 .aidp/scripts/tests/test_convention_coverage.py` | Python 标准库 |
 | `test_assert_gate_ran.py` | 外部机器门读取不完整不通过，空输入豁免不可吞读取错误，混合失败保留质量详情及原始诊断 | `python3 .aidp/scripts/tests/test_assert_gate_ran.py` | Python 标准库 |
-| **脚手架侧（不在本目录、由 `run.sh` 一并调起）** | `skills/aidp-code-engineer/scripts/tests/` 下的 `test_mirror.py` / `test_scaffold_lib.py` / `test_runtime_layout.py` / `test_installed_init_docs.py` / `test_scaffold_modes.py` / `test_verify_guard_observability.py` / `test_bundle_skill_mask.py` / `test_sync_memory_md.py` / `test_downstream_portability.py` / `test_dsh_plugin_state.py` / `test_migrate_detect.py` / `test_memory_unify.py` / `test_upgrade_baseline_loss.py` | 见 `run.sh`「脚手架 skill 侧」段 | Python 标准库 |
+| **脚手架侧（不在本目录、由 `run.sh` 一并调起）** | `skills/aidp-code-engineer/scripts/tests/` 下的 `test_mirror.py` / `test_scaffold_lib.py` / `test_runtime_layout.py` / `test_installed_init_docs.py` / `test_scaffold_init.py` / `test_scaffold_upgrade.py` / `test_scaffold_migrate.py` / `test_scaffold_preflight.py` / `test_scaffold_verify.py` / `test_scaffold_diagnostics.py` / `test_verify_guard_observability.py` / `test_bundle_skill_mask.py` / `test_sync_memory_md.py` / `test_downstream_portability.py` / `test_dsh_plugin_state.py` / `test_migrate_detect.py` / `test_memory_unify.py` / `test_upgrade_baseline_loss.py` | 见 `run.sh`「脚手架 skill 侧」段 | Python 标准库 |
+| `cleanup_tmp_test_leftovers.py` | 清理测试遗留的 `/tmp/tmp*`、`/tmp/aidp-*` 临时目录（只删无进程占用的；只读文件先放开权限）。`run.sh` 收尾自动调用；审计任务完成后手工跑一次。**模板专属、不下发** | `python3 .aidp/scripts/tests/cleanup_tmp_test_leftovers.py [--dry-run] [--json]` | Python 标准库 |
 | `sync_group_table.py` | 维护工具：把 `test_guard_scripts.py` 的实跑分组同步进本 README 的分组表 | `python3 .aidp/scripts/tests/sync_group_table.py` | Python 标准库 |
 | `fixtures/*.js` | AI 报告数据缺陷形态的回归样本（脱敏） | — | — |
 | `run.sh` | 一次跑全部 | `bash .aidp/scripts/tests/run.sh` | 同上 |

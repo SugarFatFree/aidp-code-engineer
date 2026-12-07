@@ -3,6 +3,7 @@
 """Agent 原生 AIDP 运行包的确定性渲染、校验与原子安装。"""
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -96,6 +97,10 @@ def old_runtime_findings(text: str):
                 fence = None
                 executable = False
             continue
+        if ".aidp" not in line:
+            # 受管目录名不含 `.aidp`，绝大多数正文行在这里就能跳过；
+            # 正则带嵌套量词，逐行跑全量 finditer 会是安装耗时的大头。
+            continue
         for match in _OLD_RUNTIME_RE.finditer(line):
             value = match.group(0)
             normalized = posixpath.normpath(value)
@@ -186,6 +191,14 @@ def _is_text(data: bytes) -> bool:
         return False
 
 
+@functools.lru_cache(maxsize=8)
+def _template_leak_pattern(normalized_root: str):
+    return re.compile(
+        r"(?<![A-Za-z0-9_.-])" + re.escape(normalized_root) + r"(?=$|/)",
+        re.IGNORECASE if re.match(r"^[A-Za-z]:/", normalized_root) else 0,
+    )
+
+
 def _template_path_leaks(line: str, template_root: object) -> bool:
     if template_root is None:
         return False
@@ -194,11 +207,9 @@ def _template_path_leaks(line: str, template_root: object) -> bool:
         return False
     normalized_line = line.replace("\\", "/")
     normalized_root = root.replace("\\", "/").rstrip("/")
-    pattern = re.compile(
-        r"(?<![A-Za-z0-9_.-])" + re.escape(normalized_root) + r"(?=$|/)",
-        re.IGNORECASE if re.match(r"^[A-Za-z]:/", normalized_root) else 0,
-    )
-    return bool(pattern.search(normalized_line))
+    # ⛔ 原实现每个文件每行都 `re.compile` 一次：一次安装 18 万次编译、1 秒以上。
+    #    模式只随模板根变化，缓存后同一进程内复用。
+    return bool(_template_leak_pattern(normalized_root).search(normalized_line))
 
 
 def _reject_hardcoded_home(text: str, home: str) -> None:
@@ -216,18 +227,24 @@ def _reject_hardcoded_home(text: str, home: str) -> None:
     4. **认 `runtime-path-ignore:` 豁免** —— 适配位对照表要逐字写出两个 Agent 的目录。
     """
     foreign = [value for value in RUNTIME_HOME.values() if value != home]
+    # 只查「外来根 + 受管目录」的完整串。先按外来根做一次定位（每行至多 2 次 find），
+    # 再核对紧随其后的是不是受管目录；避免旧的 行×根×目录 三重循环。
+    # ⚠️ 预筛必须按**外来根**而不是 `/受管目录/` 做：`.agents/commands/a.md` 里
+    #    `commands/` 前面是 `.agents/` 而不是斜杠，按后者筛会整片漏判。
     for line_no, line in enumerate(text.splitlines(), 1):
         if _IGNORE_PATH_RE.search(line):
             continue
         for hardcoded_home in foreign:
-            for owned in RUNTIME_DIRS:
-                needle = f"{hardcoded_home}/{owned}/"
-                index = line.find(needle)
-                while index != -1:
-                    if line[max(0, index - 2):index] != "~/":
-                        raise ValueError(
-                            f"模板必须使用 {{{{AIDP_HOME}}}}，不得硬编码 {needle}（第 {line_no} 行）")
-                    index = line.find(needle, index + 1)
+            prefix = f"{hardcoded_home}/"
+            index = line.find(prefix)
+            while index != -1:
+                rest = line[index + len(prefix):]
+                owned = next((item for item in RUNTIME_DIRS
+                              if rest.startswith(item + "/")), None)
+                if owned is not None and line[max(0, index - 2):index] != "~/":
+                    raise ValueError(
+                        f"模板必须使用 {{{{AIDP_HOME}}}}，不得硬编码 {prefix}{owned}/（第 {line_no} 行）")
+                index = line.find(prefix, index + 1)
 
 
 def render_text(text: str, home: str, template_root: object = None,
@@ -519,7 +536,14 @@ def validate_runtime(runtime: Path, expected_home: Optional[str] = None,
            or name in manifest.get("user_files", []) for name in local):
         raise ValueError("运行包 manifest local_modifications 只能登记受管门控契约")
     expected_files.update(local)
-    actual = {relative: _file_metadata(path) for relative, path in _runtime_files(runtime)}
+    # ⛔ 一次遍历、一次读取：原实现先把整棵运行包走两遍（指纹一遍、正文校验一遍），
+    #    每个文件读两次字节。这里按同一份快照判两件事，语义不变（哈希与模式取自同一份字节）。
+    scanned = []
+    actual = {}
+    for relative, path in _runtime_files(runtime):
+        data = path.read_bytes()
+        scanned.append((relative, data))
+        actual[relative] = {"sha256": hashlib.sha256(data).hexdigest(), "mode": _file_mode(path)}
     # ⛔ 判据是「清单内的文件缺了或变了」，不是「实际集合与清单完全相等」：
     #    运行根降层之后那批目录是**共享的** —— 脚手架 skill 装在 `skills/aidp-code-engineer/`、
     #    插件 namespace 由 agent_sync 铺在 `skills/<plugin>/`、项目还会有自有的 skill 与命令。
@@ -536,14 +560,13 @@ def validate_runtime(runtime: Path, expected_home: Optional[str] = None,
         raise ValueError("运行包文件指纹漂移：" + "；".join(detail))
     home = expected_home or RUNTIME_HOME[manifest["source"]]
     _validate_source_home(manifest["source"], home)
-    for relative, path in _runtime_files(runtime):
-        data = path.read_bytes()
+    for relative, data in scanned:
         if not _is_text(data):
             continue
         text = data.decode("utf-8")
         if _TOKEN_RE.search(text):
             raise ValueError(f"运行包含未解析占位符: {relative}")
-        _reject_old_runtime_paths(text, path)
+        _reject_old_runtime_paths(text, relative)
         if "{{AIDP_HOME}}" in text:
             raise ValueError(f"运行包含未解析 AIDP_HOME: {relative}")
         # 与 `_reject_hardcoded_home` 同一口径：只查「别的 Agent 的运行根 + 受管目录」，
@@ -555,14 +578,16 @@ def validate_runtime(runtime: Path, expected_home: Optional[str] = None,
             for configured_home in RUNTIME_HOME.values():
                 if configured_home == home:
                     continue
-                for owned in RUNTIME_DIRS:
-                    needle = f"{configured_home}/{owned}/"
-                    index = line.find(needle)
-                    while index != -1:
-                        if line[max(0, index - 2):index] != "~/":
-                            raise ValueError(
-                                f"运行包含其他目标的 AIDP_HOME: {relative}（{needle}）")
-                        index = line.find(needle, index + 1)
+                prefix = f"{configured_home}/"
+                index = line.find(prefix)
+                while index != -1:
+                    rest = line[index + len(prefix):]
+                    owned = next((item for item in RUNTIME_DIRS
+                                  if rest.startswith(item + "/")), None)
+                    if owned is not None and line[max(0, index - 2):index] != "~/":
+                        raise ValueError(
+                            f"运行包含其他目标的 AIDP_HOME: {relative}（{prefix}{owned}/）")
+                    index = line.find(prefix, index + 1)
     if home not in RUNTIME_HOME.values():
         raise ValueError(f"非法 expected_home: {home}")
     return manifest

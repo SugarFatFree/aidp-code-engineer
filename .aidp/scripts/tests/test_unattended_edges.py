@@ -34,10 +34,18 @@ class UnattendedEdgeTests(unittest.TestCase):
                 fixture = root / 'fixture.py'
                 fixture.write_text('import sys\nsys.stdout.write(' + repr(output) + ')\nsys.exit(' + str(code) + ')\n')
                 runner.write_text(prefix + '\nrun fixture ' + shlex.quote(sys.executable) + ' ' + shlex.quote(str(fixture)) +
-                                  '\nprintf "COUNTS:%s:%s:%s\\n" "$total_pass" "$total_fail" "$total_skip"\n')
-                result = subprocess.run(['bash', str(runner)], capture_output=True, text=True)
+                                  '\ndrain\nprintf "COUNTS:%s:%s:%s\\n" "$total_pass" "$total_fail" "$total_skip"\n')
+                # 固定串行：调用方环境若带 RUN_JOBS 会改变 fixture 的收尾路径，
+                # 但本用例断言的是「串行汇总口径」本身。
+                env = {k: v for k, v in os.environ.items() if k != 'RUN_JOBS'}
+                result = subprocess.run(['bash', str(runner)], capture_output=True, text=True, env=env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(expected, result.stdout)
+                # 同一份汇总函数在并行模式下必须给出相同计数（输出顺序按登记顺序）。
+                env['RUN_JOBS'] = '3'
+                parallel = subprocess.run(['bash', str(runner)], capture_output=True, text=True, env=env)
+                self.assertEqual(parallel.returncode, 0, parallel.stderr)
+                self.assertIn(expected, parallel.stdout)
 
     def test_chain_guard_understands_quoted_context_without_trusting_quoted_flags(self):
         import importlib.util

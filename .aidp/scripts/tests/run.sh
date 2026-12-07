@@ -2,6 +2,8 @@
 # 一次跑**全部**确定性脚本回归单测。任一失败即非零退出（供 CI）。
 #
 # 用法（仓库根）：bash .aidp/scripts/tests/run.sh
+#   RUN_JOBS=N  按 N 路并发执行套件（默认 1 = 原串行行为；需 Bash ≥ 4.3）。
+#               各套件输出与汇总口径、退出码与串行一致，只是重叠执行。
 #
 # ★ 收录铁律：**全仓每一个** `tests/` 目录下的 test_*.py / test_*.js 都必须在此登记
 #   —— 当前有两处：`.aidp/scripts/tests/` 与 `skills/aidp-code-engineer/scripts/tests/`。
@@ -34,24 +36,40 @@ mkdir -p "$log_dir" 2>/dev/null || log_dir="$root"
 log="$(mktemp "$log_dir/test-run.XXXXXX")"
 trap 'rm -f "$log"' EXIT
 
-# run <标题> <命令...>：执行一个套件，汇总其「══ 结果：N passed / M failed[ / K skipped] ══」行
-run() {
-  local title="$1"; shift
+# ── 并行执行（③）：默认串行，`RUN_JOBS=N`（N>1）时按 N 路并发 ──
+# 每个套件写自己的日志与终态文件，主进程按登记顺序汇总——**输出格式、断言计数口径与退出码
+# 与串行完全一致**，只是套件之间重叠执行。计数在子 shell 里算好落盘，主进程只做累加，
+# 避免并发修改全局计数器。
+jobs="${RUN_JOBS:-1}"
+case "$jobs" in ''|*[!0-9]*) jobs=1 ;; esac
+[ "$jobs" -lt 1 ] && jobs=1
+work_dir="$(mktemp -d "$log_dir/test-run-jobs.XXXXXX")"
+trap 'rm -f "$log"; rm -rf "$work_dir"' EXIT
+suite_no=0
+running=0
+declare -a pending_titles=() pending_files=()
+
+# ＄1=编号 ＄2=标题 其余=命令：在子 shell 里跑一个套件并落盘终态
+run_one() {
+  local idx="$1" title="$2"; shift 2
+  local jlog="$work_dir/$idx.log" status="$work_dir/$idx.status"
+  local code=0
+  "$@" >"$jlog" 2>&1 || code=$?
+  printf '%s\n' "$code" > "$status"
+}
+# ＄1=编号 ＄2=标题 ＄3=日志：打印并累计
+collect() {
+  local idx="$1" title="$2" jlog="$3" code="$4"
   echo ""
   echo "════════ ${title} ════════"
-  suites=$((suites + 1))
-  local code=0
-  "$@" >"$log" 2>&1 || code=$?
-  if [ ! -f "$log" ]; then
-    # ★ 日志被外部删了：本套件的断言数无从统计。**大声报出来**，不能默默加 0 ——
-    #   静默少算会让总数看起来一切正常，而真实分母已经缺了一块。
+  if [ ! -f "$jlog" ]; then
     echo "⚠️ 本套件输出丢失（日志文件被外部清理）：${title} —— 断言计数未计入，子进程退出码 ${code}"
     lost_suites+=("$title")
-    : >"$log"
+    return
   fi
-  cat "$log"
+  cat "$jlog"
   local line
-  line="$(grep -E '══ 结果：[0-9]+ passed / [0-9]+ failed' "$log" | tail -1)"
+  line="$(grep -E '══ 结果：[0-9]+ passed / [0-9]+ failed' "$jlog" | tail -1)"
   if [ -n "$line" ]; then
     local p f s
     p="$(sed -E 's/.*结果：([0-9]+) passed.*/\1/' <<<"$line")"
@@ -61,24 +79,20 @@ run() {
     total_fail=$((total_fail + f))
     total_skip=$((total_skip + ${s:-0}))
   fi
-  # 「N passed, M failed」形态
-  line="$(grep -E '^[0-9]+ passed, [0-9]+ failed' "$log" | tail -1)"
+  line="$(grep -E '^[0-9]+ passed, [0-9]+ failed' "$jlog" | tail -1)"
   if [ -n "$line" ]; then
     total_pass=$((total_pass + $(grep -oE '^[0-9]+' <<<"$line")))
     total_fail=$((total_fail + $(sed -E 's/.*, ([0-9]+) failed.*/\1/' <<<"$line")))
   fi
-  # `--selftest` JSON 形态：逐条 {"ok": true|false}
-  if grep -q '"cases"' "$log" && ! grep -qE '══ 结果|^Ran [0-9]+ tests?' "$log"; then
-    total_pass=$((total_pass + $(grep -cE '"ok": ?true' "$log" || true)))
-    total_fail=$((total_fail + $(grep -cE '"ok": ?false' "$log" || true)))
+  if grep -q '"cases"' "$jlog" && ! grep -qE '══ 结果|^Ran [0-9]+ tests?' "$jlog"; then
+    total_pass=$((total_pass + $(grep -cE '"ok": ?true' "$jlog" || true)))
+    total_fail=$((total_fail + $(grep -cE '"ok": ?false' "$jlog" || true)))
   fi
-  # unittest 形态（脚手架侧）：「Ran N tests」+「OK (skipped=K)」
-  line="$(grep -E '^Ran [0-9]+ tests?' "$log" | tail -1)"
+  line="$(grep -E '^Ran [0-9]+ tests?' "$jlog" | tail -1)"
   if [ -n "$line" ]; then
     local n k unittest_summary
     n="$(grep -oE '[0-9]+' <<<"$line" | head -1)"
-    # 反例会打印内层 FAILED/skipped；只取最后一次 Ran 对应的外层终态。
-    unittest_summary="$(grep -E '^(Ran [0-9]+ tests?|OK($| \()|FAILED \()' "$log" | tail -1)"
+    unittest_summary="$(grep -E '^(Ran [0-9]+ tests?|OK($| \()|FAILED \()' "$jlog" | tail -1)"
     case "$unittest_summary" in
       OK*|FAILED*) ;;
       *) lost_suites+=("$title（unittest 终态缺失）"); n=0; code=1 ;;
@@ -96,6 +110,55 @@ run() {
     failed_suites+=("$title")
   fi
 }
+# run <标题> <命令...>：串行直跑；并行时入队，槽满即等一个
+run() {
+  local title="$1"; shift
+  suites=$((suites + 1))
+  suite_no=$((suite_no + 1))
+  if [ "$jobs" -le 1 ]; then
+    local code=0
+    "$@" >"$log" 2>&1 || code=$?
+    collect "$suite_no" "$title" "$log" "$code"
+    return
+  fi
+  run_one "$suite_no" "$title" "$@" &
+  pending_titles+=("$title"); pending_files+=("$suite_no")
+  running=$((running + 1))
+  while [ "$running" -ge "$jobs" ]; do
+    wait -n 2>/dev/null || true
+    running=$((running - 1))
+    local i=0
+    while [ "$i" -lt "${#pending_files[@]}" ]; do
+      local fidx="${pending_files[$i]}" ftitle="${pending_titles[$i]}"
+      if [ -f "$work_dir/$fidx.status" ]; then
+        collect "$fidx" "$ftitle" "$work_dir/$fidx.log" "$(cat "$work_dir/$fidx.status")"
+        pending_files=("${pending_files[@]:0:$i}" "${pending_files[@]:$((i+1))}")
+        pending_titles=("${pending_titles[@]:0:$i}" "${pending_titles[@]:$((i+1))}")
+      else
+        i=$((i + 1))
+      fi
+    done
+  done
+}
+# 并行收尾：等待剩余套件并按登记顺序汇总
+drain() {
+  [ "$jobs" -le 1 ] && return
+  while [ "${#pending_files[@]}" -gt 0 ]; do
+    wait -n 2>/dev/null || true
+    local i=0
+    while [ "$i" -lt "${#pending_files[@]}" ]; do
+      local fidx="${pending_files[$i]}" ftitle="${pending_titles[$i]}"
+      if [ -f "$work_dir/$fidx.status" ]; then
+        collect "$fidx" "$ftitle" "$work_dir/$fidx.log" "$(cat "$work_dir/$fidx.status")"
+        pending_files=("${pending_files[@]:0:$i}" "${pending_files[@]:$((i+1))}")
+        pending_titles=("${pending_titles[@]:0:$i}" "${pending_titles[@]:$((i+1))}")
+      else
+        i=$((i + 1))
+      fi
+    done
+  done
+}
+
 
 # ── 脚本本体（.aidp/scripts/）──
 run "test_report_schema.py（报告数据契约）" python3 .aidp/scripts/tests/test_report_schema.py
@@ -186,7 +249,12 @@ run "test_mirror.py（脚手架侧：本体→bundle 镜像）" python3 skills/a
 run "test_scaffold_lib.py（脚手架侧：脚手架库）" python3 skills/aidp-code-engineer/scripts/tests/test_scaffold_lib.py
 run "test_runtime_layout.py（脚手架侧：Agent 原生运行包渲染）" python3 skills/aidp-code-engineer/scripts/tests/test_runtime_layout.py
 run "test_installed_init_docs.py（脚手架侧：下发文档运行路径）" python3 skills/aidp-code-engineer/scripts/tests/test_installed_init_docs.py
-run "test_scaffold_modes.py（脚手架侧：init / migrate / upgrade 三模式）" python3 skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+run "test_scaffold_init.py（脚手架侧：init 冒烟/首版骨架/运行包布局）" python3 skills/aidp-code-engineer/scripts/tests/test_scaffold_init.py
+run "test_scaffold_upgrade.py（脚手架侧：upgrade 覆盖保护/配置退役/分支策略/可选规则）" python3 skills/aidp-code-engineer/scripts/tests/test_scaffold_upgrade.py
+run "test_scaffold_migrate.py（脚手架侧：migrate 与旧路由迁移/幂等/DSH 插件）" python3 skills/aidp-code-engineer/scripts/tests/test_scaffold_migrate.py
+run "test_scaffold_preflight.py（脚手架侧：事务边界/预检/缓存/Agent 解析）" python3 skills/aidp-code-engineer/scripts/tests/test_scaffold_preflight.py
+run "test_scaffold_verify.py（脚手架侧：运行包校验/Agent 适配/验证提示）" python3 skills/aidp-code-engineer/scripts/tests/test_scaffold_verify.py
+run "test_scaffold_diagnostics.py（脚手架侧：升级通知诊断只读）" python3 skills/aidp-code-engineer/scripts/tests/test_scaffold_diagnostics.py
 run "test_upgrade_baseline_loss.py（脚手架侧：旧基线丢失时的升级——静态退役表与未改动主记忆不入队）" python3 skills/aidp-code-engineer/scripts/tests/test_upgrade_baseline_loss.py
 run "test_verify_guard_observability.py（脚手架侧：守卫编排可观测性与超时治理）" python3 skills/aidp-code-engineer/scripts/tests/test_verify_guard_observability.py
 run "test_bundle_skill_mask.py（脚手架侧：bundle SKILL 遮名往返）" python3 skills/aidp-code-engineer/scripts/tests/test_bundle_skill_mask.py
@@ -207,6 +275,9 @@ else
   total_skip=$((total_skip + 3))
 fi
 
+# 并行模式：收尾等待剩余套件，并按登记顺序汇总（串行时是空操作）
+drain
+
 echo ""
 echo "════════════════════════════════════════"
 echo "套件 ${suites} 个 · 断言 ${total_pass} passed / ${total_fail} failed / ${total_skip} skipped"
@@ -219,4 +290,9 @@ if [ $rc -eq 0 ]; then
 else
   echo "❌ 有单测失败：${failed_suites[*]}"
 fi
+
+# 全量回归收尾：清掉本次（及历史中断遗留的）测试临时目录，避免 /tmp 累积成千上万目录拖慢
+# 后续 mkdtemp/rmtree。只删无进程占用的测试前缀目录，正在用的自动跳过；失败不影响退出码。
+python3 .aidp/scripts/tests/cleanup_tmp_test_leftovers.py 2>/dev/null || true
+
 exit $rc

@@ -37,7 +37,7 @@
 >   否则未启用项目凭空背上常驻规则）；**下游手改过的不覆盖、只告警**。
 >   ⚠️ 该函数**必须在 templates 目录镜像之前调用**——它要拿下游本地旧模板做三方比对，
 >   镜像跑过就失去基准、正常升级会被误判成"本地修改过"而永久拒绝刷新
->   （脚手架单测 `test_scaffold_modes.OptionalRuleRefreshTest` 含反例）。另有 `check_webmcp.py` 的 `rule-stale`
+>   （脚手架单测 `test_scaffold_upgrade.OptionalRuleRefreshTest` 含反例）。另有 `check_webmcp.py` 的 `rule-stale`
 >   **WARN** 做兜底可见性；
 > - **升级不会删**：可选规则的安装位不在契约真源里，运行包把它当用户文件原样带过去，装好的那份不会在下次 upgrade 被抹掉；
 > - **不会误报孤儿**：`scaffold_lib.py::OPTIONAL_INSTALLED_CONTRACTS` 已登记，

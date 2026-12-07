@@ -23,7 +23,7 @@
 - `.aidp/skills/aidp-code-engineer/scripts/scaffold.py`：DSH init 插件安装与旧路由真源迁移。
 - `.aidp/skills/aidp-code-engineer/scripts/scaffold_lib.py`：移除 `aidp-cmd` 指纹豁免。
 - `.aidp/skills/aidp-code-engineer/scripts/verify.py`：新适配目录模式探测，移除路由源校验。
-- `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`：DSH 插件安装、旧路由迁移和 init/migrate/upgrade 回归。
+- `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`：DSH 插件安装、旧路由迁移和 init/migrate/upgrade 回归。  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 - `.aidp/skills/aidp-code-engineer/scripts/tests/test_mirror.py`：bundle 不再包含路由 SKILL 的回归。
 - `.aidp/skills/aidp-cmd/`：删除。
 - `AGENTS.md`、`.aidp/AIDP-AGENTS.md`、`README.md`、`.aidp/reference/*.md`、`.aidp/scripts/README.md`、`.aidp/hooks/README.md`、`docs/init/*.md`、`.aidp/skills/aidp-code-engineer/SKILL.md`：同步当前行为说明。
@@ -423,7 +423,7 @@ git commit -m "fix: use native commands in unattended loops" -m "Co-Authored-By:
 
 **Files:**
 - Modify: `.aidp/skills/aidp-code-engineer/scripts/scaffold.py`
-- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`
+- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 
 - [ ] **Step 1: 添加插件安装测试**
 
@@ -446,7 +446,7 @@ python3 -m unittest .aidp.skills.aidp-code-engineer.scripts.tests.test_scaffold_
 若路径中的连字符导致模块导入失败，使用：
 
 ```bash
-python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 ```
 
 Expected: FAIL，尚无插件安装调用。
@@ -486,7 +486,7 @@ def install_dsh_command_plugin(mode: str, agents: list[str], warnings: list[str]
 Run:
 
 ```bash
-python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 ```
 
 Expected: exit 0，所有 DSH 插件场景通过。
@@ -494,7 +494,7 @@ Expected: exit 0，所有 DSH 插件场景通过。
 - [ ] **Step 5: 提交**
 
 ```bash
-git add .aidp/skills/aidp-code-engineer/scripts/scaffold.py .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+git add .aidp/skills/aidp-code-engineer/scripts/scaffold.py .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 git commit -m "feat: install dsh command plugin on init" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
 ```
 
@@ -504,7 +504,7 @@ git commit -m "feat: install dsh command plugin on init" -m "Co-Authored-By: Cla
 - Modify: `.aidp/skills/aidp-code-engineer/scripts/scaffold.py`
 - Modify: `.aidp/skills/aidp-code-engineer/scripts/scaffold_lib.py`
 - Modify: `.aidp/skills/aidp-code-engineer/scripts/verify.py`
-- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`
+- Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py`  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 - Modify: `.aidp/skills/aidp-code-engineer/scripts/tests/test_mirror.py`
 - Delete: `.aidp/skills/aidp-cmd/SKILL.md`
 - Delete: `.aidp/skills/aidp-cmd/agents/openai.yaml`
@@ -526,7 +526,7 @@ assert adapter_mode(project) == "copy"  # Codex-only 与 DSH-only copy 项目
 Run:
 
 ```bash
-python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_mirror.py
 ```
 
@@ -567,7 +567,7 @@ def cleanup_obsolete_router(root: Path, backup_root: Path, warnings: list[str]) 
 Run:
 
 ```bash
-python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py
+python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_scaffold_modes.py  # cli-check: ignore 历史计划；该文件已拆分为 test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py
 python3 .aidp/skills/aidp-code-engineer/scripts/tests/test_mirror.py
 python3 -m unittest discover -s .aidp/skills/aidp-code-engineer/scripts/tests
 ```

@@ -76,6 +76,30 @@ class RenderContractTest(RuntimeLayoutTestCase):
             self.assertFalse((target / "scripts/__pycache__").exists())
             self.assertFalse((target / "memory").exists())
 
+    def test_old_runtime_scan_keeps_hits_across_fenced_and_plain_lines(self):
+        """旧根扫描的「行内不含 `.aidp` 即跳过」预筛不得漏判。
+
+        ⛔ 该预筛是为耗时加的；旧根字面量必然含 `.aidp`，但代码块围栏判定、行内
+        边界与绝对路径形态仍要逐例覆盖，防止预筛把真正的命中一起跳过。
+        """
+        positives = [
+            "python3 .aidp/scripts/tool.py\n",
+            "read /srv/workspace/private/.aidp/x\n",
+            "```bash\nbash .aidp/scripts/x.sh\n```\n",
+            "a `.aidp/commands/foo.md` b\n",
+        ]
+        for text in positives:
+            with self.subTest(text=text):
+                self.assertTrue(list(R.old_runtime_findings(text)), f"应命中旧根: {text!r}")
+        negatives = [
+            "LEGACY_AIDP_DIR = \".aidp\"\n",
+            "docs 里说明 .aidp 是旧布局\n",
+            "见 `docs/.aidp/notes.md` 仅供说明（历史路径）\n",
+        ]
+        for text in negatives:
+            with self.subTest(text=text):
+                self.assertFalse(list(R.old_runtime_findings(text)), f"不应命中: {text!r}")
+
     def test_render_text_supports_both_homes_and_rejects_bad_contracts(self):
         self.assertEqual(R.render_text(TEXT, ".claude"), "run=.claude/scripts/tool.py\n")
         self.assertEqual(R.render_text(TEXT, ".agents"), "run=.agents/scripts/tool.py\n")

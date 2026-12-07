@@ -2095,6 +2095,12 @@ class _NativeInstallJournal:
         self.root, self.managed = root, managed
         self.backup = Path(tempfile.mkdtemp(prefix=_recovery_prefix(root), dir=root.parent))
         self.before, self.after = {}, {}
+        # 已登记路径的后代索引：`_descendants[祖先] = {已登记的后代}`。
+        # ⛔ 祖先/后代判定不能写成 `for p in self.before: ... p in relative.parents`：
+        #    `relative.parents` 是路径序列，`in` 逐项 __getitem__；一次 init 有 20 万次这样的判定，
+        #    实测吃掉了约 9 秒（占单次安装耗时的七成）。登记时顺手把每条路径挂到它的**所有**祖先下，
+        #    查询就退化成一次字典命中。
+        self._descendants = {}
         self.observation_errors = []
         self.replace_error = None
         (self.backup / "recovery.json").write_text(json.dumps({
@@ -2154,7 +2160,10 @@ class _NativeInstallJournal:
             if parent == self.root or self.root not in parent.parents:
                 continue
             if not os.path.lexists(parent):
-                self.before.setdefault(parent.relative_to(self.root), None)
+                pending = parent.relative_to(self.root)
+                if pending not in self.before:
+                    self.before[pending] = None
+                    self._index_descendant(pending)
         if relative in self.before:
             return
         previous = self.state(target)
@@ -2163,6 +2172,22 @@ class _NativeInstallJournal:
             saved.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(target, saved, follow_symlinks=False)
         self.before[relative] = previous
+        self._index_descendant(relative)
+
+    def _index_descendant(self, relative):
+        for ancestor in relative.parents:
+            if not ancestor.parts:
+                return
+            self._descendants.setdefault(ancestor, set()).add(relative)
+
+    def _related(self, relative):
+        """与 `relative` 共命运的已登记路径：自身、全部后代、全部已登记的祖先。"""
+        related = {relative} if relative in self.before else set()
+        related |= self._descendants.get(relative, set())
+        for ancestor in relative.parents:
+            if ancestor in self.before:
+                related.add(ancestor)
+        return related
 
     def expect_tree(self, destination: Path, source: Path, include=None):
         self.expect(destination)
@@ -2205,13 +2230,10 @@ class _NativeInstallJournal:
         for path in (source, destination):
             if self._target(path) is not None:
                 self.capture_tree(path)
-                relative = path.relative_to(self.root)
-                touched.update(p for p in self.before if p == relative or relative in p.parents
-                               or p in relative.parents)
+                touched |= self._related(path.relative_to(self.root))
         if self._target(destination) is not None and source.is_dir():
             self.expect_tree(destination, source)
-            relative = destination.relative_to(self.root)
-            touched.update(p for p in self.before if p == relative or relative in p.parents)
+            touched |= self._related(destination.relative_to(self.root))
         try:
             os.replace(source, destination)
         except BaseException as exc:
@@ -2224,7 +2246,7 @@ class _NativeInstallJournal:
     def remove(self, target, operation):
         self.capture_tree(target)
         relative = target.relative_to(self.root)
-        paths = {p for p in self.before if p == relative or relative in p.parents}
+        paths = self._related(relative)
         try:
             operation(target)
         finally:

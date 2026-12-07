@@ -1081,6 +1081,9 @@ GUARDS = (
     ("check_arguments_channel_guard", "check_arguments_channel", "$ARGUMENTS 接收通道", ("findings",), "ERROR", None, "applicable"),
     ("check_prose_vs_executable_guard", "check_prose_vs_executable", "散文承诺↔可执行落点", ("findings",), "ERROR", None, "applicable"),
     ("check_doc_numbering", "check_doc_numbering", "文档编号重号", ("errors",), "ERROR", None, None),
+    # WARN 级（不阻断）：把「参考实现/建议值」写成「已具备能力」时挑出来供人核。
+    # 只对下游真实部署项目生效（docs/deployment/V*/ 存在），模板仓库 / 无部署项目 → N/A。
+    ("check_provider_status", "check_provider_status", "参考实现写成已具备能力", ("findings",), "INFO", None, "applicable"),
     # ⛔ 不要把它降回 INFO：INFO 不进 ERROR 计数，等于这道门永远不会让 verify 变红，
     #   而它守的正是「tick 间变量没供上 → 下一 tick 取到空值 → 判据恒假」这一类静默失效
     #   （该脚本 docstring 记着它上线时一次性检出 13 个 Critical）。姊妹门 check_flow_var_refs

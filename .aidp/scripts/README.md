@@ -601,7 +601,7 @@ autopilot 现有熔断（`dev_fail_streak` / `probe_fail_streak` / `test_loop_mi
 
 ## check_cross_file_dup.py — 跨文件长片段逐字重复（双写漂移守卫，确定性）
 
-「单一信源」是本范式的核心纪律，但纪律靠人守就会失效：一次审计找出 6 组跨文件双写（最大 636 字符逐字相同），而**每组两侧都白纸黑字写着「单一信源在别处、本处不复述（约定 21）」**——写的人真心以为自己没复述。双写的代价不是多占几行、是**漂移**：改了一处、另一处留在旧口径，且两处都声称权威（典型：某个判据的实现改了、5 处文档还说老规矩）。既有 `check_convention_dup.py` 只比对**约定主行整句**，对「改写型复制」与「分片内部互抄」无能为力——它报「38 条主行无一被复制」时，那 6 组正躺在仓库里。
+「单一信源」是本范式的核心纪律，但纪律靠人守就会失效：一次审计找出 6 组跨文件双写（最大 636 字符逐字相同），而**每组两侧都白纸黑字写着「单一信源在别处、本处不复述（约定 21）」**——写的人真心以为自己没复述。双写的代价不是多占几行、是**漂移**：改了一处、另一处留在旧口径，且两处都声称权威（典型：某个判据的实现改了、5 处文档还说老规矩）。既有 `check_convention_dup.py` 只比对**约定主行整句**，对「改写型复制」与「分片内部互抄」无能为力——它报「约定主行无一被复制」时，那 6 组正躺在仓库里。
 判据：`{{AIDP_HOME}}/{commands,agents,flows,reference,rules}` + `docs/init` 的 `.md` 归一化（去 markdown 标记/折叠空白/去列表符号）后按句切分，**同一片段出现在 ≥2 个文件**：≥150 字符 = ERROR，≥80 字符 = WARN。只比跨文件（同文件内重复多是模板正常重复）。豁免 `<!-- dup-check: ignore <理由> -->`（作用域到**空行或代码块围栏**为止——只豁免一行不够，自包含 bash 块跨多行）/ 整文件 `ignore-file`。
 用法：`python3 {{AIDP_HOME}}/scripts/check_cross_file_dup.py [--root <仓库根>] [--json] [--error-len 150] [--warn-len 80]`，退出码 `0`/`1`/`2`；由 `verify.py::check_cross_file_dup` 映射为 **ERROR**（仅 ERROR 级；WARN 级短重复不阻塞）。
 
@@ -1137,6 +1137,23 @@ migrate 的改名说明）必须原样保留禁用词——它们就是规则本
 
 ---
 
+## check_provider_status.py — 「参考实现」被写成「已具备能力」（WARN，仅下游部署项目）
+
+文档里写「客户端实现使用 `userData/logs`」「主程序默认走 …」时，读者（含后续 AI）会当成
+**既成事实**——而注入方可能从未实现过。真实事故：诊断日志改成「读环境变量指定的目录」，
+同段文档写着「主程序实现使用 userData/logs」，主程序从未注入 → 日志一条没有、旧版无条件
+落盘的能力也退化消失；每层产物单看都对，唯独「另一端会不会真的送这个值」没人验证。
+
+判据：部署配置说明里同一行同时含**注入方主语**（客户端/主程序/宿主/调用方/第三方…）与
+**能力断言动词**（实现使用/默认走/读取/注入/提供…），却无状态标记（`provider_status:` /
+未实现 / 待对接 / 需对方提供…）→ WARN。⛔ 只挑句子供人核，**不判语义真假**。
+`applicable` = `docs/deployment/V*/` 真实版本部署目录存在（模板仓库 / 无部署项目 → N/A）。
+
+用法：`python3 {{AIDP_HOME}}/scripts/check_provider_status.py [--root .] [--json] [--strict] [--self-check]`；
+由 `verify.py::check_provider_status` 映射为 **INFO（不阻断）**。豁免 `<!-- provider-status-check: ignore 理由 -->`。
+
+---
+
 ## check_convention30_prose.py — 约定 30「正文只陈述最终行为」的棘轮守卫
 
 约定 30 禁止在指令正文里铺陈「原来怎样→现在改成怎样→为什么」。理由很实际：下游 AI 每次会话
@@ -1480,6 +1497,8 @@ PRD 未声明时兜底。挑兜底文件的判据是「**有没有声明**」而
 发布前把「轮次收尾验证任务」登记表全跑一次，**不接受任何 `skipped`**：
 Sprint 内按守护面裁剪是合法的，发布前必须全跑一次，否则整张表在测试期与发布期
 都没有消费入口。在役行必须是当日实跑的 `0 命中(YYYY-MM-DD)`。
+`反向整理` 版本的用例在 `docs/testing/{V}/反向整理-测试用例.md`、不产 `研发自测/` 用例册 →
+`reverse-organized-version` INFO 跳过（版本性质，不是「总闸没跑」）；其余缺目录仍 fail-closed。
 
 ## check_release_debt_landing.py — 发布期失败兜底必须落账
 
@@ -1514,13 +1533,13 @@ Sprint 内按守护面裁剪是合法的，发布前必须全跑一次，否则�
 
 ## audit_carryover.py — version-auditor 上轮未处置项结转与自动升级（确定性）
 
-承载 `agents/version-auditor.md`「六bis」的机械部分：读上一份 `version-output-audit-*.md` 的「十·修复建议」表，轮次 +1、Important 连续 3 轮升级 Critical（Warning 不升级）、渲染「十二」章。「本轮是否仍是同一个问题」是语义判断，脚本不猜，由审计 Agent 用 `--still-open` 传入。
-用法：`python3 {{AIDP_HOME}}/scripts/audit_carryover.py carry --audit-dir docs/audit/{version} [--exclude <本轮报告>] [--still-open I-02,I-05] [--json]`（列候选 / 算结转）；`audit_carryover.py check --audit-dir docs/audit/{version} --report <本轮报告> [--json]`（回检沿用编号的轮次必须 = 上轮 + 1、达阈值须标升级；零重合与缺「十二」章报 WARN）。退出码：`0` 通过 / `1` `check` 有 ERROR / `2` 用法错。调用方 = `agents/version-auditor.md`「六bis」；回归见 `tests/test_audit_carryover.py`。
+承载 `agents/version-auditor.md`「六bis」的机械部分：读上一份**规划期**报告（`version-output-audit-YYYY-MM-DD.md` / `-补丁-NN.md`；⛔ 不跨源取 build 终审 / `incremental-audit-*`）的「十·修复建议」表，轮次 +1、Important 连续 3 轮升级 Critical（Warning 不升级）、渲染「十二」章。「本轮是否仍是同一个问题」是语义判断，脚本不猜，由审计 Agent 用 `--still-open` 传入。
+用法：`python3 {{AIDP_HOME}}/scripts/audit_carryover.py carry --audit-dir docs/audit/{version} [--exclude <本轮报告>] [--still-open I-02,I-05] [--json]`（列候选 / 算结转）；`audit_carryover.py check --audit-dir docs/audit/{version} --report <本轮报告> [--json]`（回检沿用编号的轮次必须 = 上轮 + 1、达阈值须标升级；零重合与缺「十二」章报 WARN）。退出码：`0` 通过 / `1` `check` 有 ERROR / `2` 用法错。上一份只取规划期命名（`-YYYY-MM-DD` / `-补丁-NN`），⛔ 不把 build 终审 / `incremental-audit-*` 当上一轮（跨源会让轮次 +1）；无规划期报告 = 首次审计。调用方 = `agents/version-auditor.md`「六bis」；回归见 `tests/test_audit_carryover.py`。
 
 ## check_plan_ac.py — 研发执行计划「验收标准」列形式初筛（确定性）
 
 `/sprint-plan` 4b 的机器一侧：扫计划表（表头含 `Task` 与 `验收标准`）里空白 / 占位 / 纯套话（「完成开发」「功能正常」「按设计实现」）/ 过短且无可核验落点（无链接、无反引号命令、无 `§` 锚点）的单元格。只做形式判定，**通过不等于可验收**，语义判据仍归 `dev-execution-planner` 的 QR。
-用法：`python3 {{AIDP_HOME}}/scripts/check_plan_ac.py <计划.md>... [--json] [--count] [--strict]`。退出码：`0` 通过（命中默认只 WARN）/ `1` `--strict` 且有命中 / `2` 文件不存在。调用方 = `commands/sprint-plan.md` 回检块（`AC_HITS`）；回归见 `tests/test_plan_ac.py`。
+用法：`python3 {{AIDP_HOME}}/scripts/check_plan_ac.py <计划.md>... [--json] [--count] [--strict]`。退出码：`0` 通过（命中默认只 WARN）/ `1` `--strict` 且有命中 / `2` 文件不存在。调用方 = `commands/sprint-plan.md` 回检块（`AC_HITS`）；内置自检与回归见 `tests/test_plan_ac.py`。★ 字面硬约束（同目录 / 不超过 N / 必须带 X / 逐字符…）**无执行断言**（链接 / 反引号命令 / § 锚点）→ 命中「字面硬约束无可执行断言」，与空白/套话/过短同属 `AC_HITS` 计数。
 
 ## bugfix_scope.py — bugfix 台账按列解析与未闭环缺陷判定（确定性）
 
@@ -1530,10 +1549,11 @@ Sprint 内按守护面裁剪是合法的，发布前必须全跑一次，否则�
 ## check_version_audit_landed.py — 版本规划产物审计「真的跑过」（确定性，**ERROR 级**）
 
 `/version` Step 2.4.7 的独立审计是「规划产物经审计才算数」的唯一承载者（PRD 条目去处 = 审计 C/C-4、原型覆盖度 = 审计 F，都是 Critical 硬门），而**「跑了且通过」与「压根没跑」在终端上长得一模一样**——散文管不住这种形态：`docs/audit/{version}/` 为空、没有任何 flag、命令照样往下走。本门把它变成可判定的。
-判据只做**存在性 + 非空壳**，⛔ 不碰审计结论（pass/warn/block 是审计自己的事）：`docs/audit/{version}/version-output-audit-*.md` 至少一份（fresh 与 `-补丁-NN` 两种命名都认），且报告须命中八项审计标记中的 ≥5 项 + 含结论字样 + ≥512B，否则判空壳。
-**适用范围**：该版本有规划产物（`docs/{requirements,design/detail,plans,testing}/{version}/` 任一含 `.md`）才判；一个都没有 = Step 2.4 还没跑完，报「审计缺失」会指错方向 → N/A 跳过。
+判据只做**存在性 + 非空壳**，⛔ 不碰审计结论（pass/warn/block 是审计自己的事）：`docs/audit/{version}/version-output-audit-YYYY-MM-DD.md` 或 `-补丁-NN.md` 至少一份（⛔ 只认这两种规划期命名；autopilot build 终审 `-{V}_build{N}.md` 不算规划审计产出，否则「2.4.7 没跑」会被判通过），且报告须命中八项审计标记中的 ≥5 项 + 含结论字样 + ≥512B，否则判空壳。
+**适用范围**：该版本有**真实**规划产物（`docs/{requirements,design/detail,plans,testing}/{version}/` 任一含 `.md`）才判；一个都没有 = Step 2.4 还没跑完，报「审计缺失」会指错方向 → N/A 跳过。**反向整理**（`--reverse`，含接入前按代码补齐的历史版本）的版本：四目录 `.md` 全部带 `> 据代码与提交历史反向整理，非规划期产物` 标注 → N/A（`skipped=reverse-organized-only`），⛔ 不要求对事后整理补跑 2.4.7；混入任意一份真实规划产物即回到正常判据（反向整理不能给真实规划当豁免）。
 **唯一豁免** = `--skip-audit`（对应用户显式给 `/version` 传的同名旗标）：退出 0，但恒打印 `audit-skipped-by-flag`，供 Step 2.8 报告如实登记「本次未经审计」，⛔ 不得写成「审计通过」。
-调用方 = `{{AIDP_HOME}}/flows/version/planning-8.md` Step 2.5.0。用法：`python3 {{AIDP_HOME}}/scripts/check_version_audit_landed.py --version <V> [--root <仓库根>] [--skip-audit] [--json]`；`--self-check`。退出码：`0`=已落地 / 豁免 / N/A；`1`=缺失或空壳；`2`=用法错。
+**`--qr-only`（发布期专用）**：只核 QR 移交清单结清（`--fast` 延后项），⛔ 不核审计报告存在性、不核 plan-ref 占位——那些是规划链自身的落地门，不是发布前置。规划链本身（Step 2.5.0）用默认口径。
+调用方 = `{{AIDP_HOME}}/flows/version/planning-8.md` Step 2.5.0（规划链）、`{{AIDP_HOME}}/flows/version/release-1.md` Step 3.1（发布期 `--qr-only`）。用法：`python3 {{AIDP_HOME}}/scripts/check_version_audit_landed.py --version <V> [--root <仓库根>] [--skip-audit] [--fast] [--qr-only] [--json]`；`--self-check`。退出码：`0`=已落地 / 豁免 / N/A；`1`=缺失或空壳；`2`=用法错。
 
 ## check_runtime_paths.py — 下发运行路径抽象守卫（确定性，**ERROR 级**）
 

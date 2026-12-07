@@ -129,6 +129,15 @@ def _p_case_ledger(root):
            "## 待级联\n\n- C-001 · 01-02 10:00 · 加了个筛选项 · sprint-001\n")
 
 
+@probe("check_provider_status.py")
+def _p_provider_status(root):
+    # 造下游部署项目特征（docs/deployment/V*/）+ 一句「参考实现写成已具备能力」。
+    # 基线侧：种子只有 docs/deployment/README.md 与 tools/，无 V* 目录 → N/A 绿；
+    # 注入侧：造出 V1.0.0 部署目录与命中行 → 必须报 WARN。
+    _write(root, "docs/deployment/V1.0.0/配置文件/全量/配置说明.md",
+           "# 配置说明\n\n- `LOG_DIR`：客户端实现使用 `userData/logs`，日志写这里。\n")
+
+
 @probe("check_private_markers.py")
 def _p_private_markers(root):
     # 地址用拼接构造：本文件自身也在扫描面内，不能出现点分内网地址字面量

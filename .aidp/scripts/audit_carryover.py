@@ -15,7 +15,10 @@
       回检本轮报告：沿用编号的轮次必须 = 上轮 + 1；Important 达阈值必须标升级；
       「十二」章缺失 / 上轮候选与本轮零重合 → WARN（重新编号会让计数永远归 1，且看起来一切正常）。
 
-上一份报告 = `version-output-audit-*.md` 中修改时间最新者（并列按文件名），`--prev` 可显式指定。
+上一份报告 = **规划期命名**（`version-output-audit-YYYY-MM-DD.md` / `-补丁-NN.md`）中修改时间最新者
+（并列按文件名），`--prev` 可显式指定。⛔ **不跨来源取**：autopilot build 终审 `-{build}.md` /
+口述累进 `incremental-audit-*` 各属不同采样面，把它们当「上一轮」会让轮次在两个本不相连的
+审计之间 +1——规划期一轮报告都没有时，本版就是首次审计（无结转项），不回落去捡 build 报告。
 退出码：0 = 通过（含仅 WARN）；1 = `check` 有 ERROR；2 = 用法错 / 目录或报告不存在。
 """
 import argparse
@@ -114,9 +117,27 @@ def has_chapter12(path):
 def latest_report(audit_dir, exclude=None):
     ex = os.path.abspath(exclude) if exclude else None
     files = [p for p in glob.glob(os.path.join(audit_dir, REPORT_GLOB)) if os.path.abspath(p) != ex]
-    if not files:
+
+    def scope(path):
+        """报告来源：规划期（日期 / 补丁）/ autopilot build 终审 / 其它（accrual 等）。
+
+        ⛔ 结转轮次与"同一问题"是**同一采样面**的语义：跨源取上一份会把 build 终审的
+        「十·修复建议」错误地当作规划期上一轮，轮次在本不该相连的两次审计之间 +1。
+        """
+        name = os.path.basename(path)
+        base = name[len("version-output-audit-"):-len(".md")] if name.startswith("version-output-audit-") else name
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", base) or base.startswith("补丁-"):
+            return "planning"
+        if re.search(r"(?:^|_)build\d+$", base) or re.search(r"_build\d+", base):
+            return "build"
+        return "other"
+
+    # ⛔ 不做「规划期为空则回落到 build/其它」——那正好把跨源报告又捡回来。
+    #   规划期首次审计本就该是「无上轮报告」（见 agents/version-auditor.md 六bis）。
+    planning = [p for p in files if scope(p) == "planning"]
+    if not planning:
         return None
-    return max(files, key=lambda p: (os.stat(p).st_mtime_ns, os.path.basename(p)))
+    return max(planning, key=lambda p: (os.stat(p).st_mtime_ns, os.path.basename(p)))
 
 
 def candidates(prev_rows):

@@ -28,6 +28,9 @@
 ## 判据（确定性三态）
 
 1. 本版用例册里**一条反向断言都没有** → `no-assertion`，INFO 跳过（合法：本版无零残留断言）。
+   ★ 反向整理版本（`/version --reverse`）的用例落在 `docs/testing/{V}/反向整理-测试用例.md`、
+   不在 `研发自测/` → `reverse-organized-version`，INFO 跳过（该版本性质不产生研发自测用例册）。
+   其余缺 `研发自测/` 目录的版本仍 fail-closed（真缺件，不是 N/A）。
 2. 有反向断言**却没有登记表** → ERROR（登记表是"只增不退"的载体，缺它等于断言无人管）。
 3. 有登记表 → 逐行判**在役**行（`已退役` 行跳过）：
    · 方向一·现状命中 必须是 `0 命中(<YYYY-MM-DD ...>)`；
@@ -71,6 +74,15 @@ def scan(root, version, as_of):
            "has_assertion": False, "has_table": False,
            "errors": [], "skipped_reason": None}
     if not os.path.isdir(base):
+        # ★ 分版本性质（不是放宽）：反向整理的测试文档落点在 `docs/testing/{V}/反向整理-测试用例.md`，
+        #   根本不在 `研发自测/`——它没有规划期用例册是**该版本性质的必然结果**，不是「总闸没跑」。
+        #   其余（含正常规划版本）缺目录仍 fail-closed：那是真缺件，`selfcheck.py` 的 unsupported 说明同此。
+        #   中间过渡版本 / `--no-tag` 准发布版本是否该放行，属发布流程决策，不由本门代判（见 release-6.md 3.3.12bis）。
+        reverse = os.path.dirname(base) + os.sep
+        if any(fn.startswith("反向整理") and fn.endswith(".md")
+               for fn in (os.listdir(reverse) if os.path.isdir(reverse) else [])):
+            res["skipped_reason"] = "reverse-organized-version"
+            return res
         res["ok"] = False
         res["skipped_reason"] = "no-testcase-dir"
         res["errors"].append({"row": "-", "msg": f"用例目录不存在：{base} —— 发布前无从核对零残留断言"})
@@ -171,6 +183,9 @@ def main(argv=None):
 
     if res.get("skipped_reason") == "no-assertion":
         print(f"[OK] 本版无零残留断言（扫 {res['scanned_files']} 份用例文档），发布总闸不适用")
+        return 0
+    if res.get("skipped_reason") == "reverse-organized-version":
+        print(f"[OK] {res['version']} 为反向整理版本（测试文档不在 研发自测/），发布总闸不适用")
         return 0
     if res["ok"]:
         print(f"[OK] 零残留断言发布总闸通过：{res['active_rows']} 条在役断言均已于 {as_of} 实跑且 0 命中"

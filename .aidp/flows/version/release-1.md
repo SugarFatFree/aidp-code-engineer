@@ -93,16 +93,18 @@ PREV=$(printf '%s' "$RELEASE_SCOPE_JSON" | python3 {{AIDP_HOME}}/scripts/aidp_js
 - ✅ 该版本包含的所有 Sprint 已关闭（`memory/{version}/{user}/sprints/` 下有对应文件，`progress.md` 中所有 Sprint 状态为 ✅ 完成）
 - ✅ 所有 P0 功能已验收通过（验收结论见各 Sprint 的 AI执行报告「需求功能」段 + `memory/{version}/{user}/progress.md`）
 - ✅ 无阻塞性 Bug（查看 `docs/bugfix/{version}/` 下未修复的 P0 问题）
-- ✅ **规划期 QR 移交已结清**（`/version --fast` 规划过的版本会留下未审的移交维度；机器判，⛔ 不凭记忆）：
+- ✅ **规划期 QR 移交已结清**（`/version --fast` 规划过的版本会留下未审的移交维度；机器判，⛔ 不凭记忆）。
+  > ⚠️ **发布只看「QR 移交」，不核「规划期审计报告」**：反向整理（`--reverse`，产物带 `据代码与提交历史反向整理，非规划期产物` 标注）的版本天然没有 Step 2.4.7 报告（那一步明写「不规划、不发布」），发布时**不得**因此补跑规划审计。`--qr-only` 让脚本只判移交结清，不把 `audit-report-missing` 带进发布前置。
 
   ```bash
-  UNSETTLED=$(python3 {{AIDP_HOME}}/scripts/check_version_audit_landed.py --version {version} --json \
+  UNSETTLED=$(python3 {{AIDP_HOME}}/scripts/check_version_audit_landed.py --version {version} --qr-only --json \
     | python3 {{AIDP_HOME}}/scripts/aidp_json.py get unsettled_handoffs --len --default 0)
   echo "规划期 QR 移交未结清：${UNSETTLED:-?} 份"
   ```
 
-  `UNSETTLED` 非 0 或取不到 → **先补跑**规划 Step 2.4.7 的移交维度并行审计（`planning-7.md`，`qr_level` 取清单里登记的档位），
-  从 `memory/{version}/.planning-skill-params.json` 读回生成时的规模入参与上游目录，原样传给审计员；旧版本没有该文件时，先从产物的显式调用记录恢复，恢复不了则重跑 `/sprint-selftest`（`--qr-level=full`，无人值守透传），生成可核验的新基线，⛔ 不猜参数后清掉旧清单。
+  `UNSETTLED` 非 0 或取不到 → **先补跑**规划 Step 2.4.7 的**移交维度并行审计**（`planning-7.md`，`qr_level` 取清单里登记的档位）——
+  ⛔ 补的只是移交维度那一路（`qr-handoff-auditor`），**不是**重跑整场规划审计：反向整理的版本没有 2.4.7 报告是正常的，此处的 `UNSETTLED` 只可能来自 `--fast` 延后的移交清单，不可能来自「缺规划审计报告」。
+  补跑时从 `memory/{version}/.planning-skill-params.json` 读回生成时的规模入参与上游目录，原样传给审计员；旧版本没有该文件时，先从产物的显式调用记录恢复，恢复不了则重跑 `/sprint-selftest`（`--qr-level=full`，无人值守透传），生成可核验的新基线，⛔ 不猜参数后清掉旧清单。
   pass/warn 后由主流程清块再继续本步；**交互式与无人值守同样自动补跑、不询问**（这是发布的前置，不是可选项）。
   补跑 block → 按 Step 2.4.7 的 block 处置回调 SKILL 修复，⛔ 不得带着未审维度发布。
 

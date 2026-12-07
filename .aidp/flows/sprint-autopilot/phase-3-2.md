@@ -54,7 +54,7 @@
    fi
    # ── incremental（★ 暂定，最终成立需硬判据②，缺一强制降级 full）──
    #   incremental 设计意图 = 在【已规划】版本上追加增量改动，**不是"用增量名义免除规划"**。硬判据（两条同时满足）：
-   #     ① 需求语义为对已交付功能的增量（bug修复/功能优化/字段对齐）  ② 目标版本 PLANNING_DONE=1（四类规划产物齐，3.1.0 判定）
+   #     ① 需求语义为对已交付功能的增量（bug修复/功能优化/字段对齐）  ② 目标版本 PLANNING_DONE=1（六类规划产物齐，3.1.0 判定）
    #   本步只据①置【暂定 incremental】；②由 3.1.0 计算 PLANNING_DONE 后【最终裁定】——PLANNING_DONE=0 即强制回 full、照跑 /version（全新版本号本身即意味一个版本、版本就该有规划）。
    #   语义判不准时从严按 full。关键词仅辅助：修复/修一下/bug/缺陷/优化/调整/对齐/微调/改一下。
    # 语义判定先填下一行的 0/1，不将 <…> 占位符写进 && 链（会使整个围栏解析失败）。
@@ -88,7 +88,7 @@
 3. **【前置门 · 不可跳过】委派 `/sprint-aiauto-test` 之前必须先完整跑完子流程 R**：
    - `ENTRY_MODE=full`：按 Phase 3.1 → 3.1.5 → 3.2（开发 + 部署）→ 3.3 → 3.4 正常往下，子流程 R 在主路径内自然完成；浏览器实测由用户挂的 `/loop 5m /sprint-aiauto-test --unattended --no-loop` 异步承担。
    - `ENTRY_MODE=test-only`：**跳过 Phase 1「无变化即退出」门 + 跳过 Phase 3.2 开发循环**，但**必须按顺序执行子流程 R 的骨架部分（R-1 → R-2 仅复用已有部署、不执行部署 → R-3 骨架）**；**仅当 R-3 骨架产物硬核自检通过后**，才 invoke `/sprint-aiauto-test --unattended [--no-loop]` 跑浏览器实测（⛔ **`LOOP_UNATTENDED=1` 时 `--unattended` 必带**，`--no-loop` 仅在 `HAS_WAKE_SOURCE=1` 时追加；裸委派会让被调侧判出 `LOOP_UNATTENDED=0`、在 tick 内退化成交互式挂死；铁律单一信源 = `phase-0-1.md` 「无人值守信号下传」）。**R-4（finalize testSummary + 发 #3）不在委派前跑** —— 它由 `/sprint-aiauto-test` 在 **#F 之后**作为收尾执行（见其 Phase 3.7），#3 此时才带真实测试结论发出。
-   - `ENTRY_MODE=incremental`（bug 修复 / 功能优化增量经 autopilot 入口）：**能走到这里的 incremental 已经过 3.1.0 硬判据②确认 `PLANNING_DONE=1`（目标版本四类规划产物齐、已规划）**——否则已在 3.1.0 被强制降级为 `full` 照跑 `/version`（P0-1）。故此处 `/version` **天然跳过**（是"目标版本已规划"、**不是"用增量名义免除规划"**）；**确需新设计/接口才补跑 `/version` 增量补充，不推翻已有设计**。**incremental 影响的【仅是 Phase 3.2 做什么工作】**：经 `/sprint-bugfix`（缺陷）或 `/sprint-dev` 累进（功能优化/字段对齐）落地实际代码，**而非全量 `/sprint-batch` 跑所有 Sprint**——**它绝不影响"是否跑 /version"这一流程存废（那是 3.1.0 PLANNING_DONE 的职责，P0-0）**。**子流程 R 全程照跑**：R-1 铸本轮 build 号、R-3 finalize AI执行报告骨架、按 `deployment.mode` 部署、发 #1c/#1d 等通知、R-4 收尾（有浏览器测试委派 `/sprint-aiauto-test`、否则 autopilot 自 finalize）。**即 incremental 与 full 的唯一区别是 Phase 3.2 的工作内容（增量改动 vs 全量 Sprint）+ Phase 3.1 是否轻量；build/报告/通知/测试委派全部照常产出**，绝不因"是个小修复"省任何仪式。
+   - `ENTRY_MODE=incremental`（bug 修复 / 功能优化增量经 autopilot 入口）：**能走到这里的 incremental 已经过 3.1.0 硬判据②确认 `PLANNING_DONE=1`（目标版本六类规划产物齐、已规划）**——否则已在 3.1.0 被强制降级为 `full` 照跑 `/version`（P0-1）。故此处 `/version` **天然跳过**（是"目标版本已规划"、**不是"用增量名义免除规划"**）；**确需新设计/接口才补跑 `/version` 增量补充，不推翻已有设计**。**incremental 影响的【仅是 Phase 3.2 做什么工作】**：经 `/sprint-bugfix`（缺陷）或 `/sprint-dev` 累进（功能优化/字段对齐）落地实际代码，**而非全量 `/sprint-batch` 跑所有 Sprint**——**它绝不影响"是否跑 /version"这一流程存废（那是 3.1.0 PLANNING_DONE 的职责，P0-0）**。**子流程 R 全程照跑**：R-1 铸本轮 build 号、R-3 finalize AI执行报告骨架、按 `deployment.mode` 部署、发 #1c/#1d 等通知、R-4 收尾（有浏览器测试委派 `/sprint-aiauto-test`、否则 autopilot 自 finalize）。**即 incremental 与 full 的唯一区别是 Phase 3.2 的工作内容（增量改动 vs 全量 Sprint）+ Phase 3.1 是否轻量；build/报告/通知/测试委派全部照常产出**，绝不因"是个小修复"省任何仪式。
    - ⛔ **严禁**：识别到"只跑测试 / dev 已完成"就**直接 invoke `/sprint-aiauto-test`**、跳过子流程 R 骨架。AI执行报告**骨架**（写 `data` 计划态 + 注册 index.html/plan.html 两页）必须由本命令在委派前产出；委派出去的是**浏览器实测 + R-4 收尾**（aiauto-test 在 #F 后 finalize `data` 的 testSummary + 发 #3）。
    - **★ 委派前脚本化硬门（不可靠自律，落为可执行 bash；缺失 `exit 1` 阻断委派）**：在 `invoke /sprint-aiauto-test` 这一步**之前**必须跑通下面这段（**只校骨架，不校 #3 是否已发** —— #3 延后到 #F 后）；非零退出 = 禁止委派，强制回 Phase 3.1.5/3.4 补建（模板缺失则先重跑脚手架，见 3.1.5 step 2 模板硬门）：
    ```bash

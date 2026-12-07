@@ -67,6 +67,25 @@ class InstalledInitDocsTest(unittest.TestCase):
                     self.assertIn("本应用/", text)
                     self.assertNotIn("模板占位", text)
 
+    def test_upgrade_retires_docs_init_files_no_longer_in_bundle(self):
+        """范式文档改名/合并/删除后，升级须收旧：删 bundle 已不提供的 docs/init/*.md，保留仍在者。"""
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            root, assets = base / "project", base / "assets"
+            (assets / "docs/init").mkdir(parents=True)
+            (assets / "docs/init/00_仍存在.md").write_text("# 新版仍有\n", encoding="utf-8")
+            init = root / "docs/init"
+            init.mkdir(parents=True)
+            (init / "00_仍存在.md").write_text("# 旧\n", encoding="utf-8")
+            (init / "99_已删除.md").write_text("# 新版已撤掉\n", encoding="utf-8")
+            report = S.Report()
+            with mock.patch.object(S.L, "ASSETS", assets):
+                S.sync_docs(root, True, report, S.Backup(root, report), ["claude"])
+            self.assertFalse((init / "99_已删除.md").exists(), "新版不再提供的范式文档应被清理")
+            self.assertTrue((init / "00_仍存在.md").is_file(), "新版仍提供的范式文档必须保留")
+            self.assertTrue(any(a.get("op") == "remove" and "99_已删除" in a.get("path", "")
+                                for a in report.actions), "清理须登记到报告（含备份）")
+
     def test_upgrade_preserves_user_tools_index_without_queue_or_rewrite(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

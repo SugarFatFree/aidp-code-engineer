@@ -721,9 +721,31 @@ def sync_delivered_file(root: Path, rel: str, sp: Path, bundle_rel: str, bk: "Ba
         rep.act("queue", rel, "项目改过的下发文件，待语义合并新版")
 
 
+def _retire_docs_init(root: Path, rep: Report, bk: "Backup"):
+    """删除下游 `docs/init/` 里 bundle 已不再提供的 `.md`（范式文档改名/合并/删除后收旧）。
+
+    ⛔ 只删 `docs/init/`——那是范式文档、纯模板产物，不像 `architecture/` 骨架那样由项目填写；
+    删除前先备份（`bk.save`），用户仍可从 `.aidp-backup-*` 取回。其余 `docs/**`（含 `README.md`、
+    `deployment/`）含有项目维护内容，不在本清理范围。
+    """
+    want = {rel for rel, _sp in L.iter_files(L.ASSETS / "docs") if rel.startswith("init/")}
+    init = root / "docs" / "init"
+    if not init.is_dir():
+        return
+    for path in sorted(init.rglob("*.md")):
+        rel = "init/" + path.relative_to(init).as_posix()
+        if rel in want:
+            continue
+        bk.save(f"docs/{rel}")
+        path.unlink()
+        rep.act("remove", f"docs/{rel}", "范式文档新版已不提供")
+
+
 def sync_docs(root: Path, was_aidp: bool, rep: Report, bk: "Backup", agents: list):
     base = L.ASSETS / "docs"
     home = runtime_home_for(agents)
+    if was_aidp:
+        _retire_docs_init(root, rep, bk)
     for rel, sp in L.iter_files(base):
         # 跨版本工具由项目实际使用时建立；模板索引不制造空目录，
         # 已有索引属于用户内容。必要导航交 ensure_nav_readmes/readme_policy。

@@ -382,7 +382,7 @@ Step 8: ★ README 强制维护
 - [ ] 数据模型与数据库设计一致
 - [ ] **★ 货币金额字段类型守恒**：详设 BIGINT 金额字段在 Entity/DTO/Mapper/前端类型中**全程保持整数**（Java `Long`、Go `int64`、Kotlin `Long`、TypeScript 用 `string` 避免 JS Number 2^53 溢出，可加 `@JsonSerialize(ToStringSerializer.class)` 或 `BigInt`）；**严禁** `BigDecimal/number/float/double`；前端展示由 UI 层除以 10^小数位还原（如分→元）。
 - [ ] API 文档注解已添加
-- [ ] **验收期新增维度已自查**：收支明细表写入、日期型时间边界、跨系统地址不假设同域同端口（判据见 `rules/code.md` 约定 23 姊妹条末尾指针与 `code-verification-loop` 维度 4）
+- [ ] **验收期新增维度已自查**：收支明细表写入、日期型时间边界、跨系统地址不假设同域同端口、能力可用性变化（显式）、诊断设施自身可用性（缺失即响亮）（判据见 `rules/code.md` 约定 23 姊妹条末尾指针与 `code-verification-loop` 维度 4）
 
 ### Bugfix 修复
 - [ ] Bug 已修复

@@ -44,7 +44,8 @@ docs/audit/
 
 - 报告 `overall: pass` → `/version` 继续 Step 2.5
 - 报告 `overall: warn` → 继续 + Step 2.8 报告追加警告区块
-- 报告 `overall: block` → `AskUserQuestion` 三选一（自动按 fix_actions 回调 SKILL / 用户手工 / 强制忽略）
+- 报告 `overall: block` → `AskUserQuestion` 二选一（自动按 fix_actions 回调 SKILL / 用户手工修复后重审）。
+  ⛔ **没有"强制忽略并继续"**：确需跳过整场审计只能由用户以 `--skip-audit` 重新调用 `/version`（权威见 `planning-7.md`）
 
 详见 `{{AIDP_HOME}}/agents/version-auditor.md` 第四节「审计报告输出」与第五节「与命令端的交互协议」。
 

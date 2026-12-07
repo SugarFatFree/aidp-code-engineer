@@ -298,6 +298,8 @@ def test_fast_mode_release_gate():
     rel = (REPO / ".aidp/flows/version/release-1.md").read_text(encoding="utf-8")
     fence = re.search(r"  ```bash\n(  UNSETTLED=\$\(python3 \{\{AIDP_HOME\}\}/scripts/check_version_audit_landed\.py.*?)\n  ```", rel, re.S)
     check("发布 Step 3.1 有机器判的结清检查", fence is not None)
+    check("发布结清检查只走 --qr-only（不把规划审计报告当发布前置）",
+          fence is not None and "--qr-only" in fence.group(1))
     if not fence:
         return
     script = "\n".join(l[2:] if l.startswith("  ") else l for l in fence.group(1).splitlines())
@@ -313,7 +315,43 @@ def test_fast_mode_release_gate():
     _run(qo, "handoff", "--qr-level", "full", "--write", str(idx))
     done = subprocess.run(["bash", "-c", script], cwd=root, capture_output=True, text=True)
     check("结清后 → 0 份", "未结清：0 份" in done.stdout)
+
+    # 反向整理 / 接入前补齐：没有规划审计报告，发布期 --qr-only 不得因此判缺审计。
+    gate = _load_gate()
+    reverse_root = Path(tempfile.mkdtemp(prefix="aidp-reverse-release-"))
+    req = reverse_root / "docs/requirements/V1.0.0"
+    req.mkdir(parents=True)
+    (req / "反向整理-需求说明.md").write_text(
+        "> 据代码与提交历史反向整理，非规划期产物\n\n# 需求\n", encoding="utf-8")
+    planning_gate = gate.scan(reverse_root, "V1.0.0")
+    release_gate = gate.scan(reverse_root, "V1.0.0", qr_only=True)
+    check("反向整理产物 → 规划门 N/A（reverse-organized-only），不要求 2.4.7 报告",
+          planning_gate["ok"] and planning_gate.get("skipped") == "reverse-organized-only")
+    check("发布门 --qr-only 对反向整理版本放行（审计报告不是发布前置）",
+          release_gate["ok"] and release_gate["findings"] == [])
+    # ⛔ autopilot build 终审报告（`-{V}_build{N}.md`）不得冒充规划期 2.4.7 报告。
+    build_only = Path(tempfile.mkdtemp(prefix="aidp-build-only-"))
+    try:
+        plan = build_only / "docs/plans/V1.0.0"
+        plan.mkdir(parents=True)
+        (plan / "01_研发执行计划.md").write_text("# 计划\n- Sprint-001\n", encoding="utf-8")
+        audit = build_only / "docs/audit/V1.0.0"
+        audit.mkdir(parents=True)
+        body = "".join(f"## {c}\nok\n" for c in "ABCDEFGH") + "overall: pass\n" + "详情。\n" * 60
+        (audit / "version-output-audit-V1.0.0_build1002.md").write_text(body, encoding="utf-8")
+        res = gate.scan(build_only, "V1.0.0")
+        check("★ build 终审判决报告不算规划审计产出（2.4.7 没跑仍判缺失）",
+              not res["ok"]
+              and [f["kind"] for f in res["findings"]] == ["audit-report-missing"])
+        # 同一份内容换成规划期命名 → 通过（证明上一条不是恒红）
+        (audit / "version-output-audit-V1.0.0_build1002.md").unlink()
+        (audit / "version-output-audit-2026-12-07.md").write_text(body, encoding="utf-8")
+        check("★ 同一内容用规划期日期命名 → 通过（命名才是判据）",
+              gate.scan(build_only, "V1.0.0")["ok"])
+    finally:
+        shutil.rmtree(build_only, ignore_errors=True)
     shutil.rmtree(root, ignore_errors=True)
+    shutil.rmtree(reverse_root, ignore_errors=True)
 
 
 PLANNING_SKILLS = ("ux-logic-extractor", "dev-logic-architect", "dev-execution-planner", "dev-manual-testcase")
@@ -523,6 +561,21 @@ def test_sprint_start_gate_scope():
         check("旧项目仅有完成勾但缺归档也不能放行", not module.scan(root, "V1.0.0", scope="started")["ok"])
         (other / "progress.md").write_text("- Sprint-002 未开始（后续等待开发）\n", encoding="utf-8")
         check("计划中的等待开发说明不当成已启动", module.scan(root, "V1.0.0", scope="started")["ok"])
+
+        # ★ 收尾门 ceremony 的「Sprint 关闭度」必须与单一信源同结论（此前内联实现已分叉：
+        #   只看 progress ✅、不要求归档，会把「打了 ✅ 但没归档」判成已关闭 → 假放行收尾）。
+        spec_gate = importlib.util.spec_from_file_location(
+            "ceremony_gate_sprint", REPO / ".aidp/scripts/autopilot-ceremony-gate.py")
+        gate_mod = importlib.util.module_from_spec(spec_gate)
+        spec_gate.loader.exec_module(gate_mod)
+        (root / "memory/V1.0.0/alice/progress.md").write_text(
+            "- Sprint-001 ✅ 已关闭\n- Sprint-002 ✅ 已关闭\n", encoding="utf-8")
+        (root / "memory/V1.0.0/alice/sprints/sprint-001.md").unlink()
+        # 两个都只在 progress 打勾、无归档 → 单一信源与 ceremony 都必须判「未关闭」。
+        single = {n for n in module.scan(root, "V1.0.0")["open"]}
+        check("★ ceremony 与单一信源同结论：仅有 ✅ 无归档不得判已关闭",
+              single == {"Sprint-001", "Sprint-002"}
+              and set(gate_mod._open_sprints(str(root), "V1.0.0")) == single)
 
 
 def test_planning_intent_dispatch():
@@ -747,7 +800,8 @@ def test_qr_evidence_reuse():
         old_fingerprint = fingerprint(dims[0], ["inputs/req.md", index])
         (root / artifact).write_text("# 计划\n产物内容变化\n", encoding="utf-8")
         check("清块后产物变化仍能检出过期证据", bool(gate.stale_settlements(root, "V1.0.0")))
-        audit = root / "docs/audit/V1.0.0/version-output-audit-test.md"
+        # 规划期命名必须是 `-YYYY-MM-DD` / `-补丁-NN`：泛化名 `-test.md` 现按契约不算审计产出。
+        audit = root / "docs/audit/V1.0.0/version-output-audit-2026-01-02.md"
         audit.parent.mkdir(parents=True, exist_ok=True)
         audit.write_text("".join(f"## {c} 项\nok\n" for c in "ABCDEFGH") + "overall: pass\n" + "说明。\n" * 80)
         final = gate.scan(root, "V1.0.0")

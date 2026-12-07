@@ -4428,6 +4428,19 @@ def test_interactive_single_shot_no_handback():
                                  "--version", "V1", "--json"],
                                 capture_output=True, text=True)
             check("★ 对账门阳性对照：占位符必被抓到", r2.returncode == 1)
+            # ★ 只落索引/导航、还没有用例册 → no-casebook 放行，不报「账号缺失」gap。
+            (d / "02_用例.md").unlink()
+            (d / "00_索引.md").write_text("# 索引\n", encoding="utf-8")
+            (d / "README.md").write_text("# 导航\n", encoding="utf-8")
+            r3 = subprocess.run([sys.executable, str(sc), "--root", str(root),
+                                 "--version", "V1", "--json"],
+                                capture_output=True, text=True)
+            try:
+                st = json.loads(r3.stdout)
+            except ValueError:
+                st = {}
+            check("★ 只有索引/README 时判 no-casebook（不再把导航当用例册报账号缺失）",
+                  r3.returncode == 0 and st.get("status") == "no-casebook")
             try:
                 gaps = json.loads(r2.stdout).get("gaps", [])
             except ValueError:
@@ -5111,6 +5124,15 @@ def test_version_audit_landed():
     print("【check_version_audit_landed 审计落地门】")
 
     check("自检通过（阳性 + 两类阴性 + 豁免四条内建用例）", VAL.self_check())
+
+    # ⛔ 报告命名只认规划期两种：build 终审 / 任意 `-x.md` 不得冒充「规划审计已产出」。
+    for name in ("version-output-audit-V0.1.0_build1002.md",
+                 "version-output-audit-build7.md",
+                 "version-output-audit-notes.md"):
+        check(f"★ 非规划期命名 `{name}` 不算审计产出",
+              not VAL.REPORT_RE.match(name))
+    for name in ("version-output-audit-2026-01-01.md", "version-output-audit-补丁-03.md"):
+        check(f"规划期命名 `{name}` 被识别", bool(VAL.REPORT_RE.match(name)))
 
     root = Path(tempfile.mkdtemp(prefix="aidp-val-"))
     try:
@@ -8014,7 +8036,7 @@ def test_fail_handle_freeze_now_and_enum_guard():
     d = Path(tempfile.mkdtemp())
     sc = d / ".aidp/scripts"
     sc.mkdir(parents=True)
-    for f in ("autopilot_fail_handle.py", "baseline_edit.py", "aidp_runtime.py"):
+    for f in ("autopilot_fail_handle.py", "baseline_edit.py", "aidp_runtime.py", "file_lock.py"):
         shutil.copy(repo / ".aidp/scripts" / f, sc / f)
     src = (repo / ".aidp/scripts/check_freeze_contract.py").read_text(encoding="utf-8")
     (sc / "check_freeze_contract.py").write_text(

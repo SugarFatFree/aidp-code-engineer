@@ -50,6 +50,26 @@ class PlanAcTests(unittest.TestCase):
         rc, out, _ = self.run_cli(SAMPLE, "--strict")
         self.assertEqual(rc, 0, out)
 
+    def test_literal_constraint_without_assertion(self):
+        """字面硬约束（同目录 / 不超过 N / 必须带 X）无执行断言 → 命中；带断言则放行。"""
+        lit = """# 计划
+
+| Task | 验收标准 |
+| :- | :- |
+| T1 | 诊断日志与主程序日志同目录 |
+| T2 | 诊断日志与主程序日志同目录，断言 `dirname(实际) == dirname(主程序)` |
+| T3 | 响应时间不超过 200ms |
+| T4 | 响应时间不超过 200ms，`curl -w %{time_total}` 实测 < 0.2 |
+| T5 | 文件名格式为 {员工ID}.{日期}.log |
+"""
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "plan.md"
+            p.write_text(lit, encoding="utf-8")
+            rc, out, _ = self.run_cli(p, "--json")
+            self.assertEqual(rc, 0)
+            tasks = [f["task"] for f in json.loads(out)["findings"]]
+            self.assertEqual(tasks, ["T1", "T3"])
+
     def test_missing_file_is_usage_error(self):
         self.assertEqual(self.run_cli("/nonexistent/plan.md")[0], 2)
 

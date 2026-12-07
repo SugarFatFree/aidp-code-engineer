@@ -127,6 +127,10 @@
 
      ```bash
      VERDICT=pass   # ← 按本步终审结论就地改为 pass / warn / block；跳过本步时填 pass
+     # ★ NO_PLANNING=1：本 tick 未跑 /version，审计报告本就不该有 → 显式标 n/a（不能记成 pass）。
+     #   NO_PLANNING 来自 3.1.0，本围栏是新 Bash 调用，必须先从 tick 命名空间读回。
+     eval "$(python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py --shell)"
+     if [ "${NO_PLANNING:-0}" = "1" ]; then VERDICT=n/a; fi
      python3 {{AIDP_HOME}}/scripts/autopilot_tick_flags.py set --command autopilot AUDIT_VERDICT "$VERDICT"
      ```
 
@@ -190,8 +194,8 @@ fi
 >
 > | # | 校验 | 不通过怎么办 |
 > |---|---|---|
-> | ① | **六类规划产物存在**（需求/详设/计划/自测用例/自测方案/测试环境与账号；判据复用 `version.md` Step 2.4.5「三步落盘自检」，不另立） | 补齐后再写出口 |
-> | ② | **审计报告存在且 `verdict ∈ {pass, warn}`** | `block` → 按 Step 2.4.7 修复重审 |
+> | ① | **六类规划产物存在**（判据复用 `version.md` Step 2.4.5「三步落盘自检」，不另立）；`NO_PLANNING=1` → 放行 + 台账留痕 | 补齐后再写出口 |
+> | ② | **审计报告存在且 `verdict ∈ {pass, warn}`**；`NO_PLANNING=1` → 整项放行（本 tick 未跑 `/version`，与 P0-2 收尾门同口径） | `block` → 按 Step 2.4.7 修复重审 |
 > | ③ | **走委派的**：已**实际收到** compact JSON 且 `planning_done==true` | 没收到就等；等不到走 P0-3 C1–C3 降级，**不得先写出口再等** |
 > | ④ | **委派 × flag 自洽**（见上方一致性铁律） | 不自洽即停下改正 |
 >

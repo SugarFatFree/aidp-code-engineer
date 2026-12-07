@@ -36,6 +36,16 @@ def _is_sep(line):
     return bool(re.match(r"^\s*\|?\s*:?-+", line)) and set(line.strip()) <= set("|-: ")
 
 
+# ★ 字面硬约束词（R3）：用户原话里的「同目录 / 不低于 N 秒 / 必须带 X / 逐字符…」这类
+#   约束**只能靠可执行断言判真假**（如 `dirname(实际日志) == dirname(主程序日志)`）。
+#   命中这些词却没有可核验落点（链接 / 反引号命令 / § 锚点）→ 额外提示「字面约束无可执行断言」。
+#   ⛔ 该判据只在「计划表的验收标准列」生效（scan 只解析该列），不扫其它文档——否则规则正文
+#   里大量出现这些词的说明行会全量误报。
+LITERAL_CONSTRAINT_RE = re.compile(
+    r"同目录|同一目录|同一路径|同名|逐字符|逐字节|逐行|精确到|不低于\s*\d|不少于\s*\d|"
+    r"不超过\s*\d|至少\s*\d|最多\s*\d|必须带|必须包含|必须为|保留\s*\d+\s*位|截断到\s*\d+")
+
+
 def judge(cell):
     """返回命中原因；合格返回 None。"""
     text = cell.strip()
@@ -48,6 +58,8 @@ def judge(cell):
         return "纯套话，无可核验落点"
     if len(visible) <= SHORT_LIMIT:
         return "过短且无可核验落点（链接 / 反引号命令 / § 锚点）"
+    if LITERAL_CONSTRAINT_RE.search(text):
+        return "字面硬约束无可执行断言（须写明判真假的断言：链接 / 反引号命令 / § 锚点）"
     return None
 
 

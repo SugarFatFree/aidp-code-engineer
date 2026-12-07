@@ -84,11 +84,13 @@ mkdir -p .dsh .agents/skills && cp -r ../aidp-code-engineer/skills/aidp-code-eng
 │   ├── skills/            #   公共 SKILL 契约（脚手架 aidp-code-engineer 同住此处，但不进运行包受管清单）
 │   ├── scripts/           #   确定性脚本（commit_gate / cicd_watch / notify / baseline_edit …）
 │   ├── hooks/             #   Hook（autopilot Stop 护栏）
-│   └── templates/         #   报告 / 部署模板
+│   ├── templates/         #   报告 / 部署模板
+│   └── plugins/           #   随仓库分发的插件（内置 chrome-devtools-mcp：浏览器自动化 MCP + 调试 SKILL）
 ├── docs/                  # 文档体系（需求 / 设计 / 计划 / 测试 / 原型 / 部署 / 报告 / 审计 …）
 │   └── init/              #   AIDP 范式文档 00~06
 ├── memory/                # AI 记忆系统 + 项目配置 aidp-config.yaml
 ├── code/                  # 业务代码（code/frontend/{子项目}、code/backend/{子项目}）
+├── env/                   # 环境配置
 ├── .github/               # GitHub Actions 工作流（使用其他 CICD 平台时按平台约定放置流水线定义）
 ├── AGENTS.md              # 项目记忆文件
 └── README.md

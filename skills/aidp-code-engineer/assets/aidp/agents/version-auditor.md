@@ -682,10 +682,11 @@ python3 {{AIDP_HOME}}/scripts/requirement_query.py supersessions --before {versi
 - `overall == "block"` →
   - 输入事实缺口（如 `reason=missing-scale`）先按「二、会话启动检查清单」返回调用方补事实；不走下面产物修复/强制忽略选项。`trigger=autopilot` 统一交 Phase 3.3 失败处置，不在此询问。
   - ⛔ **`--unattended` 时不走下面 1~4**：无人值守下**绝不弹窗**，按 `planning-7.md` 命令端处置的无人值守分支执行（自动修复至多 3 轮 → 仍 block 则返回 `audit-block` 交上层熔断），本处不复述。
-  1. 用 `AskUserQuestion` 让用户在「自动按建议回调 SKILL / 我手工修复 / 强制忽略并继续」三选一
+  1. 用 `AskUserQuestion` 让用户在「自动按建议回调 SKILL / 我手工修复」**二选一**
+     （⛔ **没有"强制忽略并继续"这一项**——Critical 硬门未处置不得放行，命令端权威见 `planning-7.md`；
+     确需跳过整场审计只能由用户以 `--skip-audit` 重新调用 `/version`，那不是本 Agent 的选项）
   2. 选①时按 `fix_actions[]` 自动回 Step 2.4.x 跑对应 SKILL，跑完后**重新触发本 Agent**
-  3. 选②时暂停命令，等用户输入"继续"
-  4. 选③时记录到 audit 报告并继续（不推荐，会留 P0 隐患）
+  3. 选②时暂停命令，等用户输入"继续"后**重新触发本 Agent**
 
 ---
 
@@ -708,7 +709,7 @@ python3 {{AIDP_HOME}}/scripts/requirement_query.py supersessions --before {versi
 **动作（每轮审计开始前必做，`fresh` / `--supplement` / build 终审三种模式统一）**：
 
 1. **读上一轮报告并取结转候选**：`python3 {{AIDP_HOME}}/scripts/audit_carryover.py carry --audit-dir docs/audit/{version} --exclude <本轮 output_path> --json`
-   （上一份 = `version-output-audit-*.md` 中最新者；没有 → 本版首次审计，「十二」章写「无结转项」，跳过本节其余步骤）。
+   （上一份 = **规划期命名** `version-output-audit-YYYY-MM-DD.md` / `-补丁-NN.md` 中最新者；⛔ 不取 build 终审 / `incremental-audit-*`——跨源会让轮次在两次不相连的审计间 +1；没有规划期报告 → 本版首次审计，「十二」章写「无结转项」，跳过本节其余步骤）。
    输出 `candidates` = 上轮「十·修复建议」里 Important / Warning（及上轮已升级且仍未处置者）的每一条及其「若仍成立」的轮次与升级判定。
 2. **逐条比对（语义判断，脚本不猜）**：对每个候选判断本轮是否仍然成立：
    - 已不成立（产物已补齐 / 判据已变）→ **不结转**，也不再计轮次；

@@ -13,17 +13,30 @@
 了「Agent 不可用」一个分支，没有变成一条通用断言。
 
 判据刻意只做**存在性 + 非空壳**，不碰审计内容：
-  - `docs/audit/{version}/version-output-audit-*.md` 至少一份（fresh 与补丁两种命名都认）；
+  - `docs/audit/{version}/version-output-audit-YYYY-MM-DD.md` 或 `-补丁-NN.md` 至少一份
+      （⛔ 只认这两种规划期命名；autopilot build 终审 `-{V}_build{N}.md` 不算规划审计产出）；
   - 该报告不是空壳 —— 须同时含八项标记里的多数与「结论/overall」字样。
       ⛔ 不去判 pass/warn/block：那是审计自己的结论，本门只回答「它到底产出过没有」。
 
-`--skip-audit` 是**唯一**豁免，对应用户显式给 `/version` 传的同名旗标；豁免时退出 0
-但把事实打出来，便于 Step 2.8 报告如实登记「本次未经审计」。
+★ **适用范围排除反向整理产物**：`/version --reverse` 产出的版本（含接入 AIDP 前按代码补齐、
+由 `--reverse` 整理的历史版本），四类文档头部带 `> 据代码与提交历史反向整理，非规划期产物`——它们**不是规划期产物**，
+本门不要求、也不得要求对它们补跑 2.4.7（否则会把「事后整理」误判成「未审计的规划」）。
+四个目录里的 `.md` 全部带该标注 → N/A（`reverse-organized-only`）；只要有一份真实规划产物 → 照常判。
+
+**放行来源分三类，⛔ 不要混成一个"豁免"**：
+  - **豁免** = `--skip-audit`（用户显式给 `/version` 传的同名旗标）：退出 0，但恒打 `audit-skipped-by-flag`，
+    便于 Step 2.8 报告如实登记「本次未经审计」——⛔ 不得写成「审计通过」。
+  - **N/A** = `no-planning-artifacts`（没有任何规划产物）/ `reverse-organized-only`（只有反向整理文档）：
+    本门没有判定对象，**既不是通过、也不是豁免**，不产生「已审计」的事实。
 
 ★ 第二条断言：**SKILL 的 QR 移交清单已结清**。`--qr-level=critical|scripts` 时，各规划 SKILL 把非 Critical
 维度登记进产物目录 `00_索引.md` 的 `<!-- AIDP-QR-HANDOFF: … -->` 块，由 Step 2.4.7 的 qr-handoff-auditor
 接手、审完由主流程清块。块还在 = 这些维度**既没被 SKILL 审、也没被统一审计接手**，而产物看起来一切正常。
 `--fast` 时移交审计按设计延后：放行但如实打出「已延后」，发布前由发布流程强制结清。
+
+★ `--qr-only`：**发布期专用**。发布只承接 `--fast` 延后的 QR 移交结清，⛔ 不核规划审计报告
+存在性、不核 plan-ref 占位——那些是规划链自身的落地门（Step 2.5.0），不是发布前置。反向整理 /
+接入前补齐的版本天然没有 2.4.7 报告，发布时不得因此补跑规划审计。
 """
 from __future__ import annotations
 
@@ -41,8 +54,13 @@ _script_dir = str(Path(__file__).resolve().parent)
 if _script_dir not in sys.path:
     sys.path.insert(0, _script_dir)
 from planning_state import content_bytes
+from commit_gate import REVERSE_DOC_BANNER
 
-REPORT_GLOB = "version-output-audit-*.md"
+# 规划期报告只认两种命名：fresh `-YYYY-MM-DD.md` 与补充 `-补丁-NN.md`（见 planning-7.md「报告路径约定」）。
+# ⛔ 刻意**不用** `version-output-audit-*.md` 宽 glob：那会把 autopilot build 终审
+#   `-{V}_build{N}.md` 与 `-{build}.md` 一并当成规划审计产出——而 `phase-3-8.md` / 收尾门
+#   明确要求两类报告必须分文件、build 报告按号精确匹配。宽 glob 会让「2.4.7 没跑」被判通过。
+REPORT_RE = re.compile(r"^version-output-audit-(?:\d{4}-\d{2}-\d{2}|补丁-.+)\.md$")
 # 八项审计的小节标记。报告须命中多数项才算"有内容"，命中少数 = 空壳/半截。
 ITEM_RE = re.compile(r"(?m)^\W{0,4}\**\s*([A-H])[\s、.:：\-]")
 MIN_ITEMS = 5
@@ -230,18 +248,42 @@ def _audit_dir(root: Path, version: str) -> Path:
     return root / "docs" / "audit" / version
 
 
-def _has_planning_artifacts(root: Path, version: str) -> bool:
-    """这个版本有没有规划产物。
+def _reverse_organized(root: Path, path: Path) -> bool:
+    """头部带「反向整理」标注 = 据代码与提交历史事后整理，不是规划期产物。"""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return REVERSE_DOC_BANNER in text[:4096]
 
-    ⛔ 这是本门的**适用范围**判据，不是放宽：没有任何规划产物 = Step 2.4 都没跑完，
-    此时报「审计缺失」只会指错方向（真问题在上游），且会让任何在无关目录里调用本门的
-    场景恒红。有产物才谈得上「这批产物经没经过独立审计」。
+
+def _planning_scope(root: Path, version: str) -> str:
+    """本门的**适用范围**判据 → `none` / `reverse-only` / `planning`。
+
+    ⛔ 这不是放宽：没有任何规划产物 = Step 2.4 都没跑完，此时报「审计缺失」只会指错方向
+    （真问题在上游），且会让任何在无关目录里调用本门的场景恒红。
+
+    ★ 反向整理（`--reverse`）的文档同样落在四个规划目录，
+    但它们明写「不规划、不发布」，不是 2.4.7 的审计对象——把它们算成规划产物，
+    等于要求对事后整理补跑规划审计。四目录里 `.md` **全部**带反向整理标注 → `reverse-only`。
     """
+    saw_any, saw_reverse = False, False
     for pattern in PLANNING_DIRS:
         directory = root / pattern.format(v=version)
-        if directory.is_dir() and any(directory.rglob("*.md")):
-            return True
-    return False
+        if not directory.is_dir():
+            continue
+        for path in directory.rglob("*.md"):
+            saw_any = True
+            if _reverse_organized(root, path):
+                saw_reverse = True
+            else:
+                return "planning"
+    return "reverse-only" if saw_any else "none"
+
+
+def _has_planning_artifacts(root: Path, version: str) -> bool:
+    """有真实规划产物（反向整理不算）；调用方据此决定「要不要判审计缺失」。"""
+    return _planning_scope(root, version) == "planning"
 
 
 def _handoff_finding(items: list, fast: bool) -> dict:
@@ -255,9 +297,10 @@ def _handoff_finding(items: list, fast: bool) -> dict:
                       "回跑 Step 2.4.7 的移交维度并行审计，pass 后由主流程清块。"}
 
 
-def scan(root: Path, version: str, skip_audit: bool = False, fast: bool = False) -> dict:
+def scan(root: Path, version: str, skip_audit: bool = False, fast: bool = False,
+         qr_only: bool = False) -> dict:
     directory = _audit_dir(root, version)
-    reports = sorted(p for p in directory.glob(REPORT_GLOB) if p.is_file()) \
+    reports = sorted(p for p in directory.iterdir() if p.is_file() and REPORT_RE.match(p.name)) \
         if directory.is_dir() else []
     result = {
         "version": version,
@@ -265,6 +308,7 @@ def scan(root: Path, version: str, skip_audit: bool = False, fast: bool = False)
         if directory.is_absolute() == root.is_absolute() else str(directory),
         "reports": [p.name for p in reports],
         "skip_audit": bool(skip_audit),
+        "qr_only": bool(qr_only),
         "ok": False,
         "findings": [],
     }
@@ -278,6 +322,15 @@ def scan(root: Path, version: str, skip_audit: bool = False, fast: bool = False)
                                         "deferred_dims": [], "reason": "qr-evidence-stale"})
         debt["deferred_dims"].append(item["dimension"])
     result["unsettled_handoffs"] = handoffs + list(debts.values())
+    if qr_only:
+        # 发布期：只承接 `--fast` 延后的移交结清。规划审计报告 / plan-ref 占位都是规划链自身的
+        # 落地门（Step 2.5.0），⛔ 不是发布前置——反向整理 / 接入前补齐的版本天然没有 2.4.7 报告。
+        result["ok"] = not (stale or handoffs)
+        if stale:
+            result["findings"].append({"kind": "qr-evidence-stale", "detail": stale})
+        if handoffs:
+            result["findings"].append(_handoff_finding(handoffs, fast=False))
+        return result
     cases = root / f"docs/testing/{version}/研发自测"
     unresolved = [p.relative_to(root).as_posix() for p in cases.rglob("*.md")
                   if "⟨PLAN-REF:" in p.read_text(encoding="utf-8", errors="replace")]
@@ -294,14 +347,15 @@ def scan(root: Path, version: str, skip_audit: bool = False, fast: bool = False)
         if handoffs:   # 豁免审计 ≠ 移交维度审过了：事实照样打出来
             result["findings"].append(_handoff_finding(handoffs, fast=True))
         return result
-    if not _has_planning_artifacts(root, version):
+    scope = _planning_scope(root, version)
+    if scope != "planning":
         result["ok"] = True
-        result["skipped"] = "no-planning-artifacts"
+        result["skipped"] = "reverse-organized-only" if scope == "reverse-only" else "no-planning-artifacts"
         return result
     if not reports:
         result["findings"].append({
             "kind": "audit-report-missing",
-            "detail": f"未找到 {result['audit_dir']}/{REPORT_GLOB}："
+            "detail": f"未找到 {result['audit_dir']}/version-output-audit-YYYY-MM-DD.md（或 -补丁-NN.md）："
                       "Step 2.4.7 的独立审计没有产出报告。回跑 Step 2.4.7；"
                       "确需跳过须用户显式以 --skip-audit 重新调用 /version。",
         })
@@ -368,6 +422,18 @@ def self_check() -> bool:
         landed = scan(root, "V0.1.0")
         # 豁免：--skip-audit 通过，但必须留下「未经审计」的事实。
         waived = scan(root, "V0.9.9", skip_audit=True)   # --skip-audit 先于适用范围判据
+        # 反向整理产物：四类文档全带标注 → 不是规划产物，不要求 2.4.7 报告。
+        rev = root / "docs/requirements/V0.2.0"
+        rev.mkdir(parents=True)
+        (rev / "反向整理-需求说明.md").write_text(
+            REVERSE_DOC_BANNER + "\n\n# 需求\n", encoding="utf-8")
+        reverse_only = scan(root, "V0.2.0")
+        # 混入一份真实规划产物 → 回到「缺审计」判据（反向整理不能给真实规划当豁免）。
+        (root / "docs/requirements/V0.2.0/01_研发需求.md").write_text("# 需求\n", encoding="utf-8")
+        mixed = scan(root, "V0.2.0")
+        # 发布期 --qr-only：不核审计报告存在性（反向整理/接入前补齐版本天然没有）。
+        (root / "docs/requirements/V0.2.0/01_研发需求.md").unlink()
+        qr_only = scan(root, "V0.2.0", qr_only=True)
         # 移交清单：块在 → 不通过；--fast → 放行但留痕；代码围栏里的示例块不算。
         idx = root / "docs/requirements/V0.1.0/研发需求/00_索引.md"
         idx.parent.mkdir(parents=True, exist_ok=True)
@@ -380,6 +446,10 @@ def self_check() -> bool:
         unsettled = scan(root, "V0.1.0")
         deferred = scan(root, "V0.1.0", fast=True)
         return (na["ok"] and na.get("skipped") == "no-planning-artifacts"
+                and reverse_only["ok"] and reverse_only.get("skipped") == "reverse-organized-only"
+                and not mixed["ok"]
+                and [f["kind"] for f in mixed["findings"]] == ["audit-report-missing"]
+                and qr_only["ok"]
                 and not missing["ok"]
                 and [f["kind"] for f in missing["findings"]] == ["audit-report-missing"]
                 and not stub["ok"]
@@ -404,6 +474,8 @@ def main(argv=None) -> int:
                     help="对应 /version 的同名旗标：用户显式声明本次不做独立审计")
     ap.add_argument("--fast", action="store_true",
                     help="对应 /version --fast：移交维度审计按设计延后，放行但留痕（发布前须结清）")
+    ap.add_argument("--qr-only", action="store_true",
+                    help="发布期专用：只核 QR 移交结清，不核规划审计报告/占位（那些是规划链落地门）")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--qr-action", choices=("get", "put", "settle"))
     ap.add_argument("--artifact")
@@ -445,7 +517,7 @@ def main(argv=None) -> int:
                                  args.result if args.qr_action == "put" else "", args.owner,
                                  args.producer, args.reviewer, args.fingerprint)
         else:
-            result = scan(root, args.version, args.skip_audit, args.fast)
+            result = scan(root, args.version, args.skip_audit, args.fast, args.qr_only)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2

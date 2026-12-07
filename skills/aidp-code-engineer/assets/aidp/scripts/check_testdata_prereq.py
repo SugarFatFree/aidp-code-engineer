@@ -43,6 +43,17 @@ def _casebook_dir(root, version):
     return os.path.join(root, "docs", "testing", version, "研发自测")
 
 
+def _is_case_book(name):
+    """用例册判定单一信源 = `build_unit_test.is_case_book`（按文件路径加载，避免整包导入的副作用）。"""
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location(
+        "_aidp_case_book", os.path.join(here, "build_unit_test.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.is_case_book(name)
+
+
 def run(root, version):
     d = _casebook_dir(root, version)
     res = {
@@ -60,11 +71,12 @@ def run(root, version):
         res["passed"] = True
         return res
 
-    # ⛔ 跳过 `_` 前缀：那是**开发期过程文件**（约定 22 的族增量册），不是用例册。
-    #    与上游 check_doc_split.py `collect_sub_docs()` 同口径。扫它会把变更条目里的
-    #    占位符当成"用例声明的前置项"，而它压根不是用例。
+    # 用例册判定统一走 `build_unit_test.is_case_book`（单一信源）：排除开发期增量册 `_`、
+    #   索引 `00_`/`98_`/`99_`、方案/账号/总览文档，以及导航 `README.md`。
+    #   ⛔ 此前只排 `_`：`00_索引.md` / `README.md` 一旦先落盘就被当成"已有用例册"，
+    #   于是对一个还没有任何用例的版本报「账号文件缺失」gap，而本该走 no-casebook 放行。
     files = sorted(f for f in os.listdir(d)
-                   if f.endswith(".md") and not f.startswith("_"))
+                   if f.endswith(".md") and f != "README.md" and _is_case_book(f))
     res["scanned_files"] = len(files)
     # ★ 目录存在但一份用例册都没有（典型：开发期先落了 `_开发期用例增量.md`，规划尚未产出用例）
     #    → 与"目录不存在"同义，判 no-casebook 放行。⛔ 判成 gap 会让 Phase 0 在

@@ -71,6 +71,23 @@ class AuditCarryoverTests(unittest.TestCase):
         self.assertEqual(res["unknown_ids"], ["I-99"])
         self.assertIn("升级为 Critical", res["table_12"])
 
+    def test_build_audit_not_used_as_previous_planning_report(self):
+        """build 终审报告比规划期报告新时，不得被当作「上一轮规划审计」结转。"""
+        build = self.dir / "version-output-audit-V1.0.0_build1002.md"
+        build.write_text(new_report(["| I-09 | Important | build 侧问题 | y | 1 |"]), encoding="utf-8")
+        os.utime(build, (9000, 9000))          # 比规划期报告（1000）新得多
+        res = self.carry()
+        self.assertTrue(res["previous_report"].endswith("2026-01-01.md"))
+        self.assertNotIn("I-09", {c["id"] for c in res["candidates"]})
+
+    def test_build_report_naming_variants_are_excluded(self):
+        for name in ("version-output-audit-build1002.md", "version-output-audit-V1.0.0_build7.md"):
+            path = self.dir / name
+            path.write_text(new_report(["| I-77 | Important | x | y | 1 |"]), encoding="utf-8")
+            os.utime(path, (9500, 9500))
+            self.assertTrue(self.carry()["previous_report"].endswith("2026-01-01.md"), name)
+            path.unlink()
+
     def test_no_previous_report_is_first_round(self):
         empty = self.dir / "sub"
         empty.mkdir()

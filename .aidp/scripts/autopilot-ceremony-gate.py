@@ -7,8 +7,9 @@ autopilot-ceremony-gate.py — /sprint-autopilot 强制仪式确定性收尾门�
 缺失且无合法降级即 exit 1。执行体无法用"交互式/省时/避免打扰团队/已做精简"绕过返回码。
 
 强制仪式（与 sprint-autopilot.md Phase 3「强制仪式不可精简硬门」单一信源对齐）：
-  0. ★ 版本规划产物存在性（P0-2，仅 --stage final）—— `--entry-mode full|incremental` 时须四类规划产物齐
-     （研发需求+详细设计+研发执行计划+研发自测），缺任一 = FAIL→exit 1（堵"隐式跳过规划、结构上不可检测"）；
+  0. ★ 版本规划产物存在性（P0-2，仅 --stage final）—— `--entry-mode full|incremental` 时须六类规划产物齐
+     （研发需求+详细设计+研发执行计划+研发自测用例+研发自测方案+测试环境与账号），缺任一 = FAIL→exit 1
+     （堵"隐式跳过规划、结构上不可检测"；与 phase-3-3b.md 3.1.0 的 PLANNING_DONE 六类判据同口径）；
      `--entry-mode test-only` 不校；`--no-planning 1`（用户显式声明）→ DEGRADE 放行（须交付台账留痕）。
   1. AI执行报告 HTML SPA（index.html + plan.html + data/{build}.js 注册到两页；无违规 markdown）
      —— 无合法降级（autopilot 自有产物，永不可省）
@@ -170,45 +171,27 @@ def _load_json(path):
 
 
 def _open_sprints(root, version):
-    """返回该版本【研发执行计划里有、但未在任一协作者 progress.md 标 ✅】的 Sprint 号列表。
+    """未关闭 Sprint 列表 —— **单一信源 = `check_open_sprints.py`**（约定 9 / G-CLOSE-1）。
 
-    判据刻意与 `phase-0-6.md` 的 S1/S2 状态机同源：
-      · 计划集合取自 `docs/plans/{V}/` 下所有 `.md` 里出现的 `Sprint-NNN`；
-      · 已关闭集合取自 `memory/{V}/*/progress.md` 里**同一行**同时出现 `Sprint-NNN` 与 ✅ 的条目
-        —— **跨用户扫描**（baseline 已扁平化为项目级，Sprint 记录可能落在任一协作者目录下，
-        只看本机 `git config user.name` 会把别人关闭的 Sprint 误判成未关闭）。
-    取不到计划文件（如 `--no-planning` 的合法路径）→ 返回空列表，不制造假 FAIL。
+    ⛔ 本函数此前有一份内联实现，自称与 `check_open_sprints.py`「同源」，实际判据已分叉：
+      · 计划集合收 `docs/plans/{V}/` 下**所有 `.md`**（含 `00_索引.md` 等，索引里顺带列出
+        Sprint 号就会把不存在的 Sprint 算进计划 → 假阻断）；
+      · 已关闭只认 progress 同行 ✅，**不要求归档文件存在**（归档缺失的 Sprint 被判已关闭
+        → 假放行，而 `/sprint-start` / `/sprint-full` 的严格版会判未关闭，同一仓库两处相反）。
+    故改为直接调用单一信源：`check_open_sprints.scan(scope="all")` 的 `open`。
+    取不到计划（如 `--no-planning`）→ 返回空列表（适用范围外，不制造假 FAIL）。
     """
-    plans_dir = os.path.join(root, "docs", "plans", version)
-    if not os.path.isdir(plans_dir):
+    try:
+        import importlib.util
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location(
+            "_aidp_open_sprints", os.path.join(here, "check_open_sprints.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        result = mod.scan(_AidpPath(root), version, scope="all")
+    except (OSError, ValueError, ImportError, AttributeError):
         return []
-    sid = re.compile(r"Sprint-(\d{3})")
-    planned = set()
-    for fn in sorted(os.listdir(plans_dir)):
-        if not fn.endswith(".md"):
-            continue
-        try:
-            with open(os.path.join(plans_dir, fn), "r", encoding="utf-8", errors="ignore") as f:
-                planned |= set(sid.findall(f.read()))
-        except OSError:
-            continue
-    if not planned:
-        return []
-    closed = set()
-    mem = os.path.join(root, "memory", version)
-    if os.path.isdir(mem):
-        for user in sorted(os.listdir(mem)):
-            pg = os.path.join(mem, user, "progress.md")
-            if not os.path.isfile(pg):
-                continue
-            try:
-                with open(pg, "r", encoding="utf-8", errors="ignore") as f:
-                    for line in f:
-                        if "✅" in line:
-                            closed |= set(sid.findall(line))
-            except OSError:
-                continue
-    return sorted(f"Sprint-{n}" for n in (planned - closed))
+    return list(result.get("open") or [])
 
 
 def _load_validate_payload():
@@ -1726,7 +1709,7 @@ def main():
                    help="终态门 PASS 后不推进 run_state（保持纯只读）。"
                         "缺省会在 --stage final 零 FAIL 时把 next_phase 推到 done 并留痕")
     c.add_argument("--entry-mode", choices=("full", "incremental", "test-only"), default=None,
-                   help="P0-2 规划产物存在性检查用：full/incremental 须四类规划产物齐（缺→exit 1）；test-only 不校。"
+                   help="P0-2 规划产物存在性检查用：full/incremental 须六类规划产物齐（缺→exit 1）；test-only 不校。"
                         "不传则回退读 baseline versions.{V}.autopilot_entry_mode（autopilot 写入），再默认 full")
     c.add_argument("--no-planning", type=int, choices=(0, 1), default=None,
                    help="P0-2：1=用户显式 --no-planning 声明跳过规划（须台账留痕）→ 放行规划产物缺失；0=缺则 FAIL。"

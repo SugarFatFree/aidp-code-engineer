@@ -1,5 +1,7 @@
 # aidp-code-engineer — 模板仓库维护记忆
 
+<!-- memory-loss: ignore 「待优化项：测试并行化（尚未实施）」已按该项落地并改写为「测试性能与并行化（已实施）」，属有意替换而非丢失 -->
+
 > 本文件只服务于**本仓库自身的维护**，⛔ 不下发。
 > 下发给下游项目的记忆正文是 **`.aidp/AIDP-AGENTS.md`**（会话流程 / 命令入口 / 核心约定 1–41 等）——本仓库自己不跑 `/sprint-*` 命令、也不调用那些 SKILL，维护时按需 Read 即可。
 > Claude Code 经 `CLAUDE.md`（一行 `@AGENTS.md`）加载本文件；Codex / DeepSeek Harness 直接读本文件。
@@ -60,16 +62,16 @@ Conventional Commits（`feat:` / `fix:` / `docs:` / `refactor:` / `test:` / `cho
 - **全量触发条件**：用户明确要求全量回归，或跨基础模块发布验收确有必要。后者执行前须说明涉及哪些模块、定向验证为何不足；“正在审计”“准备提交”“更新版本”本身不是理由。转贴反馈中的全量建议不自动构成本轮授权，用户明确采纳其验证范围时才按授权执行；已明确授权不重复询问。用户要求只读、不测试或仅轻量验证时，不自行扩大。确需全量时，在编辑及适用同步完成后执行一次。
 - **如实记录**：区分通过、失败、未执行与环境不可用，说明验证范围及剩余缺口；工具或依赖缺失先定位环境，不登记为业务缺陷，不把中止或跳过当成通过。
 - **后台测试收尾**：给测试命令有限超时并用宿主后台工具自然完成通知；不另挂无期限 `until grep` / 标记文件等待 / `tail -f`。失败、取消、超时或进程退出后读取实际终态并关闭本任务监控；缺汇总或退出证据记未核验，不无限续等。常驻调度的有意循环不受此一次性等待规则替代。
+- **★ 审计任务收尾清理 /tmp**：本仓回归测试大量 `mkdtemp`/`TempRepo`，被中断或失败时目录留在 `/tmp`，长期累积可达上万目录、数 GB，拖慢 `mkdtemp`/`rmtree` 并吃磁盘。**每次审计/全量回归任务完成后，运行 `python3 .aidp/scripts/tests/cleanup_tmp_test_leftovers.py` 清理**——只删 `/tmp/tmp*`、`/tmp/aidp-*` 前缀且**无进程占用**的测试残留，占用中的自动跳过，只读文件先放开权限再删；`--dry-run` 只报告、`--json` 机器可读。该脚本属**本模板专属**（位于 `.aidp/scripts/tests/`，随 `TEMPLATE_OWNED` 不下发，下游项目没有、也不需要它），`run.sh` 全量跑完也会自动调用一次。
 - **全量入口**（仅满足上述条件时）：`bash .aidp/scripts/tests/run.sh`。shell 负责调度和汇总，实际运行 Python 测试及少量 Node.js 测试；已包含脚手架侧测试，不再叠跑一遍脚手架全套。
 - **脚手架侧单独验证**：优先选择 `skills/aidp-code-engineer/scripts/tests/` 中受影响的文件或用例；确需覆盖整个脚手架侧时用 `python3 -m unittest discover -s skills/aidp-code-engineer/scripts/tests`，不与已覆盖它的 `run.sh` 重复执行。`verify.py` 不运行回归单测。
 
-### 待优化项：测试并行化（尚未实施，需用户决定后再做）
+### 测试性能与并行化（已实施）
 
-- **现状**：`run.sh` 串行逐文件调度；脚手架侧 `test_scaffold_modes.py`（3817 行、193 个用例）多数用例在临时目录真实铺开 641 个文件的运行包并做备份/迁移/校验，整文件超过 10 分钟仍未结束（未逐个计时，具体最慢用例未知；已实测单个重试幂等用例约 54 秒）。
-- **环境事实**：本机 8 核；未安装 `pytest` / `pytest-xdist`，现有套件靠 `unittest` 与脚本式入口。
-- **未验证**：这些用例对共享状态（`assets/`、固定临时路径、cwd）是否并行安全；直接并行可能产生互相干扰的假失败。
-- **可选方向**：先给慢用例计时找热点；按测试类/文件分片并行（需确认隔离）；复用已铺开的运行包夹具；是否引入 `pytest-xdist` 须单独评估。任何方案不得改变 `run.sh` 的收录自检与「N passed / M failed」汇总口径。
-- 在此之前仍按上节「默认按影响范围」只跑受影响的类或用例，不因测试慢而扩大或默认全量。
+- **安装器热点已修**：`scaffold.py` 的事务日志把「路径祖先/后代匹配」写成 `for p in before: p in relative.parents`，单次 init 曾因此耗时 12.8s；改为登记时建后代索引后，init ≈5s、upgrade ≈4s（`runtime_layout` 另有正则编译缓存、单趟校验、行级预筛三处同族优化）。下游每次安装都受益。
+- **`run.sh` 支持并行**：`RUN_JOBS=N`（默认 1 = 原串行行为）按 N 路并发执行套件；每个套件独立日志与终态文件，主进程按登记顺序汇总，输出格式、断言计数口径与退出码与串行完全一致。`wait -n` 需 Bash ≥ 4.3。
+- **脚手架侧单文件已拆分**：原 `test_scaffold_modes.py`（4043 行、208 用例）按连通分量拆为 `test_scaffold_{init,upgrade,migrate,preflight,verify,diagnostics}.py` 六个套件 + 共享夹具 `_scaffold_modes_common.py`；类间共享的 `_legacy` 旧布局构造抽成 `legacy_tree()`，跨文件不再相互 import。
+- **并行安全性**：用例均在 `tempfile.mkdtemp()` 独立目录内，无 `os.chdir`、无固定 `/tmp` 路径、无共享可变全局（模块级只有 `BUNDLE_VERSION` 常量与只读 `FAKE_DSH_SH` 字符串）；`assets/` 只读。仍建议并发度不超过核数。
 
 ## ★ 模板 ↔ 脚手架同步与静态检查（按改动适用，commit 前完成；⛔ 不手工 `cp`）
 

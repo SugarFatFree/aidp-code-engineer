@@ -469,6 +469,11 @@ def commit_gate_enabled(root="."):
     return get_bool(root, "commit_gate.enabled", True)
 
 
+# 里程碑通知默认值的单一信源：notify.py / autopilot-preflight.py 的兜底默认均引用此处
+# （import aidp_config 失败时才退化为各自最简兜底），避免「改一处漏三处」。
+NOTIFY_DEFAULTS = {"enabled": False, "fallback": True, "channel_ready_card": False, "channels": []}
+
+
 def notify_config(root="."):
     """里程碑通知配置（约定 32）→ {enabled, fallback, channel_ready_card, channels}。
 
@@ -484,9 +489,9 @@ def notify_config(root="."):
     chans = sec.get("channels")
     chans = [c for c in chans if isinstance(c, dict)] if isinstance(chans, list) else []
     return {
-        "enabled": get_bool(root, "notify.enabled", False),
-        "fallback": get_bool(root, "notify.fallback", True),
-        "channel_ready_card": get_bool(root, "notify.channel_ready_card", False),
+        "enabled": get_bool(root, "notify.enabled", NOTIFY_DEFAULTS["enabled"]),
+        "fallback": get_bool(root, "notify.fallback", NOTIFY_DEFAULTS["fallback"]),
+        "channel_ready_card": get_bool(root, "notify.channel_ready_card", NOTIFY_DEFAULTS["channel_ready_card"]),
         "channels": chans,
     }
 

@@ -11,6 +11,8 @@
 
 ### 0.1bis 通知机制：里程碑通知节点表（单一信源）
 
+> 📎 **0.1bis 横跨两片、各有单一信源**：**节点定义（#N 表）+ 渠道选择 + 失败回落 + 公共字段在本片**；**固定字段骨架 + ENTRY_MODE×应发通知集矩阵 + #F/#3/#1d 模板在 `phase-0-5.md`**。两片合起来才是完整的 0.1bis，缺一不可。
+
 #### 渠道选择 + 失败回落（里程碑通知发送编排 · 单一信源）
 
 > 里程碑通知经 `{{AIDP_HOME}}/scripts/notify.py` 发出。渠道在 `memory/aidp-config.yaml` 的 `notify.channels` 中按顺序声明，支持 `feishu`（飞书自定义机器人 webhook）/ `lark-cli`（飞书 CLI）/ `dingtalk`（钉钉机器人 webhook）/ `wecom`（企业微信机器人 webhook）/ `command`（自定义命令，从 stdin 读通知 JSON）。webhook 地址与签名密钥**只经环境变量引用**（`webhook_env` / `secret_env`），⛔ 不明文入库（约定 32）。「回落」= 同一条通知换下一个渠道重发，**不是**"通道坏了"。

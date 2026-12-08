@@ -89,7 +89,7 @@ ENUM_REF_PATTERN = re.compile(
 
 def find_md_files(target: Path) -> List[Path]:
     if target.is_file():
-        return [target] if target.suffix == ".md" else []
+        return [target] if target.suffix.lower() == ".md" else []
     if target.is_dir():
         return sorted(target.rglob("*.md"))
     return []

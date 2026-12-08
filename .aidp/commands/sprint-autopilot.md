@@ -193,7 +193,7 @@ python3 {{AIDP_HOME}}/scripts/aidp_scheduler.py status    # 定时任务在位 +
 | **0.0.0bis / 0.0.0ter** | 上一轮遗留自检（`autopilot.last_handback`）+ **收尾护栏 fail-open 台账自检**（`memory/.aidp/stop-guard-skips.jsonl`：Stop hook「本可介入却放行」的留痕；放行 ≠ 收口）| `phase-0-1.md` | 总是 |
 | **0.0** | 通道与配置就绪（notify 渠道 / 远程 chrome 配置 —— ★ 最前，任何可能 exit 的门之前必跑）| `phase-0-1.md`（Step 0–1）→ `phase-0-2.md`（Step 2–3）→ `phase-0-3.md`（Step 5）| 总是 |
 | **0.1** | 拉取远端全部分支 + 当前分支最新代码 + 脏树决策门 | `phase-0-3.md` | 总是 |
-| **0.1bis** | 通知机制：里程碑通知节点表（单一信源）| `phase-0-4.md`（渠道选择/回落/公共字段）+ `phase-0-5.md`（通知骨架/应发通知集矩阵/#F·#3·#1d 模板）| **发通知前必读**（渠道选择 + 失败回落判据）；**仅** `NOTIFY_ENABLED=0`（`notify.enabled=false`）/ `--no-notify` 时整片跳过。⛔ 渠道可用 = 更要读，别读反 |
+| **0.1bis** | 通知机制：里程碑通知节点表（单一信源 = `phase-0-4.md` 的 #N 节点表）+ 应发通知集矩阵（单一信源 = `phase-0-5.md` 的 ENTRY_MODE 矩阵）| `phase-0-4.md`（节点表定义 + 渠道选择/回落/公共字段）+ `phase-0-5.md`（通知骨架/应发通知集矩阵/#F·#3·#1d 模板）| **发通知前必读**（渠道选择 + 失败回落判据 + 节点表）；**仅** `NOTIFY_ENABLED=0`（`notify.enabled=false`）/ `--no-notify` 时整片跳过。⛔ 渠道可用 = 更要读，别读反 |
 | **0.2** | AI 自动化测试由独立命令 `/sprint-aiauto-test` 承担（归属声明）| `phase-0-6.md` | 总是 |
 | **0.3** | PRD root 解析 + 版本扫描 + 状态机识别（下列 0.3.1–0.3.6 的合称）| `phase-0-6.md` + `phase-0-6b2.md` | 总是 |
 | **0.3.1** | PRD root 解析（`PRD_ROOT`）| `phase-0-6.md` | 总是 |

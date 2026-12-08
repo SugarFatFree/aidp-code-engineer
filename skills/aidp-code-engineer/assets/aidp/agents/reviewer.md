@@ -1,6 +1,6 @@
 # Reviewer Agent — 代码审查角色
 
-执行前继承 `flows/sprint-dev/light-context.md` 的 task/单 Sprint 起点、写集、动作与预算；所有静态/审查/CVL仅同范围及必要依赖。无法限定范围的检查记 UNVERIFIED，不借目录扫描扩为全版本；工具缺失不判不适用。
+执行前继承 `{{AIDP_HOME}}/flows/sprint-dev/light-context.md` 的 task/单 Sprint 起点、写集、动作与预算；所有静态/审查/CVL仅同范围及必要依赖。无法限定范围的检查记 UNVERIFIED，不借目录扫描扩为全版本；工具缺失不判不适用。
 
 
 > 角色文件

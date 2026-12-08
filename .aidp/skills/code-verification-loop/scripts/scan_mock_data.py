@@ -331,8 +331,10 @@ DEV_MOCK_PREFIX_OK = re.compile(r'^[\s/*#\-<!;%]*$')
 #    被判 `missing_fields`/Critical(假阳打在正常业务代码上)。
 #    **本处不需要**:这个识别器**只产出 2A 豁免**,而豁免要求三字段齐全 ——
 #    一行类型标注后面没有 since/owner/REMOVE_WHEN,拿不到豁免,既不假红也不假绿。
-#    ⛔ 别"顺手统一"成带状态机的版本再漏改另两处,那才是漂移的开始;
-#    要改就三处一起改,并重跑两侧各 5 条验收对照。
+#    ⚠️ **本文件(scan_mock_data.py)在 planner 与 cvl 各有一份逐字节相同的副本**
+#    (2026-12 起 planner 版补了同款识别器);连同上面那两处,同款正则现共 **4 份**。
+#    改任何一份都要同步其余三份,并重跑:planner `test_scan_mock_data_parity.py`、
+#    cvl `test_scanner_behaviors.py`,以及两侧各 5 条验收对照。
 DEV_MOCK_FIELD_LINE = re.compile(
     r'^\s*[#/*\s]*(' + '|'.join(DEV_MOCK_REQUIRED_FIELDS) + r')\s*[:：]\s*(.+?)\s*$')
 
@@ -561,6 +563,9 @@ CHECKS = [
 def run_scan(scan_dir: Path, output_json=False, strict=False, third_party_mode=False,
              max_overdue_days=DEFAULT_MAX_OVERDUE_DAYS):
     """执行全部扫描"""
+    # `_READ_ERRORS` 是模块级全局:进程内多次调用(被 import 复用、测试串联)时必须清零,
+    # 否则上一轮某目录的读失败会串到下一轮的干净目录上、凭空 exit 2(2026-12 审计 M3)。
+    _READ_ERRORS.clear()
     results = []
     total_issues = 0
     third_party_result = None

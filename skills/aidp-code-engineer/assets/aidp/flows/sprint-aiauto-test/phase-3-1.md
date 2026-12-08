@@ -1,7 +1,7 @@
 <!-- 二次切分 · phase-3 片1/6：覆盖 3.0 报告生成门 / 3.1 报告产物 / 3.2 报告内容 / 3.2.5 截图落盘硬核验-->
 # sprint-aiauto-test · Phase 3 详情（测试报告生成 3.0–3.7）
 
-> 本文件是 `/sprint-aiauto-test` 命令 **Phase 3** 详情的**第 1/6 片**（⛔ 本片不含 Phase 3 全部子步——后续子步在 `-2` / `-3` / `-3b` / `-4` / `-5` 分片，按进度依次 Read，勿读完本片即认为已覆盖全段），由命令主体（`{{AIDP_HOME}}/commands/sprint-aiauto-test.md`）在**进入 Phase 3 时用 Read 工具按需加载**。命令主体只保留 Phase 3 的**硬门 + 3.0–3.8 骨架 + 指向本文件的指针**。
+> 本文件是 `/sprint-aiauto-test` 命令 **Phase 3** 详情的**第 1/6 片**（⛔ 本片不含 Phase 3 全部子步——后续子步在 `-2` / `-3` / `-3b` / `-4` / `-5` 分片，按进度依次 Read，勿读完本片即认为已覆盖全段），由命令主体（`{{AIDP_HOME}}/commands/sprint-aiauto-test.md`）在**进入 Phase 3 时用 Read 工具按需加载**。命令主体只保留 Phase 3 的**硬门 + 3.0–3.7 骨架 + 指向本文件的指针**。
 >
 > ⚠️ **权威性**：进入 Phase 3 后，**以本文件为准逐项执行**，不得凭命令主体骨架或记忆略过任一子步骤。
 > ⚠️ **维护**：本文件与命令主体同属 template 自有、随脚手架下发；改动后同步 bundle 副本 `assets/aidp/flows/sprint-aiauto-test/`。理据/根因见同目录 `rationale.md`。

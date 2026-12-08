@@ -123,7 +123,7 @@ formal 激活后按以下顺序读取适用输入；light只读本任务相关�
 
 `declared: true` 且 `client_type != web` 时，**先确保端无关详规已安装**
 （`python3 {{AIDP_HOME}}/scripts/check_client_mcp.py --version "{version}" --install-rule`，幂等；模板位
-`{{AIDP_HOME}}/templates/optional-rules/client-mcp.md`），再按 `flow-client-mcp.md` 的十列强制产出表
+`{{AIDP_HOME}}/templates/optional-rules/client-mcp.md`），再按 `flow-client-mcp.md` 的强制产出表（列见该文件，不写死列数）
 逐工具落**应用自有 MCP 服务或桥接**的实现位置 / 工具类别三档 / 入出 Schema / 身份权限来源 /
 写操作确认 / 生命周期 / 错误契约 / 审计日志 / 调用证据载体；⛔ 不造通用对象名、统一桥接 URL、
 Chrome 版本门或 secure context 前提——那些是 Web 专有。

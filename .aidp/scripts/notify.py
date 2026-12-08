@@ -452,7 +452,11 @@ def migrate_notify_config(section, root="."):
     if not isinstance(section, dict):
         raise ValueError("notify 必须是配置映射")
     result = copy.deepcopy(section)
-    defaults = {"enabled": False, "fallback": True, "channel_ready_card": False, "channels": []}
+    try:
+        import aidp_config
+        defaults = dict(aidp_config.NOTIFY_DEFAULTS)
+    except Exception:  # noqa: BLE001 —— 单一信源不可导入时用最简兜底
+        defaults = {"enabled": False, "fallback": True, "channel_ready_card": False, "channels": []}
     added = []
     for key, value in defaults.items():
         if key not in result:
@@ -582,7 +586,12 @@ def _load_notify_config(root):
         return aidp_config.notify_config(root)
     except Exception as e:  # noqa: BLE001 —— 读不到配置按「未配置」处理
         print(f"⚠️ 读取 notify 配置失败：{e}", file=sys.stderr)
-        return {"enabled": False, "fallback": True, "channels": []}
+        try:
+            import aidp_config
+            d = aidp_config.NOTIFY_DEFAULTS
+            return {"enabled": d["enabled"], "fallback": d["fallback"], "channels": list(d["channels"])}
+        except Exception:  # noqa: BLE001
+            return {"enabled": False, "fallback": True, "channels": []}
 
 
 def record_card(gate, node, version, build, repo_root, status="sent"):

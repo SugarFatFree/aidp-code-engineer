@@ -117,7 +117,7 @@ formal 正式规格（普通计划/L；S/M 用上述已批准契约）：
    - **回检时机**：① 写代码时 Element Plus / Ant Design 表单 rules 自动生效；② `/sprint-test` 阶段必含 4 类边界用例（空提交 / 超长粘贴 / 重复提交 / 父级缺失）
 9. **★ 代码注释强制规范**：详规单一信源见 `{{AIDP_HOME}}/rules/code.md` 约定 17（编辑 `code/frontend/**` 时自动加载：组件/方法/TS 类型字段/关键段注释要求 + A/B/C 分档加权回检（A 档裸代码即 Critical）），本条不复述。**前端项目侧要点**：TS 类型/字段/Props/Emits 的枚举字段注释须与后端枚举类对齐（引用 `OrderStatus` 等）；临时 Mock 段沿用 `DEV_MOCK` 标注块（见本文件 Mock 段）。
 10. **★ 已有技术栈/组件复用优先（详见 `reference/core-conventions.md` 约定 28）**：用原型生成真实前端代码时，**视觉效果按 L1/L2 分级对齐**（L1 严格 / L2 用项目组件默认 — 详见约定 4），**实现层面必须优先使用项目实际代码已有的依赖和公共组件**，不强行引入原型用的库。
-    - **★ 边界（铁律，别把"复用"放大到视觉/内容/逻辑层）**：约定 28 复用**只作用于"实现选型层"**（用哪个库/组件实现——**仅内部叶子小组件可换成项目等价组件，可替换白名单见约定 4 L2；页面结构/布局/视觉体系/内容/操作逻辑均不可换、须对齐原型**），**不豁免约定 4「对齐原型 = 视觉 + 内容 + 操作逻辑 三层」**——**"用 Element Plus 组件" ≠ "用默认观感" ≠ "可少做原型元素" ≠ "可简化/改原型的操作逻辑"**。情形 B/C 下：① 视觉 L1（主色/字号/间距/圆角/布局）对齐原型（见设计令牌铁律 + Step 0.5）；② 内容元素照原型不漏（Step 0.4）；③ **操作逻辑/交互流**（校验时机、字段联动、条件显隐/禁用、增删改保存取消流、二次确认、默认值、多步步序、错误处理）**无特殊说明须与原型一致**，禁止擅自简化或改流程。三层任一要改都走约定 4 三件套（留痕+产品确认+约定 22 级联），见 Step 0.4。
+    - **★ 边界（铁律，别把"复用"放大到视觉/内容/逻辑层）**：约定 28 复用**只作用于"实现选型层"**（用哪个库/组件实现——**仅内部叶子小组件可换成项目等价组件，可替换白名单见约定 4 L2；页面结构/布局/视觉体系/内容/操作逻辑均不可换、须对齐原型**），**不豁免约定 4「对齐原型 = 视觉 + 内容 + 操作逻辑 三层」**——**"用 Element Plus 组件" ≠ "用默认观感" ≠ "可少做原型元素" ≠ "可简化/改原型的操作逻辑"**。情形 B/C 下：① 视觉 L1（主色/字号/间距/圆角/布局）对齐原型（见设计令牌铁律 + Step 0.5）；② 内容元素照原型不漏（基线 = `ui.md` 流程 A Step 1.5 产出的 `NN_原型内容基线.md`，逐元素按处置列落实）；③ **操作逻辑/交互流**（校验时机、字段联动、条件显隐/禁用、增删改保存取消流、二次确认、默认值、多步步序、错误处理）**无特殊说明须与原型一致**，禁止擅自简化或改流程。三层任一要改都走约定 4 三件套（留痕+产品确认+约定 22 级联）。
     - **判定步骤（写代码前必跑）**：
       1. **扫 baseline**：读 `code/frontend/{子项目}/package.json` 的 `dependencies` + `devDependencies` 清单；扫 `src/components/` / `src/composables/` / `src/utils/` 已有公共单元
       2. **映射原型用法**：对原型代码里出现的每个组件 / hook / 工具函数，判断项目里有没有"功能等价"的已有实现
@@ -225,7 +225,7 @@ Step 1: API 调用层
 
 Step 2: 页面和组件
   → 按照详细设计的组件树创建文件
-  → 视觉/样式：按 Step 0 判定的情形 + L1/L2 二层分级（详见约定 4 + 本文件二·"L1/L2 二层分级铁律"段）
+  → 视觉/样式：按 Step 0 判定的情形 + L1/L2 二层分级（详见约定 4 + 本文件一·"L1/L2 二层分级铁律"段）
       情形 A/D：以 mockup/ 高保真为基准；L1 大体样式严格对齐 + L2 用项目组件默认
       情形 B/C：以 code/ 原型代码自身样式为基准；L1 严格对齐 + L2 用项目组件默认（仅做技术栈等价替换）
       图标缺失：动态拉 SVG 入 src/assets/icons/（详见核心原则 10 配套流程）
@@ -369,8 +369,8 @@ Step 5: ★ README 强制维护
 > 它提升的是「已能操作该页面的 Agent」的调用效率与准确性，**不为远端 Agent 新增接入通道**。
 
 > ★ **WebMCP 是「客户端应用 MCP 业务能力」的 Web 端实现**，不是一个独立能力。本节只管 Web；
-> 小程序 / 移动 / 桌面的同一能力走 `{{AIDP_HOME}}/rules/client-mcp.md`（端无关详规），
-> 由各端负责人按 `check_client_mcp.py --version "{version}" --install-rule` 安装，**⛔ 不要把本节的浏览器前提套过去**。
+> 小程序 / 移动 / 桌面的同一能力走 `{{AIDP_HOME}}/rules/client-mcp.md`（端无关详规；该规则**默认不安装**，权威模板位 `{{AIDP_HOME}}/templates/optional-rules/client-mcp.md`，启用后经 `check_client_mcp.py --version "{version}" --install-rule` 装到 `rules/client-mcp.md`），
+> **⛔ 不要把本节的浏览器前提套过去**。
 
 **第一动作 = 判定，而不是实现**（两级：先跨端、再 Web 叶子）：
 
@@ -383,7 +383,7 @@ python3 {{AIDP_HOME}}/scripts/check_webmcp.py --version "{version}" --detect --j
 | 判定 | 本节行为 |
 | :- | :- |
 | **`declared: false`（默认，绝大多数项目）** | **整节跳过**。不写任何相关代码、不产任何产物位、不发任何告警、界面上不出现任何相关元素 |
-| `declared: true` 但 `client_type != web` | **本节整节不适用**（前端不实现别端的能力）；该端按 `{{AIDP_HOME}}/rules/client-mcp.md` 走 |
+| `declared: true` 但 `client_type != web` | **本节整节不适用**（前端不实现别端的能力）；该端按 `{{AIDP_HOME}}/rules/client-mcp.md` 走（默认不安装，启用后经 `check_client_mcp.py --install-rule` 生成）|
 | `declared: true` + `client_type=web` + `implementation=webmcp` | **第一动作 = 确保详规已安装**：`python3 {{AIDP_HOME}}/scripts/check_webmcp.py --version "{version}" --install-rule`（幂等）——详规默认**不在** `rules/` 下（模板位 `{{AIDP_HOME}}/templates/optional-rules/webmcp.md`），未装则永远不会自动加载。装好后按 **`{{AIDP_HOME}}/rules/webmcp.md`** 执行 |
 
 **★ 一次性推荐提示（仅当项目【从未做过】该决策时）**：本项目既未启用、PRD 也无 `client_mcp` / `webmcp` 段

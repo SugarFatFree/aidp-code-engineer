@@ -24,13 +24,24 @@ Mock 数据残留扫描脚本
   启用此模式后,带正确 THIRD_PARTY_MOCK 标注的 mock 文件/函数不再触发普通 mock 零容忍规则
   (但前提是无真实 client 引用且标注完整)。
 
+DEV_MOCK(同项目后端未部署,SKILL.md「情况 1」)与 THIRD_PARTY_MOCK 目的相反:
+  - 它是**普通 mock 零容忍**的合法豁免形态,但前提是标注块 `since` / `owner` / `REMOVE_WHEN` 三字段齐全;
+  - 豁免**无条件生效**(不受 --third-party-mode 影响),因为它讲的是同项目后端、与第三方 SDK 无关;
+  - 缺字段的裸标记买不到豁免(否则「写个标记就能关掉 2A」是后门)。
+
 参数:
   代码目录             默认为 src/
   --json              输出 JSON 格式结果
   --strict            严格模式,任何发现都返回非零退出码
   --third-party-mode  启用第三方临时 mock 协议核验
 
-跨平台支持: Linux / macOS / Windows (Python 3.6+)
+退出码(遵全仓统一约定):
+  0 = 无 Critical(--strict 时无任何发现)且全部文件可读
+  1 = 有 Critical(--strict 时有任何发现)
+  2 = 入参或环境错:路径不存在 / **有文件读取失败**(其余文件照扫,明细进 --json 的 read_errors[];
+      与 1 同时成立时返回 1)
+
+跨平台支持: Linux / macOS / Windows (Python 3.8+)
 """
 
 import argparse
@@ -40,6 +51,22 @@ import os
 import re
 import sys
 from pathlib import Path
+
+# ⚠️ 读不出来的文件**绝不可静默当成「无 mock」**:此前本脚本四处读取都是 `except: return/continue`,
+#    `chmod 000` 一个含 mock 的文件后整轮 rc=0 / passed=true(假绿)。与 cvl 同名脚本
+#    `scan_mock_data.py` 及本 SKILL `check_di_resolvability.py` 同口径:
+#    部分不可读 → 其余照扫 + `read_errors[]` 进 `--json`;有不可读文件且无其它违规时 exit 2
+#    (环境错,「读不出来」永远不等于「没有违规」)。此口径在 2026-09-14 补进了 cvl 版,
+#    本副本当时漏跟,造成同一个文件在两处得到相反结论(2026-12 下游反馈)。
+_READ_ERRORS = {}
+
+
+def _record_read_error(path, exc):
+    _READ_ERRORS.setdefault(str(path), f'{type(exc).__name__}: {exc}')
+
+
+def read_errors_list():
+    return [{'file': f, 'error': e} for f, e in sorted(_READ_ERRORS.items())]
 
 # 前端文件扩展名
 FRONTEND_EXTENSIONS = {'.vue', '.ts', '.js', '.tsx', '.jsx', '.svelte'}
@@ -134,7 +161,8 @@ def scan_file_content(filepath: Path, patterns: list) -> list:
     hits = []
     try:
         text = filepath.read_text(encoding='utf-8', errors='ignore')
-    except (OSError, PermissionError):
+    except (OSError, PermissionError) as _e:
+        _record_read_error(filepath, _e)
         return hits
     for i, line in enumerate(text.splitlines(), 1):
         for pattern, desc in patterns:
@@ -145,6 +173,7 @@ def scan_file_content(filepath: Path, patterns: list) -> list:
                     "content": line.strip()[:200],
                     "rule": desc
                 })
+                break  # 同一行只报一次,与 cvl 版一致(多个 pattern 命中会重复计数)
     return hits
 
 
@@ -266,6 +295,72 @@ def check_mock_fallback(root: Path) -> list:
 
 
 # ---------------------------------------------------------------------------
+# DEV_MOCK(同项目后端未部署)的**最小识别器**:只为产出普通 mock 零容忍检查的豁免
+# ---------------------------------------------------------------------------
+#
+# ⚠️ **为什么必须有这一段**(2026-12 下游反馈):`DEV_MOCK` 是维度 2B 管理的合规形态
+#    (本 SKILL `references/flow-edge-cases.md` 情况 1 的两种 ✅ 推荐写法),但本脚本此前
+#    对它零认知 —— 实测把本 SKILL 自己的推荐写法原样喂进来,照样判 🔴 Critical + exit 1。
+#    即「照着自己的示例写会被自己的扫描器判死」,而执行计划的 Phase 4 验收挂在本脚本上。
+#    姊妹 SKILL `code-verification-loop/scripts/scan_mock_data.py` 已于 2026-09-14 修过同一处,
+#    本副本当时漏跟 —— 两份同名脚本对同一份文件给出相反结论。
+#
+# ⚠️ **刻意不套 THIRD_PARTY_MOCK 那套语义**:`expected_ready` 过期、`coexist_with_real`
+#    (真实 vendor SDK 并存)对 DEV_MOCK 都不适用 —— 它讲的是**同项目后端**,
+#    与某个厂商 SDK 在不在同一个仓里毫无关系。字段完整性 / 计龄 / 反向判据由
+#    `code-verification-loop` 维度 2B 的 `scan_third_party_mock_antipatterns.py` 承担,
+#    **本处只回答「该不该豁免普通 mock 检查」**。
+#
+# ⚠️ **只有字段完整的块才买得到豁免** —— 缺字段的 DEV_MOCK 不进 exempt_files,
+#    否则「写个裸标记就能关掉零容忍」会变成一条后门;缺字段本身由 2B 判 Critical。
+DEV_MOCK_REQUIRED_FIELDS = ['since', 'owner', 'REMOVE_WHEN']
+DEV_MOCK_MARKER = re.compile(r'DEV_MOCK\s*[:：]')
+# ⚠️ 与 cvl 版 / `check_third_party_mock_runtime.py` / `scan_third_party_mock_antipatterns.py`
+#    同款前缀护栏:token 之前只能有空白与注释符号。`DEV_MOCK` 是个极自然的常量名
+#    (`const DEV_MOCK: boolean = ...` / Go `case DEV_MOCK:`),不加护栏会把普通业务代码当成标注块。
+#    ⚠️ 这段(连同上面的正则与 find_dev_mock_files)在**本文件与 cvl 版 scan_mock_data.py
+#    逐字节相同、共 2 份**;前缀护栏正则则连同上两处共 **4 份**。改一处必须同步其余,并重跑
+#    `tests/test_scan_mock_data_parity.py`(本 SKILL)与 cvl 的 `test_scanner_behaviors.py`。
+DEV_MOCK_PREFIX_OK = re.compile(r'^[\s/*#\-<!;%]*$')
+DEV_MOCK_FIELD_LINE = re.compile(
+    r'^\s*[#/*\s]*(' + '|'.join(DEV_MOCK_REQUIRED_FIELDS) + r')\s*[:：]\s*(.+?)\s*$')
+
+
+def find_dev_mock_files(root: Path) -> set:
+    """返回含**字段完整** DEV_MOCK 标注块的文件路径集合(用于 2A 豁免)。"""
+    hits = set()
+    for fp in walk_files(root):
+        try:
+            lines = fp.read_text(encoding='utf-8', errors='ignore').splitlines()
+        except (OSError, PermissionError) as _e:
+            _record_read_error(fp, _e)
+            continue
+        for i, line in enumerate(lines):
+            m = DEV_MOCK_MARKER.search(line)
+            if not m or not DEV_MOCK_PREFIX_OK.match(line[:m.start()]):
+                continue
+            fields = set()
+            for j in range(i + 1, min(i + 9, len(lines))):
+                if DEV_MOCK_MARKER.search(lines[j]):
+                    break
+                fm = DEV_MOCK_FIELD_LINE.match(lines[j])
+                if fm:
+                    fields.add(fm.group(1))
+            if all(f in fields for f in DEV_MOCK_REQUIRED_FIELDS):
+                hits.add(str(fp))
+                break
+    return hits
+
+
+def find_dev_mock_files_for(scan_dirs):
+    """多个扫描根的 DEV_MOCK 豁免文件并集(本脚本支持一次传多个目录/文件)。"""
+    out = set()
+    for d in scan_dirs:
+        out |= find_dev_mock_files(d)
+    return out
+
+
+# ---------------------------------------------------------------------------
 # 第三方临时 mock 协议核验 (THIRD_PARTY_MOCK)
 # 对照 SKILL.md「情况 0」THIRD_PARTY_MOCK 协议
 # ---------------------------------------------------------------------------
@@ -286,7 +381,8 @@ def find_third_party_mock_blocks(filepath: Path, max_overdue_days: int = DEFAULT
     """
     try:
         text = filepath.read_text(encoding='utf-8', errors='ignore')
-    except (OSError, PermissionError):
+    except (OSError, PermissionError) as _e:
+        _record_read_error(filepath, _e)
         return []
     lines = text.splitlines()
     blocks = []
@@ -359,7 +455,8 @@ def detect_mock_in_fallback_path(filepath: Path, mock_block_line: int) -> bool:
     """
     try:
         text = filepath.read_text(encoding='utf-8', errors='ignore')
-    except (OSError, PermissionError):
+    except (OSError, PermissionError) as _e:
+        _record_read_error(filepath, _e)
         return False
     lines = text.splitlines()
     # 提取 mock 函数/常量名:扫标注块下方紧邻的声明行
@@ -483,6 +580,9 @@ def _merge_third_party(results):
 def run_scan(scan_dirs, output_json=False, strict=False, third_party_mode=False,
              max_overdue_days=DEFAULT_MAX_OVERDUE_DAYS):
     """执行全部扫描(scan_dirs 为一个或多个目录/文件路径)"""
+    # `_READ_ERRORS` 是模块级全局:进程内多次调用(被 import 复用、测试串联)时必须清零,
+    # 否则上一轮某目录的读失败会串到下一轮的干净目录上、凭空 exit 2(2026-12 审计 M3)。
+    _READ_ERRORS.clear()
     if isinstance(scan_dirs, (str, Path)):
         scan_dirs = [scan_dirs]
     scan_dirs = [Path(d) for d in scan_dirs]
@@ -500,11 +600,39 @@ def run_scan(scan_dirs, output_json=False, strict=False, third_party_mode=False,
         # 合规但待 follow-up 的也计入(Important)
         total_issues += len(third_party_result["compliant_pending"])
 
+    # ── 普通 mock 零容忍检查的豁免面(仅 --third-party-mode 下生效) ─────────────
+    # 两类临时 mock 目的相反、但**豁免都依附于 `--third-party-mode`**:
+    #   · THIRD_PARTY_MOCK:须无真实 client 并存;
+    #   · DEV_MOCK:与第三方 SDK 无关,但标注块三字段须齐全。
+    # ⚠️⚠️ **DEV_MOCK 的豁免不是无条件的**(2026-12 审计 C1):不加标志时**不得**豁免 ——
+    #    否则 planner 自己的 Phase 4 / Task 收尾「无普通 mock 残留」闸门
+    #    (`iteration-plan-sample.md` 用的是不带标志的 `scan_mock_data.py src/`)会对
+    #    「后端早已部署、DEV_MOCK 本该清掉」的遗留 mock **静默放行**。声明「本项目用了 2B mock」
+    #    的唯一方式就是加 `--third-party-mode`(与 cvl 版 SKILL.md 同口径)。
+    # 豁免**按文件**生效。只有行号为 0 的目录级命中(如 mock 目录)反向按「目录内代码文件
+    # 全部命中豁免」收口,否则一个空 mock/ 目录或只含非代码文件的目录会被无条件放行。
+    exempt_files = set()
+    if third_party_mode:
+        if third_party_result and not third_party_result["coexist_with_real"]:
+            exempt_files |= {p["file"] for p in third_party_result["compliant_pending"]}
+        exempt_files |= find_dev_mock_files_for(scan_dirs)
+
+    def _is_exempt(hit):
+        f = hit["file"]
+        if f in exempt_files:
+            return True
+        if hit.get("line") == 0 and os.path.isdir(f):
+            inner = [str(p) for p in walk_files(Path(f))]
+            return bool(inner) and all(p in exempt_files for p in inner)
+        return False
+
     # 普通 mock 零容忍检查
     for name, check_fn, severity in CHECKS:
         hits = []
         for d in scan_dirs:
             hits.extend(check_fn(d))
+        if exempt_files:
+            hits = [h for h in hits if not _is_exempt(h)]
         results.append({
             "check": name,
             "severity": severity,
@@ -514,12 +642,26 @@ def run_scan(scan_dirs, output_json=False, strict=False, third_party_mode=False,
         })
         total_issues += len(hits)
 
+    read_errors = read_errors_list()
+    # 扫描覆盖量:与 cvl 版同口径,供 `skipped` 判定(见下)。
+    scanned_files = sum(len(list(walk_files(d))) for d in scan_dirs)
+    # ⚠️ `skipped`:一个代码文件都没扫到(空目录 / 路径打错)时,结论是**没跑**,不是通过。
+    #    本 SKILL 的 `quality-review-checklist.md` 明令「`skipped`/采集量为 0 ⇒ 记未核验」;
+    #    恒写 False 会让空扫被下游读成「真跑过且通过」(2026-12 审计 I2)。
+    skipped = scanned_files == 0
+    # ⚠️ `passed` 必须同时要求「无违规」与「全部可读」:有文件读不出来时结论是**未核验**,
+    #    不是通过。只看 total_issues 会让 `passed:true` 与 read_errors 并存,调用方取前者
+    #    就把未核验读成通过 —— 与本 SKILL 全仓「读不出来永远不等于没有违规」同一条纪律。
+    clean_pass = total_issues == 0 and not read_errors and not skipped
     if output_json:
         output = {
             "scan_dir": ", ".join(str(d) for d in scan_dirs),
             "third_party_mode": third_party_mode,
             "total_issues": total_issues,
-            "passed": total_issues == 0,
+            "passed": clean_pass,
+            "skipped": skipped,
+            "scanned_files": scanned_files,
+            "read_errors": read_errors,
             "checks": results
         }
         if third_party_mode and third_party_result:
@@ -531,6 +673,11 @@ def run_scan(scan_dirs, output_json=False, strict=False, third_party_mode=False,
         print("=" * 72)
         print(f"扫描目录: {', '.join(str(d) for d in scan_dirs)}")
         print()
+        if read_errors:
+            print(f"  ⚠️  有 {len(read_errors)} 个文件读取失败(未计入结论,按环境错 exit 2):")
+            for e in read_errors[:5]:
+                print(f"    - {e['file']}: {e['error']}")
+            print()
 
         # 第三方 mock 报告(优先显示)
         if third_party_mode and third_party_result:
@@ -591,13 +738,25 @@ def run_scan(scan_dirs, output_json=False, strict=False, third_party_mode=False,
             print(f"❌ 发现 {total_issues} 处问题 (Critical: {critical}, Important: {important})")
         print("=" * 72)
 
+    # 退出码优先级:检出违规(1)优先于读失败(2)—— 有违规时结论本身已成立,
+    # 把整个维度报成「入参错」反而会让已检出的 Critical 被调用方丢弃。
     if strict:
-        sys.exit(1 if total_issues > 0 else 0)
+        if total_issues > 0:
+            sys.exit(1)
     else:
         critical_count = sum(r["count"] for r in results if r["severity"] == "Critical")
         if third_party_mode and third_party_result:
             critical_count += len(third_party_result["violations"])
-        sys.exit(1 if critical_count > 0 else 0)
+        if critical_count > 0:
+            sys.exit(1)
+    if read_errors:
+        msg = (f"错误: {len(read_errors)} 个文件读取失败,未能核验 —— 读不出来不等于没有 mock"
+               f"(明细见 --json 的 read_errors[])")
+        print(msg, file=sys.stderr)
+        for e in read_errors[:5]:
+            print(f"  - {e['file']}: {e['error']}", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(0)
 
 
 def main():

@@ -510,10 +510,34 @@ def refresh_optional_rules(root: Path, homes, snapshot: dict, rep: Report):
     不专门刷新，它就永久停在安装那天的版本（`rules/README.md` 与 `templates/README.md`
     都对外承诺了「随升级自动刷新」）。
     """
+    active = {(tpl_rel, inst_rel) for tpl_rel, inst_rel in L.OPTIONAL_RULES}
     for home in homes:
         runtime = root / home
         manifest_path = runtime / runtime_layout.RUNTIME_MANIFEST
         manifest = runtime_layout._read_manifest(runtime) if manifest_path.is_file() else None
+        # ★ 退役清理：上一版装过、本轮 OPTIONAL_RULES 已不含的安装位 —— 上游淘汰某可选规则后，
+        #   它在下发面里没有对应模板、运行包又把它当用户文件带走，不专门处理就永久停在无来源旧版、
+        #   且无任何告警通道。判据与 refresh 同构：安装副本 == 上一版模板（未被本地改过）才删；
+        #   被改过则保留并告警（本地改动无法回流，须人工确认）。
+        for (h, tpl_rel, inst_rel), (old_tpl, old_inst) in snapshot.items():
+            if h != home or (tpl_rel, inst_rel) in active:
+                continue
+            inst = runtime / inst_rel
+            if not inst.is_file():
+                continue
+            unmodified = old_tpl is not None and old_inst is not None and old_inst == old_tpl
+            if not unmodified or inst.read_bytes() != old_inst:
+                rep.warn(f"{home}/{inst_rel} 属已退役的可选规则（模板位已移除），"
+                         f"但安装副本被本地改过、未删除；确认无用后手动删除")
+                continue
+            runtime_layout._assert_contained(inst, runtime)
+            inst.unlink()
+            registered = manifest is not None and inst_rel in manifest["files"]
+            if registered:
+                manifest["files"].pop(inst_rel, None)
+                write_if_diff(manifest_path, (json.dumps(manifest, ensure_ascii=False,
+                                                       indent=2, sort_keys=True) + "\n").encode("utf-8"))
+            rep.act("remove", f"{home}/{inst_rel}", "已退役的可选规则，安装副本随升级清理")
         for tpl_rel, inst_rel in L.OPTIONAL_RULES:
             new_tpl, inst = runtime / tpl_rel, runtime / inst_rel
             if not new_tpl.is_file() or not inst.is_file():

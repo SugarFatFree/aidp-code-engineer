@@ -169,7 +169,7 @@
    GATE="{{AIDP_HOME}}/scripts/autopilot-ceremony-gate.py"
    FAIL=0; ok(){ echo "  ✅ $1"; }; bad(){ echo "  ❌ $1 — $2"; FAIL=1; }
    # ★ EXPECT_CARDS 只放「本门运行时 autopilot 自己**确实应该已发出**的里程碑通知」，判据须与各节点实际发送条件
-   #   **逐条同源**（通知节点矩阵单一信源 = phase-0-5.md 0.1bis；理据见 rationale.md「收尾门期望集」）：
+   #   **逐条同源**（应发通知集 = phase-0-5.md 的 ENTRY_MODE 矩阵；节点定义 = phase-0-4.md #N 表；理据见 rationale.md「收尾门期望集」）：
    #     · 测试链路必发节点 #D/#R/#F 归 aiauto-test 的 final 门校（其期望集须与此处逐字对齐）；#3 由 build 关闭方发、#G 是条件节点，两侧均不无条件期望 → 浏览器路径下本门都不期望；
    #     · 条件节点：#1 仅 `PLANNING_DONE=0`/`--force-replan`；#1d 仅真会部署；#2 仅非 incremental；
    #     · #1b 规划完成**恒发**（含「复用已有规划」）→ 恒期望、不随 PLANNING_DONE 变；test-only → 整体留空。

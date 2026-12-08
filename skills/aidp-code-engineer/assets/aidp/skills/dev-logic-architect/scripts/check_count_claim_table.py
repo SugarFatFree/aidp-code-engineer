@@ -260,7 +260,13 @@ def main():
     if not target.exists():
         print(f"错误: 路径不存在 - {target}", file=sys.stderr)
         return 2
-    docs = sorted(target.rglob("*.md")) if target.is_dir() else [target]
+    # ⚠️ 单文件也必须是 .md(2026-12 全量审计统一口径):非 .md 单文件 → 空列表 → 无 .md → exit 2。
+    #    与全仓其余 24 份 find_md_files / 同类收集逻辑一致,别退回「else [target]」(手滑传 .txt
+    #    会静默 exit 0,而只含 .txt 的目录却是 rc=2,同一类输入错两种结论)。
+    if target.is_dir():
+        docs = sorted(target.rglob("*.md"))
+    else:
+        docs = [target] if target.suffix.lower() == ".md" else []
     if not docs:
         print(f"错误: 未在 {target} 下发现任何 .md", file=sys.stderr)
         return 2

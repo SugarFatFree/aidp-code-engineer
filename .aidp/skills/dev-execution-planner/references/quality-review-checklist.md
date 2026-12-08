@@ -30,7 +30,7 @@
 | 8 | 增量开发与回归验证指令 | 语义 | — | — | Δ | Important | 否 |
 | 9 | 详细设计一致性深度核验 | 兼有 | `check_sql_path_handoff.py`(✅ 已接入) · `check_ddl_consistency.py`(❌ 需额外入参) | 部分 | Δ | Critical | 部分 |
 | 10 | 多用户分配一致性〔条件〕 | 语义 | — | — | **全量** | Important | 否 |
-| 11 | 多文档拆分一致性〔条件〕 | 兼有 | `check_doc_split.py --check-tasks` | ✅ | — | Important | 部分 |
+| 11 | 多文档拆分一致性〔条件〕 | 兼有 | `check_doc_split.py --check-tasks` | ✅ | **全量** | Important | 部分 |
 | 12 | 上游引用完整性·四源追溯 | 语义 | — | — | **基线缩放** | Critical | 否 |
 | 13 | 待澄清问题清单完整性 | 语义 | — | — | **全量** | Critical | 否 |
 | 14 | EPIC 完整性 + AI 锚点透传 | 兼有 | `check_task_granularity.py` · `export_plan_refs.py`(Task 锚点 + Sprint 归属) | ✅ | **全量** | Critical | 部分 |

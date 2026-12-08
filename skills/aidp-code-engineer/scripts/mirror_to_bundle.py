@@ -57,7 +57,8 @@ memory/
 ├── techContext.md           （项目级）
 ├── databaseBaseline.md      （项目级）
 ├── .sprint-autopilot-baseline.json       （运行时状态·入库共享）
-├── .sprint-autopilot-baseline.json.lock  （并发写锁·空文件，已 gitignore）
+├── .aidp/                  （本地运行态·已 gitignore，路径单一信源 = aidp_paths.py）
+│   └── locks/              （并发写锁载体，如 baseline json 的 flock，0 字节）
 ├── _facts/                  （机器可读事实清单，由命令自动维护）
 │   └── code-inventory.json
 └── {version}/               （版本目录，如 V1.0.0/）
@@ -142,6 +143,10 @@ def docs_readme_sources(root: Path):
     for f in sorted(docs.rglob("README.md")):
         rel = f.relative_to(docs)
         if rel.parts[0] == "init" or any(re.match(r"^V\d", p) for p in rel.parts):
+            continue
+        # ⛔ docs/deployment/tools/README.md 被 scaffold.sync_docs 明确跳过（模板索引不制造空目录、
+        #    跨版本工具由项目按需建立），从不投递到下游 —— 收进 bundle 只是死重量，排除。
+        if rel.as_posix() == "deployment/tools/README.md":
             continue
         pairs.append((f, f"assets/docs/{rel.as_posix()}"))
     for name in L.ARCH_DOCS:

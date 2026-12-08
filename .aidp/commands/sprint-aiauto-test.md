@@ -267,7 +267,7 @@ python3 {{AIDP_HOME}}/scripts/aiauto_phase_entry.py --execution-context "${EXECU
 
 > ⛔ **Phase 3 关键硬门**：① `3.0`/`3.2.7` 报告生成门 —— 已绑定部署 build 的双路测试均生成 AI测试报告（含 standalone / 纯后端），未提供部署身份则只记未核验，不捏造 build ② `3.2.5` 截图落盘硬核验 —— 归集后截图目录必须存在且非空，**缺失绝不生成"完成"报告** ③ `3.7`（R-4）finalize AI执行报告真实 testSummary + 发 #3 里程碑通知，一旦 `ai_report_finalized=true` 即冻结、结论变化只能铸新 build（报告不可变铁律，见文首 ⛔）。
 >
-> ⛔⛔ **详细步骤已外置为 6 个分片、进入 Phase 3 的【第一动作】= 按需加载**：Phase 3 的完整 3.0–3.8 步骤拆为 **`phase-3-1.md` … `phase-3-5.md`（其中 3.4 因超 20KB 上限二次切分为 `phase-3-3.md` + `phase-3-3b.md`）**（均在 `{{AIDP_HOME}}/flows/sprint-aiauto-test/`）。**按下表「所在分片」列，进入某子步骤前先 Read 对应分片、逐项执行、绝不凭骨架或记忆略过**——下方骨架仅供定位，权威判定一律以对应分片为准。分片清单：`phase-3-1.md`(3.0/3.1/3.2/3.2.5) · `phase-3-2.md`(3.2.6) · `phase-3-3.md`(3.2.7/3.2.8/3.3) · `phase-3-3b.md`(3.4) · `phase-3-4.md`(3.5/3.6) · `phase-3-5.md`(3.7/3.8)。
+> ⛔⛔ **详细步骤已外置为 6 个分片、进入 Phase 3 的【第一动作】= 按需加载**：Phase 3 的完整 3.0–3.7 步骤拆为 **`phase-3-1.md` … `phase-3-5.md`（其中 3.4 因超 20KB 上限二次切分为 `phase-3-3.md` + `phase-3-3b.md`）**（均在 `{{AIDP_HOME}}/flows/sprint-aiauto-test/`）。**按下表「所在分片」列，进入某子步骤前先 Read 对应分片、逐项执行、绝不凭骨架或记忆略过**——下方骨架仅供定位，权威判定一律以对应分片为准。分片清单：`phase-3-1.md`(3.0/3.1/3.2/3.2.5/3.2.5bis) · `phase-3-2.md`(3.2.6) · `phase-3-3.md`(3.2.7/3.2.8/3.3) · `phase-3-3b.md`(3.4) · `phase-3-4.md`(3.5/3.6) · `phase-3-5.md`(3.7)。
 
 **Phase 3 子步骤骨架（每步先 Read「所在分片」再执行）**：
 

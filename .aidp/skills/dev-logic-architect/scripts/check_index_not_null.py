@@ -95,7 +95,12 @@ EXEMPT_DEFAULT_KEYWORDS = ["AUTO_INCREMENT", "CURRENT_TIMESTAMP", "GENERATED ALW
 
 def find_md_files(path: Path) -> List[Path]:
     if path.is_file():
-        return [path]
+        # ⚠️ 单文件也必须是 .md:否则手滑把 `01_详细设计.md` 打成 `.txt` 时
+        #    files=[那个txt] → 要么扫不到表 rc=0「通过」、要么把非 .md 当合法输入
+        #    解析出乱结论,而**只含 .txt 的目录**却是 rc=2。同一类输入错,
+        #    静默放行/口径分叉的那侧正是假绿。全仓统一:非 .md 单文件 → 空列表 →
+        #    无 .md → 调用方 exit 2。(2026-12 全量审计:此前 23 份 lenient / 2 份 strict 并存)
+        return [path] if path.suffix.lower() == ".md" else []
     if path.is_dir():
         return sorted(path.rglob("*.md"))
     return []

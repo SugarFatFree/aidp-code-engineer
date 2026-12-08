@@ -1327,6 +1327,58 @@ class OptionalRuleRefreshTest(unittest.TestCase):
             self.assertEqual((backup / inst_rel).read_text(), "项目改过的可选规则\n")
             self.assertFalse(os.path.lexists(root / ".aidp"))
 
+    def test_retired_optional_rule_installed_copy_removed_when_unmodified(self):
+        """上游把某可选规则移出 OPTIONAL_RULES 后，下游「随升级自动装上的副本」
+        必须被清理——否则它永久停在无来源旧版、且没有任何告警通道（M1）。
+
+        判据与 refresh 同构：安装副本 == 退役前模板（没被用户改过）才删。"""
+        from unittest import mock
+        with H.TempRepo() as root:
+            source = root.parent / "optional-source"
+            for directory in L.RUNTIME_DIRS:
+                path = source / directory / "README.md"
+                path.parent.mkdir(parents=True)
+                path.write_text("# fixture\n")
+            tpl_rel, inst_rel = L.OPTIONAL_RULES[0]
+            # 退役前：模板位与安装副本都存在、内容一致（随升级自动装上的原样副本）。
+            (source / tpl_rel).parent.mkdir(parents=True, exist_ok=True)
+            (source / tpl_rel).write_text("retired rule body\n")
+            runtime = root / ".claude"
+            runtime_layout.render_runtime(source, runtime, ".claude", "V1.0.0", "claude")
+            (runtime / inst_rel).write_text("retired rule body\n")
+            before = S.snapshot_optional_rules(root, [".claude"])
+            # 新版不再提供该模板位（上游移除了这条 OPTIONAL_RULES）。
+            (source / tpl_rel).unlink()
+            report = S.Report()
+            with mock.patch.object(L, "OPTIONAL_RULES", ()):
+                S.refresh_optional_rules(root, [".claude"], before, report)
+            self.assertFalse((runtime / inst_rel).exists(),
+                             "退役可选规则的未改动安装副本应被删除")
+            self.assertTrue(any(inst_rel in a.get("path", "") for a in report.actions))
+
+    def test_retired_optional_rule_modified_copy_kept_with_warning(self):
+        """退役可选规则的安装副本若被本地改过，不删、告警并留证据。"""
+        from unittest import mock
+        with H.TempRepo() as root:
+            source = root.parent / "optional-source"
+            for directory in L.RUNTIME_DIRS:
+                path = source / directory / "README.md"
+                path.parent.mkdir(parents=True)
+                path.write_text("# fixture\n")
+            tpl_rel, inst_rel = L.OPTIONAL_RULES[0]
+            (source / tpl_rel).parent.mkdir(parents=True, exist_ok=True)
+            (source / tpl_rel).write_text("retired rule body\n")
+            runtime = root / ".claude"
+            runtime_layout.render_runtime(source, runtime, ".claude", "V1.0.0", "claude")
+            (runtime / inst_rel).write_text("local customization\n")
+            before = S.snapshot_optional_rules(root, [".claude"])
+            (source / tpl_rel).unlink()
+            report = S.Report()
+            with mock.patch.object(L, "OPTIONAL_RULES", ()):
+                S.refresh_optional_rules(root, [".claude"], before, report)
+            self.assertEqual((runtime / inst_rel).read_text(), "local customization\n")
+            self.assertTrue(any(inst_rel in w for w in report.warnings))
+
 
 if __name__ == "__main__":
     unittest.main()

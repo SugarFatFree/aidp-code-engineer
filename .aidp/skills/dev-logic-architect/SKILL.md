@@ -121,7 +121,7 @@ description: >
 
 1. **作者侧自检 27 项** —— 自己先过一遍,清单见 [`references/flow-self-check.md`](./references/flow-self-check.md)。
 2. **独立子 Agent 执行 41 维度 QR** —— **主流程禁止在当前上下文内联跑脚本或内联逐维度自查**;主流程只派发、只接收精简结构化报告、只决定是否重改,循环至全部通过或达 3 轮上限。
-   - **查什么** → [`references/quality-review-checklist.md`](./references/quality-review-checklist.md)(41 维度清单本身,含 **24 个标题就标 Critical 的维度** + 检查项 38(A/B 档 Critical、C 档 Important)+ 检查项 35 / 41(均 Important 档)。⚠️ 这个数**只能由 checklist 里的 `Critical` 标记现数**、⛔ 不要凭印象改;⚠️ 它是**标题口径**,编排层 `qr_level` 分级派发**只认**索引表的「等级」列——那一列按「正文含 Critical 子项即 Critical」只许比标题更严,故等级列的 Critical 维度多于这个数,⛔ 别拿标题口径去推派发范围)。
+   - **查什么** → [`references/quality-review-checklist.md`](./references/quality-review-checklist.md)(41 维度清单本身,含 **24 个标题就标 Critical 的维度** + 检查项 38(A/B 档 Critical、C 档 Important)+ 检查项 35 / 41(标题口径 Important 档;其中 35 正文含 Critical 子项,故索引表「等级」列按「只许更严」升为 Critical,`qr_level=critical` 时会审它)。⚠️ 这个数**只能由 checklist 里的 `Critical` 标记现数**、⛔ 不要凭印象改;⚠️ 它是**标题口径**,编排层 `qr_level` 分级派发**只认**索引表的「等级」列——那一列按「正文含 Critical 子项即 Critical」只许比标题更严,故等级列的 Critical 维度多于这个数,⛔ 别拿标题口径去推派发范围)。
    - **谁来查、怎么派、跑哪些硬门脚本、退出码怎么读** → [`references/flow-qr-dispatch.md`](./references/flow-qr-dispatch.md)。
    - **哪些维度由脚本判 / 能否按变更范围裁剪** → checklist 顶部的**「维度成本与裁剪索引表」**(调度信息单一信源,新增脚本必须同步它)与**「QR 变更范围裁剪协议」**。
      调用方可传可选入参 **`qr_delta_scope`**(本轮变更专题清单),**不传 = 全量**。三条不可退让:
@@ -218,11 +218,13 @@ description: >
 
 ## 输出模块定义
 
-> 📎 **必读：** Agent 生成详细设计文档前，必须读取 `references/output-module-examples.md` 文件。该文件包含 Module A（技术架构与约束）、Module B（研发路径图）、Module C（测试全链路方案）、Module D（版本归档）的完整章节定义和示例，包括 A.1 系统架构图、A.2 基础框架配置、A.3 数据定义、A.4 字典枚举定义、B.1 功规点实现映射、B.2 API 契约定义、B.3 异常处理与容错、B.4 性能与边界、B.5 状态机模型、B.6 存量数据与兼容性、B.7 外部依赖与集成（含第三方对接双向视角）、C.1-C.3 测试方案、D 版本归档。不读取该文件生成的详细设计可能缺失关键字段或格式不规范。
+> 📎 **必读（按模块读，不必整份加载）：** `references/output-module-examples.md` 是**各模块的示例单一信源**（Module A 技术架构 / B 研发路径图 / C 测试方案 / D 版本归档 / E 待澄清，含 A.1~A.4、B.1~B.7、C.1~C.3、D.1~D.4 的章节定义与示例）。⚠️ **写哪一章就读哪一章**——该文件约 160 KB，`grep` 章节标题（形如 `^#### A.3 `）定位到行号后用 Read 的 `offset`/`limit` 只取该段，⛔ 不要为了写 A.3 把整份读进上下文（仅 A.2 / A.3 / B.2 / B.7 四模块合计约 112 KB，占全文七成，整份读是下游 compact 的首要触发源之一）。写完某模块后需要相邻模块的格式对齐时，再按需取那一段。
+>
+> 不读该文件直接生成，产物常缺关键字段或格式不规范——**这条要求不因「按需读」而放松**，只是加载粒度从「整份」降到「本章节」。
 
 读取流程：
-1. 使用 Read 工具加载 `references/output-module-examples.md`
-2. 按 Module A → B → C → D 顺序生成对应章节
+1. `grep -n '^#### \|^### Module' references/output-module-examples.md` 取章节行号索引（一次，很小）
+2. 按 Module A → B → C → D 顺序生成；**每写一个子模块，用 Read `offset`/`limit` 只加载该子模块对应段**
 3. 每个子模块严格按示例的格式和深度输出，确保内容完备
 
 **模板文件参考:**

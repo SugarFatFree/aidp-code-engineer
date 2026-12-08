@@ -180,7 +180,13 @@ def detect_notify(root, detail=None):
         import aidp_config
         cfg = aidp_config.notify_config(root)
     except Exception as exc:  # noqa: BLE001
-        cfg = {"enabled": False, "fallback": True, "channels": [], "error": str(exc)[:160]}
+        try:
+            import aidp_config as _ac
+            _d = _ac.NOTIFY_DEFAULTS
+            cfg = {"enabled": _d["enabled"], "fallback": _d["fallback"],
+                   "channels": list(_d["channels"]), "error": str(exc)[:160]}
+        except Exception:  # noqa: BLE001
+            cfg = {"enabled": False, "fallback": True, "channels": [], "error": str(exc)[:160]}
     try:
         import notify as _notify
         _ready = _notify.channel_ready            # 判据单一信源（与 notify.py --auto / tick_flags / Stop hook 同源）

@@ -55,7 +55,7 @@ SECTION_45_PATTERN = re.compile(r"^#{2,5}\s+七[·\-．\.]4\.5[\s、，,]", re.M
 
 def find_md_files(target: Path) -> List[Path]:
     if target.is_file():
-        return [target] if target.suffix == ".md" else []
+        return [target] if target.suffix.lower() == ".md" else []
     if target.is_dir():
         return sorted(target.rglob("*.md"))
     return []

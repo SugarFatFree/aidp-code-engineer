@@ -123,16 +123,15 @@ PM（记录验收结论 + 归档）
 
 ### 4.2 写权限分工
 
-各 Agent 的写权限严格隔离，避免冲突。详见各 Agent 文件的"管辖的文件（写权限白名单）"章节。
+各 Agent 的写权限严格隔离，避免冲突。**权威 = 各 Agent 文件的"管辖的文件（写权限白名单）"章节**，本节只是概述、与角色文件冲突时以角色文件为准。
 
 核心原则：
 - **Architect** 独占 `docs/design/detail/{version}/` + `docs/deployment/{version}/sql/增量/` + `memory/systemPatterns.md` + `memory/techContext.md` + `memory/databaseBaseline.md`
 - **PM** 独占 `docs/requirements/` + `memory/projectBrief.md` + `memory/productContext.md` + `memory/{version}/{user}/activeContext.md` + `progress.md` + `sprints/` + `AGENTS.md`
-- **UI** 独占 `docs/prototype/{version}/mockup/` + `docs/architecture/UI规范约束.md`
-- **Backend** 独占 `code/backend/{子项目}/` 下的后端源代码 + `docs/bugfix/` 下的后端 bug 填写（目录结构与旧扁平 `code/server/` 兼容口径详见 `06_版本与用户目录约定.md` §2.5.5）
-- **Frontend** 独占 `code/frontend/{子项目}/` 下的前端源代码 + `docs/bugfix/` 下的前端 bug 填写（目录结构与旧扁平 `code/web/` 兼容口径详见 `06_版本与用户目录约定.md` §2.5.5）
-- **QA** 独占 `docs/testing/` + `docs/bugfix/` 下的 bug 发现与验证字段
-- **Reviewer** 独占 `docs/reports/{version}/` 走查报告（`review-*.md`）
+- **UI** 独占 `docs/prototype/{version}/mockup/` + `docs/architecture/UI规范约束.md` + 其强制产出的 `docs/design/detail/{version}/NN_原型内容基线.md` / `NN_设计令牌.md`
+- **Backend / Frontend** 各自独占 `code/backend/{子项目}/`、`code/frontend/{子项目}/` 下的源代码（目录结构与旧扁平 `code/server/`、`code/web/` 兼容口径详见 `06_版本与用户目录约定.md` §2.5.5）；⛔ **不直接写 `docs/bugfix/`**——bug 发现/修复在 `work_order` 回传、由主流程串行登记
+- **QA** 独占 `docs/testing/`（⚠️ **`docs/testing/{version}/正式用例/` 除外**，那是测试人员手动维护、QA 只读消费） + `docs/bugfix/` 下的 bug 发现与验证字段
+- **Reviewer** 日常**只输出机器审查证据 JSON、不写 `docs/reports/`**（仅主流程显式要求时才出 `review-*.md`）
 - **AIDP-Compliance** 仅可写 `docs/audit/合规检查-{YYYYMMDD}.md`，**禁止**修改任何 memory/、code/、docs/ 下其他文件（仅做读取 + 报告）
 - **Version-Auditor** 仅可写 `docs/audit/{version}/` 下的审计报告（`version-output-audit-*.md`、`incremental-audit-*.md`），不改它审计的 4 类产物（仅做读取 + 报告）
 - **QR-Handoff-Auditor** 仅可写 `docs/audit/{version}/qr-handoff-{skill}-*.md`，不改产物本体、不清 `00_索引.md` 的移交清单（只读审计角色）

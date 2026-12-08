@@ -59,7 +59,7 @@ formal 激活后按以下顺序读取适用输入；light只读本任务相关�
 
 **Phase 1 — 项目认知建立：**
 1. 读取 `docs/requirements/PRD-*.md`
-2. 生成 `memory/projectBrief.md`（模板见 03_memory文件详细规范.md）
+2. 生成 `memory/projectBrief.md`（模板见 `docs/init/03_memory文件详细规范.md`）
 3. 生成 `memory/productContext.md`（从 PRD 提取功能模块、用户旅程）
 
 **Phase 4 — 完成初始化：**

@@ -82,6 +82,8 @@
 | 采集器（退出码恒 0） | 脚本自陈「采集器：恒返回 0，违规判定交给 Agent」 | 可跑，但 **`exit 0` 不构成通过证据**，必须读 stdout / `--json` 的发现项 |
 
 > ⚠️ **不设「⚠️ 待接入」档**——它是「登记了一个 TODO 然后没人做」的形态,要么当轮修好接进去,要么如实标「假红率待验证」(来由见 `rationale.md`「待接入档为何清空」)。
+>
+> ⚠️ **「需 `code_root`」这一组内部退出码不统一,更别顺手接进步骤 0**(2026-12 审计):传文档目录时 `check_api_contract_alignment.py` / `check_feature_reuse.py` / `check_sql_style_consistency.py` 返回 `2`(入参错),而 `check_service_impl_stub.py` / `check_third_party_dep_reverse.py` 返回 `0`(扫不到源码 → 无发现)。两种都**不代表维度结论**:前者会被调用方当「不计维度失败」静默略过,后者会被读成「通过」。它们只在拿到真实代码根、且配齐各自额外入参(PRD / 后端 base-url)时单独跑,结论由 Agent 读 `--json` 判定。
 
 > ⚠️ **`--strict`（三个脚本支持）**——⚠️⚠️ **三个脚本的 `--strict` 语义并不相同，⛔ 别一体套用**：
 > 

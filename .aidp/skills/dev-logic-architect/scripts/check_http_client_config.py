@@ -212,15 +212,26 @@ def main():
     if path.is_dir():
         files = sorted(path.glob('**/*.md'))
         if not files:
-            print(json.dumps({"error": "未找到 Markdown 文件"}, ensure_ascii=False) if args.json else "错误: 未找到 Markdown 文件")
+            msg = "错误: 未找到 Markdown 文件"
+            print(msg, file=sys.stderr)  # 入参错须向 stderr 说明原因(全仓退出码约定②)
+            if args.json:
+                print(json.dumps({"error": "未找到 Markdown 文件"}, ensure_ascii=False))
             sys.exit(2)  # 入参错(路径不存在 / 无 .md),非产物违规
         # 多文件拆分模式:A.2(HTTP 客户端落地)与 B.7(配置引用)可能分散在不同子文档,
         # 合并全部 md 文本后再扫,避免只查 files[0] 漏检其余文档(与其它 check 脚本"遍历全部 md"对齐)
         content = "\n".join(f.read_text(encoding='utf-8', errors='replace') for f in files)
     else:
         if not path.exists():
-            print(json.dumps({"error": f"文件不存在: {path}"}, ensure_ascii=False) if args.json else f"错误: 文件不存在: {path}")
+            print(f"错误: 文件不存在: {path}", file=sys.stderr)  # 入参错须向 stderr 说明原因
+            if args.json:
+                print(json.dumps({"error": f"文件不存在: {path}"}, ensure_ascii=False))
             sys.exit(2)  # 入参错(路径不存在 / 无 .md),非产物违规
+        # ⚠️ 单文件也必须是 .md:目录分支只收 *.md,单文件分支却读任意文件 —— 同一类输入错两侧相反结论。
+        if path.suffix.lower() != '.md':
+            print(f"错误: 入参不是 Markdown 文件: {path}", file=sys.stderr)
+            if args.json:
+                print(json.dumps({"error": f"入参不是 Markdown 文件: {path}"}, ensure_ascii=False))
+            sys.exit(2)
         content = path.read_text(encoding='utf-8', errors='replace')
     a2_content, b7_content = extract_sections(content)
 

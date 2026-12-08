@@ -127,7 +127,7 @@ def extract_referenced_files(main_doc: Path):
          · `[02_x](./02_x.md)`     —— 同目录,`./` 是合法写法,**必须**参与比对;
          · `[99_x](../up/99_x.md)` —— 跨目录,指向别的文档族,**不得**参与比对。
        按「含 `/` 就忽略」一刀切,会让**同目录子文档漏产**从 error 变成零信号 ——
-       方向是**假绿**,比原缺陷更坏(`tests/test_doc_split_cross_dir.py` 的
+       方向是**假绿**,比原缺陷更坏(`tests/test_doc_split_cross_dir.py`(不随包分发) 的
        `test_dot_slash_*` 两条就是守这一侧的反向护栏,改本函数时它们必须一起绿)。
 
     ⚠️⚠️ **路径归一必须是【词法】的(`os.path.normpath`),⛔ 不可用 `Path.resolve()`。**
@@ -217,7 +217,14 @@ def main() -> int:
         print(f'路径不存在: {doc_dir}', file=sys.stderr)
         return 2
     if doc_dir.is_file():
-        # 传入单个 .md = 合法的单文件模式，属 N/A 跳过（0），不是入参错（2）
+        # 传入单个 .md = 合法的单文件模式，属 N/A 跳过（0），不是入参错（2）。
+        # ⚠️ 但**后缀必须是 .md**（2026-12 下游反馈 D2）：非 .md 单文件若也放行，
+        #    路径手滑成 `.txt` 会得到 `skipped:true` / rc=0——而**只含 .txt 的目录**
+        #    走下面「零个可检查 .md」分支是 rc=2。同一类输入错一侧报错、一侧静默放行，
+        #    静默的那侧正是假绿（三份副本必须同口径，⛔ 别只改一份）。
+        if doc_dir.suffix.lower() != '.md':
+            print(f'入参不是 .md 文档: {doc_dir}', file=sys.stderr)
+            return 2
         if getattr(args, 'json', False):
             print(json.dumps({'skipped': True, 'mode': 'single_file',
                               'path': str(doc_dir)}, ensure_ascii=False, indent=2))

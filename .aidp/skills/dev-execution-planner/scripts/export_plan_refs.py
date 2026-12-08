@@ -181,7 +181,11 @@ def main() -> int:
     if not cases_dir.is_dir():
         print(f"--cases-dir 不是目录: {cases_dir}", file=sys.stderr)
         return 2
-    files = [target] if target.is_file() else sorted(target.glob("*.md"))
+    # ⚠️ 单文件也必须是 .md(2026-12 下游反馈 D2 同类面):目录只收 *.md,单文件却收任意后缀。
+    files = ([target] if target.suffix.lower() == ".md" else []) if target.is_file() else sorted(target.glob("*.md"))
+    if not files:
+        print(f"未发现可检查的 .md 文件: {target}", file=sys.stderr)
+        return 2
 
     tasks, rows, issues, read_errors, headers = {}, [], [], [], 0
     for f in files:

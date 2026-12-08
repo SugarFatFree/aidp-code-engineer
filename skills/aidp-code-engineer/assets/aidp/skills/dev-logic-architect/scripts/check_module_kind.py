@@ -109,7 +109,12 @@ def main() -> int:
     if not target.exists():
         print(f"路径不存在: {target}", file=sys.stderr)
         return 2
-    files = [target] if target.is_file() else sorted(target.rglob("*.md"))
+    files = ([target] if target.suffix.lower() == ".md" else []) if target.is_file() else sorted(target.rglob("*.md"))
+    # ⚠️ 零个可检查 .md → 入参错(与「无 B.1 章节」的 skipped 区分开):
+    #    单 .txt 与「只含 .txt 的目录」两条路径都落到这里,⛔ 不得静默报 skipped 通过。
+    if not files:
+        print(f"未发现可检查的 .md 文件: {target}", file=sys.stderr)
+        return 2
     modules, findings, read_errors, has_b1 = [], [], [], False
     for f in files:
         try:

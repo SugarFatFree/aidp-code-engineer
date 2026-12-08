@@ -240,6 +240,21 @@ def test_env_reprobe():
     check("阴性：人工专属类不走自动复探", not r["reprobe"] and _bl(root)["versions"]["V1.0.0"]["needs_human"])
     shutil.rmtree(root, ignore_errors=True)
 
+    # ★ 冻结枚举表 fail-loud：表不可解析时 env_class_reasons 必须抛错、绝不返回空集
+    #   （空集会令所有环境类冻结被误判「非环境类」→ 自动复探整类失效且零告警），
+    #   env_class_reasons_safe 才允许降级空集；check_freeze_contract 负责在 verify 期守护表格式。
+    _env = U.env_class_reasons()
+    check("★ 环境类集合非空、含关键 reason、且不含已知非环境类",
+          _env and {"probe-timeout", "cicd-unreachable"} <= _env
+          and not ({"budget-exhausted", "audit-critical", "unconverged"} & _env))
+    try:
+        U.env_class_reasons(str(root))   # root 下无 rationale.md
+        _raised = False
+    except U.FreezeEnumError:
+        _raised = True
+    check("★ 表缺失时 env_class_reasons 抛 FreezeEnumError（不静默返回空集）", _raised)
+    check("★ env_class_reasons_safe 在表缺失时降级返回空集", U.env_class_reasons_safe(str(root)) == set())
+
 
 def test_clear_and_manual():
     print("\n[R3] 显式解冻 / 人工解冻")

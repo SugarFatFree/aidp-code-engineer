@@ -255,7 +255,11 @@ def main():
     if not t.exists():
         print(f'错误:路径不存在 {t}', file=sys.stderr)
         return 2
-    files = [t] if t.is_file() else sorted(t.rglob('*.md'))
+    files = ([t] if t.suffix.lower() == '.md' else []) if t.is_file() else sorted(t.rglob('*.md'))
+    # ⚠️ 零个可检查 .md → 入参错(与「无 SQL 围栏」的 skipped 区分开),⛔ 不得静默通过。
+    if not files:
+        print(f'错误:未发现可检查的 .md 文件: {t}', file=sys.stderr)
+        return 2
     issues, tables, columns, found, read_errors = [], defaultdict(list), defaultdict(list), False, []
     for f in files:
         try:

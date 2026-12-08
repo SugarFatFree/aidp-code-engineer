@@ -1318,6 +1318,35 @@ def test_authorization_take():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def test_tick_check_headless_permission_deny():
+    print("【tick-check 每轮复查 headless 权限 deny 缺口（不只安装期）】")
+    root = _mkproj()
+    home = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(root, ".claude"), exist_ok=True)
+        settings = os.path.join(root, ".claude", "settings.json")
+        # deny 整体禁用 Bash：无头 tick 一调用即被拒、整轮零进展，但进程 rc=0 —— tick-check 须拦截并记台账。
+        with open(settings, "w", encoding="utf-8") as fh:
+            json.dump({"permissions": {"allow": ["Bash", "Agent", "Skill"], "deny": ["Bash"]}}, fh)
+        r = _sched(["tick-check", "--command", "sprint-autopilot", "--json"], root, home)
+        res = json.loads(r.stdout or "{}")
+        check("★ deny 整体禁用 Bash → tick-check skip 且 reason=headless-permission-denied",
+              r.returncode == 5 and res.get("reason") == "headless-permission-denied"
+              and "permissions.deny" in (res.get("error") or ""))
+        alerts = os.path.join(root, "memory", ".aidp", "alerts.jsonl")
+        ledger = open(alerts, encoding="utf-8").read() if os.path.isfile(alerts) else ""
+        check("★ 缺口写本地告警台账（停得响，没被 rc=0 吞掉）", "loop-headless-permission" in ledger)
+        # 只缺 allow（不整体 deny）→ 不触发本拦（那是不可证明的 WARN 面，不反复告警）
+        with open(settings, "w", encoding="utf-8") as fh:
+            json.dump({"permissions": {"allow": ["Agent"]}}, fh)
+        r2 = _sched(["tick-check", "--command", "sprint-autopilot", "--json"], root, home)
+        res2 = json.loads(r2.stdout or "{}")
+        check("★ 只缺 allow → tick-check 不按权限缺口拦截", res2.get("reason") != "headless-permission-denied")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def test_baseline_epoch():
     print("【baseline_edit epoch】")
     be = os.path.join(SCRIPTS, "baseline_edit.py")
@@ -1608,6 +1637,7 @@ if __name__ == "__main__":
     test_install_records_authorization_before_enabling_and_rolls_back()
     test_authorization_not_needed_with_existing_persistent_root()
     test_authorization_take()
+    test_tick_check_headless_permission_deny()
     test_baseline_epoch()
     test_scheduler_defaults_single_source()
     test_self_check()

@@ -66,7 +66,7 @@
 
 > **「等级」「脚本可判」两列(编排层 `qr_level` 分级派发的唯一依据):**
 > - `等级` ∈ Critical / Important / Minor。`qr_level=critical|scripts` 档**只认这一列**,⛔ 不在正文里另写一份 Critical 清单;
->   正文标题里标了 Critical 的维度这里必为 Critical(由 `tests/test_qr_orchestration.py` 守),这里可以比标题更严、不能更松。
+>   正文标题里标了 Critical 的维度这里必为 Critical(由 `tests/test_qr_orchestration.py`(不随包分发) 守),这里可以比标题更严、不能更松。
 > - `脚本可判` ∈ 是 / 部分 / 否,与「成本类别」一一对应(机器门 = 是、兼有 = 部分、语义 = 否):
 >   「是」= 判据完全由机器门承担、没有语义部分;「部分」= 机器门之外还有语义核对。
 > - 派发怎么用这两列、移交清单怎么写,见 `flow-orchestration.md`;推导由 `scripts/qr_orchestration.py plan` 完成,⛔ 不手算。

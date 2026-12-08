@@ -663,6 +663,11 @@ def main():
 
     results = []
     if target.is_file():
+        # ⚠️ 单文件也必须是 .md(2026-12 下游反馈 D2 同类面):否则传 .txt 会被当用例文件解析、
+        #    目录分支却只收 *.md,同一类输入错两侧相反结论。
+        if target.suffix.lower() != ".md":
+            print(f"错误: 入参不是 .md 用例文档 - {target}", file=sys.stderr)
+            sys.exit(2)
         results.append(check_file(target))
         multi_issues = []
     else:

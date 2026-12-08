@@ -336,6 +336,12 @@ def main() -> int:
         return 2
 
     files = iter_md_files(target)
+    # ⚠️ 零个可检查 .md → 入参错(2026-12 下游反馈 D2 同类面,独立审计实测):原先会得到
+    #    `files_scanned:0` + `passed:true` + rc=0 —— 传 `.txt`(内容是**合规**的设计文档)时
+    #    整份被静默跳过,而同一内容存成 `.md` 是 rc=1。方向是假绿:未核验却报通过。
+    if not files:
+        print("错误: 未发现可检查的 .md 设计文档: {}".format(target), file=sys.stderr)
+        return 2
     results = [scan_file(f) for f in files]
     all_violations = [v for r in results for v in r["violations"]]
     total_mock_blocks = sum(r["mock_blocks"] for r in results)

@@ -7,7 +7,7 @@
 
 - **根因**:若要求每个执行子 Agent 都先整份读 `SKILL.md` + `execution-methodology.md` + `driver-*.md` + `report-format.md` 四份,一轮 5 个 Agent 就是 4× 重复加载(实测 2.11M tokens / 479 次工具调用),而绝大多数用例只用到其中一小部分。
 - **现行口径**:默认只读 `references/execution-contract-lite.md`,判不准时按其索引翻全文。收的是加载量、不是强制度。
-- **守护**:精简契约天然是「同一判据两份实现」的风险源,故枚举与必填集的信源仍在 `scripts/check_result.py` 与 `report-format.md`,由 `tests/test_execution_contract_lite.py` 逐项比对并守体量上限。
+- **守护**:精简契约天然是「同一判据两份实现」的风险源,故枚举与必填集的信源仍在 `scripts/check_result.py` 与 `report-format.md`,由 `tests/test_execution_contract_lite.py`(不随包分发) 逐项比对并守体量上限。
 
 ## 2. 约束编号必须连同标题关键词一起引用
 
@@ -23,7 +23,7 @@
 
 - **非 Web 合法值为 `app-native` / `bridge`**:与声明侧(调用方 `client_mcp` 声明、详细设计)同一套取值。旧值 `app-service` 是本 SKILL 早期文档写过的取值,既有结果可能如实带着它,故按 `app-native` 兼容解析并报 Important(`application_mcp_implementation_kind_legacy`),不判 Critical——判死会惩罚按旧文档如实登记的结果。
 - **四态 `source` 不得是测试驱动**(`application_mcp_driver_as_evidence`,Critical):Appium / CDP / chrome-devtools 等驱动可用只说明「能操控客户端」,不说明「应用自己暴露了 MCP 业务能力」。ASCII 标记按「非字母数字」词边界匹配,避免 `cdp` 误伤 `cdpath` 这类无关单词。`chrome[\s_-]?devtools` 同时认空格 / 连写 / 下划线三种写法——只认连字符时「Chrome DevTools MCP 列出」这种最自然的写法会漏判(假绿)。`implementation_evidence` 纳入同一判据(以「未取到」开头的如实未交付说明除外,否则如实标注反而换来告警)。
-- **守护**:`tests/test_application_mcp_kind_and_driver_source.py`(阳性 / 阴性 / 词边界 / 旧值兼容)。
+- **守护**:`tests/test_application_mcp_kind_and_driver_source.py`(不随包分发)(阳性 / 阴性 / 词边界 / 旧值兼容)。
 
 ## 5. 报告章节口径与 2.7 耗时分布
 

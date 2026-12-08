@@ -324,7 +324,10 @@ def collect_files(target: Path):
        「部分不可读 → 继续 + `read_errors[]` 进 `--json`;**全部**不可读才 exit 2」有缝。
     """
     if target.is_file():
-        return [target]
+        # ⚠️ 单文件也必须是 .md（2026-12 下游反馈 D2 的同类面，审计顺带发现）：否则传 `.txt`
+        #    会得到 `files:1` + rc=0，而只含 .txt 的目录走下面「未发现 markdown 文件」是 rc=2。
+        #    静默放行那侧是假绿——本档案是**可选输入**，rc=0 更会被读成「档案合格」。
+        return [target] if target.suffix.lower() == '.md' else []
     out = []
     for p in sorted(target.rglob('*.md')):
         if p.is_file() or p.is_symlink():

@@ -21,9 +21,9 @@
 ## 4. 第零步「主动询问 8 项」
 
 - **根因**:自述项数散落在 `SKILL.md`、`flow-step0-test-plan.md`、`quality-review-checklist.md` 多处,询问块增删一条时任一处漏改都不会有任何信号(实际出现过自述 6 项、实列 8 项)。
-- **守护**:`tests/test_step0_ask_count.py` 以 0.1 询问块为单一信源逐处比对,含变异对照。
+- **守护**:`tests/test_step0_ask_count.py`(不随包分发) 以 0.1 询问块为单一信源逐处比对,含变异对照。
 
 ## 5. `{{AIDP_HOME}}` 路径占位
 
 - **根因**:本 SKILL 会被逐字节下发到不同 Agent 工具链的项目里,运行根随工具链不同(对照表见 `SKILL.md`「运行路径约定」)。写死某一个目录名会让其它工具链下「找不到被测项目侧脚本 → 标不适用」,失效方向是假绿;让 SKILL 自行探测运行根则会出现「两个目录都在时取哪个」的歧义。
-- **现行口径**:运行根由**安装方渲染** `{{AIDP_HOME}}`、SKILL 不探测;正文一律写 `{{AIDP_HOME}}/...`(相对被测项目根),⛔ 不与「被测项目根 + 斜杠 + 占位符」的前缀写法混写。安装器拒收写死「另一个」运行根 + 受管目录的行,对照表行须带 `runtime-path-ignore:` 标注;守护 `tests/test_open_source_distribution.py`。
+- **现行口径**:运行根由**安装方渲染** `{{AIDP_HOME}}`、SKILL 不探测;正文一律写 `{{AIDP_HOME}}/...`(相对被测项目根),⛔ 不与「被测项目根 + 斜杠 + 占位符」的前缀写法混写。安装器拒收写死「另一个」运行根 + 受管目录的行,对照表行须带 `runtime-path-ignore:` 标注;守护 `tests/test_open_source_distribution.py`(不随包分发)。

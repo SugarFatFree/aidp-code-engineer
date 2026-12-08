@@ -333,8 +333,8 @@ DEV_MOCK_PREFIX_OK = re.compile(r'^[\s/*#\-<!;%]*$')
 #    一行类型标注后面没有 since/owner/REMOVE_WHEN,拿不到豁免,既不假红也不假绿。
 #    ⚠️ **本文件(scan_mock_data.py)在 planner 与 cvl 各有一份逐字节相同的副本**
 #    (2026-12 起 planner 版补了同款识别器);连同上面那两处,同款正则现共 **4 份**。
-#    改任何一份都要同步其余三份,并重跑:planner `test_scan_mock_data_parity.py`、
-#    cvl `test_scanner_behaviors.py`,以及两侧各 5 条验收对照。
+#    改任何一份都要同步其余三份,并重跑:planner `tests/test_scan_mock_data_parity.py`(不随包分发)、
+#    cvl `tests/test_scanner_behaviors.py`(不随包分发),以及两侧各 5 条验收对照。
 DEV_MOCK_FIELD_LINE = re.compile(
     r'^\s*[#/*\s]*(' + '|'.join(DEV_MOCK_REQUIRED_FIELDS) + r')\s*[:：]\s*(.+?)\s*$')
 

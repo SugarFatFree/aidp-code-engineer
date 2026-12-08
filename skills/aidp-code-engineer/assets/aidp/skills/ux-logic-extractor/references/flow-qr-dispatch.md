@@ -28,7 +28,7 @@
 ```bash
 # 1. 6 类正则硬核扫描(技术栈/字段类型同行表/完整 API 路径/DDL/HTTP 错误码/T_ 前缀表名)
 python3 <SKILL_DIR>/scripts/check_technical_content.py <PRD路径或目录>
-# 退出码 0 = 通过, 1 = 不通过
+# 退出码 0 = 通过, 1 = 不通过, 2 = 入参错(路径不存在 / 传入的单文件不是 `.md` / 目标下一个 `.md` 都没有 / 全部不可读)
 
 # 2. 多文件白名单(仅多文件模式触发,单文件模式自动跳过)
 python3 <SKILL_DIR>/scripts/check_split_blacklist.py <PRD目录>

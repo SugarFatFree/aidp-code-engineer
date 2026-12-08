@@ -366,10 +366,20 @@ def main() -> int:
 
     results = []
     if args.path.is_file():
+        if args.path.suffix.lower() != ".md":
+            print(f"❌ 入参不是 .md 设计文档: {args.path}", file=sys.stderr)
+            return 2
         results.append(analyze_design_document(args.path))
     else:
         for md_file in args.path.rglob("*.md"):
             results.append(analyze_design_document(md_file))
+
+    # ⚠️ 一个 .md 都没扫到 → 入参错(2026-12 下游反馈 D2 同类面):`all([])` 恒 True,
+    #    目录里只有 .txt 时会得到 `files_scanned:0` + `passed:true` + rc=0 —— 未核验却报通过。
+    #    与只含 .txt 的单文件 rc=2、以及其它文档类脚本的「零个可检查 .md」口径统一。
+    if not results:
+        print(f"❌ 目录内未发现任何 .md 文件: {args.path}", file=sys.stderr)
+        return 2
 
     aggregated = {
         "scan_root": str(args.path),

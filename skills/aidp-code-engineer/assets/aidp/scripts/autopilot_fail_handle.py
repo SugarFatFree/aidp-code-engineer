@@ -93,7 +93,7 @@ _UNFREEZE = runtime_text('python3 __AIDP_HOME__/scripts/autopilot_unfreeze.py', 
 def _recovery_hint(reason, version):
     try:
         import autopilot_unfreeze as _u
-        env = _u.env_class_reasons()
+        env = _u.env_class_reasons_safe()   # 纯提示场景：取不到降级空集，不阻塞恢复指引
         human = _u._HUMAN_ONLY
     except Exception:  # noqa: BLE001
         env, human = set(), set()

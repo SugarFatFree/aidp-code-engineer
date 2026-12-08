@@ -7,7 +7,7 @@
 > ⚠️ **收的是加载量,不是强制度** —— 本文件每一条都是硬要求;判不准就按第五节索引去读,⛔ 不自行发挥。
 > ⚠️ **本文件不是判据信源**:枚举以 `scripts/check_result.py` 常量为准,字段语义以
 > `references/report-format.md` + `assets/result-schema.json` 为准,冲突时以它们为准。
-> `tests/test_execution_contract_lite.py` 逐枚举比对,漏同步即红 —— 这是它敢存在的前提
+> `tests/test_execution_contract_lite.py`(不随包分发) 逐枚举比对,漏同步即红 —— 这是它敢存在的前提
 > (否则就是最高频的漂移源「同一判据两份实现」)。
 
 ---

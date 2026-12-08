@@ -101,7 +101,12 @@ def main() -> int:
     if not target.exists():
         print(f"路径不存在: {target}", file=sys.stderr)
         return 2
-    files = [target] if target.is_file() else sorted(target.rglob("*.md"))
+    # ⚠️ 单文件也必须是 .md(2026-12 下游反馈 D2 同类面):目录只收 *.md,单文件却收任意后缀,
+    #    两侧相反结论。本脚本给维度 7 供数,「扫了 0 个」与「扫了、干净」必须能分开。
+    files = ([target] if target.suffix.lower() == ".md" else []) if target.is_file() else sorted(target.rglob("*.md"))
+    if not files:
+        print(f"未发现可检查的 .md 文件: {target}", file=sys.stderr)
+        return 2
     modules, read_errors = [], []
     for f in files:
         try:

@@ -71,7 +71,8 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 2
 
-    files = [target] if target.is_file() else sorted(target.rglob("*.md"))
+    # ⚠️ 单文件也必须是 .md(2026-12 下游反馈 D2 同类面):否则传 .txt 会被当用例册读入并回填占位符。
+    files = ([target] if target.suffix.lower() == ".md" else []) if target.is_file() else sorted(target.rglob("*.md"))
     root = os.path.abspath(target.parent if target.is_file() else target)
     pending, unmapped, replaced = {}, [], 0
     for f in files:

@@ -99,7 +99,7 @@ python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . \
 - `check_case_stats.py` 显式传 `--scale {档位}`（本命令 `--scale=` 入参 / `/version` Step 2.4.1.5 判档；均无则 L）；收到 `--module-case-cap=N` / `--prd-presence-table=<路径>` 时**同时**传 `--module-case-cap N` / `--prd-presence-table <路径>`（与 SKILL 内判定同口径；对账表有未覆盖行 = exit 1）；
 - `--issue-record` 按序取**上游研发需求** `docs/requirements/{version}/研发需求/01_研发需求.md` → `00_研发需求.md` → 本目录 `99_待澄清问题清单.md`，均无则不传（⛔ 首选不得是本目录自产清单：那是自己查自己）；
 - 收到 `--module-kind=<值>` 时 `check_testcase_format.py` / `check_testcase_suite.py` / `check_fidelity_suite.py` 传 `--module-kind <值>`（不传则 `[非交互]` 标记不被认可）；
-  值为 `auto` 时另跑 `read_module_kinds.py docs/design/detail/{version} --json`（⛔ 传**详细设计目录**，不是用例目录：传错只会得到 `skipped`），以其 `non_interactive[]` 核 `[非交互]` 标记与设计一致；`read_errors` 非空 = 残缺样本，不得读成一致；
+  值为 `auto` 时另跑 `read_module_kinds.py docs/design/detail/{version} --json`（⛔ 传**详细设计目录**，不是用例目录：传成含 `.md` 的用例目录只会得到 `skipped`；传**空目录 / 不存在目录 / 非 `.md` 单文件**则 `exit 2`＝入参错，不是「通过」也不是「不适用」），以其 `non_interactive[]` 核 `[非交互]` 标记与设计一致；`read_errors` 非空 = 残缺样本，不得读成一致；
 - 收到 `--plan-ref-mode=deferred` 时 `check_suite_upstream.py` 传 `--plan-ref-mode deferred`（此时占位符尚未回填；回填后由 `/version` 以缺省 required 再复核一次）；
 - 上面没列到的脚本无额外入参。
 退出码与「退出码之外必须读 `--json`」的判据（SKILL 的「五点例外」、13.8 三态、`skipped` / `scope` / `read_errors` 不等于通过）**以该文件为准，命令端不复述**。子 Agent 只回传：每个脚本退出码 + 按 SKILL 口径判定的维度结论 + 未通过项明细（Important 逐条列名）。

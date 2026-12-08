@@ -36,6 +36,7 @@ from aidp_runtime import project_root, runtime_relpath, runtime_text
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -414,21 +415,47 @@ STREAK_FIELDS = ["dev_fail_streak", "dev_fail_phase", "dev_fail_reason", "cicd_r
                  "env_reprobe_exhausted_at", "auto_fix_in_progress_since"]
 
 
+class FreezeEnumError(RuntimeError):
+    """冻结枚举权威表（rationale.md「冻结分类」）不可解析 / 无环境类行。"""
+
+
 def env_class_reasons(root=None):
-    """从冻结枚举权威表解析「解冻类别 = 环境类」的 reason 集合（⛔ 不在调用方手抄 case 列表）。"""
+    """从冻结枚举权威表解析「解冻类别 = 环境类」的 reason 集合（⛔ 不在调用方手抄 case 列表）。
+
+    ★ **fail-loud**：文件缺失 / 表格式漂移 / 一行环境类都解析不出时 → 抛 `FreezeEnumError`，
+      ⛔ 绝不静默返回空集。空集会令 `fr not in <空集>` 恒真，把**所有**环境类冻结误判成
+      「非环境类」→ 自动复探整类失效 → 环境类冻结永久停住且零告警（最难发现的一种静默故障）。
+      需要「取不到就降级、不阻塞主流程」的纯展示场景，用 `env_class_reasons_safe()`。
+    """
     base = root or str(project_root(__file__))
     p = os.path.join(base, ENV_ENUM_FILE)
-    out = set()
     try:
         with open(p, encoding="utf-8") as stream:
             lines = stream.read().splitlines()
-        for ln in lines:
-            m = __import__("re").match(r"^\|\s*`([a-z][a-z0-9-]{3,})`\s*\|\s*环境类\s*\|", ln)
-            if m:
-                out.add(m.group(1))
-    except OSError:
-        pass
+    except OSError as exc:
+        raise FreezeEnumError(f"冻结枚举权威表不可读（{p}）：{exc}") from exc
+    out = set()
+    for ln in lines:
+        m = re.match(r"^\|\s*`([a-z][a-z0-9-]{3,})`\s*\|\s*环境类\s*\|", ln)
+        if m:
+            out.add(m.group(1))
+    if not out:
+        raise FreezeEnumError(
+            f"冻结枚举表「{ENV_ENUM_FILE}」解析出 0 条环境类 reason —— 表格式漂移或缺失。"
+            "环境类自动复探会因此整类失效；修正该表的「解冻类别」列（至少一行『环境类』）后重试。")
     return out
+
+
+def env_class_reasons_safe(root=None):
+    """`env_class_reasons()` 的降级版：解析失败返回空集而非抛错。
+
+    ⛔ 只用于**纯展示/提示**（如 fail_handle 的恢复指引），不得用于实际解冻判定 ——
+      解冻判定必须走 `env_class_reasons()` 的 fail-loud，否则格式漂移会静默放走整类冻结。
+    """
+    try:
+        return env_class_reasons(root)
+    except FreezeEnumError:
+        return set()
 
 
 def _be_cmd(root, args):
@@ -514,7 +541,15 @@ def env_reprobe(root, version, apply=False, now=None):
     if not vn.get("needs_human") or not fr:
         out["note"] = "未冻结"
         return out
-    if fr not in env_class_reasons(root if os.path.isfile(os.path.join(root, ENV_ENUM_FILE)) else None):
+    try:
+        _env_reasons = env_class_reasons(root if os.path.isfile(os.path.join(root, ENV_ENUM_FILE)) else None)
+    except FreezeEnumError as exc:
+        # ★ fail-loud：枚举表解析不出环境类时**绝不**把它当「非环境类」静默放走 ——
+        #   那会让整类环境冻结永不复探。这里明确报错，让调用方/运维看到。
+        out["note"] = f"冻结枚举权威表不可解析，无法判定环境类：{exc}"
+        out["error"] = "freeze-enum-unreadable"
+        return out
+    if fr not in _env_reasons:
         out["note"] = "非环境类冻结，不走自动复探"
         return out
     try:

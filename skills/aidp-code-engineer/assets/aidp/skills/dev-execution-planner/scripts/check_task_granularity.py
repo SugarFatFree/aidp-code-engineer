@@ -248,7 +248,13 @@ def check_link_quality_in_row(row: str) -> Dict:
 
 def load_md_files(path: Path) -> List[Path]:
     if path.is_file():
-        return [path]
+        # ⚠️ 单文件也必须是 .md（2026-12 下游反馈 D2）：否则手滑把执行计划路径打成 `.txt` 时
+        #    files=[那个txt] → `scanned_tasks:0` + `skipped:true` + **rc=0**（假绿），
+        #    而**只含 .txt 的目录**返回空列表、调用方判 exit 2。同一类输入错两侧相反结论，
+        #    静默那侧正是下游 sprint-plan 挂退出码时被放行的地方。
+        #    本脚本的单文件分支已按此收口;⚠️ 全仓另有若干文档类脚本仍是旧的宽松形态(审计登记在案),
+        #    别把本条注释读成「全仓已统一」——那是又一次「看着像懂了、其实没覆盖」。
+        return [path] if path.suffix.lower() == ".md" else []
     if path.is_dir():
         return sorted(path.rglob("*.md"))
     return []

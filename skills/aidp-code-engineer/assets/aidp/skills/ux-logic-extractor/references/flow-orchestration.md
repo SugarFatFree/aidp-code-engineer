@@ -46,7 +46,7 @@ python3 <SKILL_DIR>/scripts/qr_orchestration.py plan --qr-level critical
   两档实际审的维度相同**（`plan` 输出 `"equivalent_to":"critical"` 明示）。想让 `scripts` 真正省掉语义审，
   要么把某个 Critical 维度的判据**完整脚本化并通过变异测试**之后再改成 `脚本可判 = 是`（⛔ 只改表格那一格不算），
   要么改总约束；⛔ 不得在本文件或脚本里悄悄放行。
-- **等级列只许比正文更严**：正文标题或正文子项写了 `(Critical…)` 的维度，等级列必为 Critical（由 `tests/test_qr_orchestration.py` 扫区段全文守）。
+- **等级列只许比正文更严**：正文标题或正文子项写了 `(Critical…)` 的维度，等级列必为 Critical（由 `tests/test_qr_orchestration.py`(不随包分发) 扫区段全文守）。
 - **移交的维度不是「审过了」**：
   ① 不计入本 SKILL 的「通过终止」判定（终止 = 本档语义审范围内全部 ✅ + 机器门全过）；
   ② 编排层接手后**必须按移交 JSON 的 `delta_tier` 审**——标「全量」的维度（如依赖成环、TC-ID 全局唯一）⛔ 不得按 Δ 裁剪；

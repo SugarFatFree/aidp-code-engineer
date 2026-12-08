@@ -274,7 +274,10 @@ def scan_file(path: Path, read_errors: Optional[List[Dict]] = None) -> List[Dict
 def collect_targets(arg: str) -> List[Path]:
     p = Path(arg)
     if p.is_file():
-        return [p]
+        # ⚠️ 单文件也必须是 .md（2026-12 下游反馈 D2 的同类面，审计顺带发现）：否则传 `.docx`/`.txt`
+        #    会被当纯文本扫、抽到 0 条后 `passed:true` + rc=0 静默放行，而只含 .txt 的目录是 rc=2。
+        #    本脚本是维度 10 的判错型硬门，rc=0 直接被读成「PRD 职责边界合格」。
+        return [p] if p.suffix.lower() == '.md' else []
     if p.is_dir():
         return sorted(p.rglob("*.md"))
     return []

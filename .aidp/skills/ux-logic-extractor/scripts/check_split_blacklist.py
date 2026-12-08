@@ -127,6 +127,11 @@ def main() -> int:
         print(f"错误: 目录不可读(权限): {target}", file=sys.stderr)
         return 2
     if not target.is_dir():
+        # ⚠️ 单文件必须是 .md(2026-12 下游反馈 D2 同类面):目录分支只收 *.md,而非目录分支
+        #    原样放行任意文件 → 传 .txt 得 rc=0,目录内只含 .txt 却 rc=2,两侧相反。
+        if target.suffix.lower() != '.md':
+            print(f"错误: 入参不是 .md 文档: {target}", file=sys.stderr)
+            return 2
         # ⚠️ `--json` 下也必须输出 JSON。这条分支 exit 0(成功),调用方**一定会**去解析
         #    stdout —— 打纯文本会让它 JSONDecodeError 崩掉。
         if args.json:

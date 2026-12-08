@@ -333,7 +333,7 @@ def main() -> int:
         print(f"❌ 路径不存在: {target}", file=sys.stderr)
         return 2
 
-    md_files = [target] if target.is_file() else sorted(target.rglob("*.md"))
+    md_files = ([target] if target.suffix.lower() == ".md" else []) if target.is_file() else sorted(target.rglob("*.md"))
     if not md_files:
         print(f"⚠️  未发现 markdown 文件: {target}", file=sys.stderr)
         return 2

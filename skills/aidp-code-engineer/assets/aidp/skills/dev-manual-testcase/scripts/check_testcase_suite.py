@@ -311,7 +311,7 @@ def main():
         print("❌ 路径不存在: {}".format(target), file=sys.stderr)
         sys.exit(2)
 
-    md_files = [target] if target.is_file() else sorted(target.rglob("*.md"))
+    md_files = ([target] if target.suffix.lower() == ".md" else []) if target.is_file() else sorted(target.rglob("*.md"))
     # 排除专职索引(00_) / 待澄清(99_) / 跨系统(98_)等非用例文件;02_*总览* 索引文档;
     # 研发自测方案(00_/01_,非用例分册)与 aiauto-test 的「测试环境与账号.md」配置(非用例分册)。
     # 口径对齐 check_case_stats.py / check_suite_upstream.py / check_testcase_format.py 的排除契约。

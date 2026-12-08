@@ -128,24 +128,37 @@ PROSE_WRITE_VERB = re.compile(r"[置写标记]|\bset\b")
 FREEZE_REASON_VAL_RE = re.compile(r"freeze_reason[\s=]+[\"'`]?([a-z][a-z0-9-]*)")
 
 
+# ★ 「解冻类别」合法取值。⛔ 与 autopilot_unfreeze.py 的解冻分支对应：
+#   环境类走自动复探、配置类走 mtime、收敛类走新部署、交接类仅人工。漂移出这四类即视为表已损坏。
+FREEZE_CLASSES = ("环境类", "配置类", "交接类", "收敛类")
+_CLASS_CELL_RE = re.compile(r"^\|\s*`([a-z][a-z0-9-]{3,})`\s*\|\s*([^|]+?)\s*\|")
+
+
 def _parse_enum(root):
-    """从 rationale 的权威表解析 freeze_reason 全集（不硬编码，避免第二信源）。"""
+    """从 rationale 的权威表解析 freeze_reason 全集与「解冻类别」映射（不硬编码，避免第二信源）。
+
+    返回 (vals: set, ok: bool, classes: dict[reason -> 类别文本])。
+    `classes` 供 run() 校验「每个 reason 的解冻类别合法、且至少一行环境类」——
+    `autopilot_unfreeze.env_class_reasons()` 与 fail_handle 的解冻路由都依赖该列，
+    表格式漂移（漏写/改名「环境类」列）会让环境类自动复探整类静默失效，故在此守护。
+    """
     p = os.path.join(root, runtime_relpath("", __file__), ENUM_FILE)
     if not os.path.isfile(p):
-        return set(), False
+        return set(), False, {}
     lines = _AidpPath(p).read_text(encoding="utf-8").splitlines()
     try:
         start = next(i for i, ln in enumerate(lines) if ENUM_MARK in ln)
     except StopIteration:
-        return set(), False
-    vals = set()
+        return set(), False, {}
+    vals, classes = set(), {}
     for ln in lines[start:]:
         if ln.startswith("## ") and ENUM_MARK not in ln:
             break
-        m = re.match(r"^\|\s*`([a-z][a-z0-9-]{3,})`\s*\|", ln)
+        m = _CLASS_CELL_RE.match(ln)
         if m:
             vals.add(m.group(1))
-    return vals, bool(vals)
+            classes[m.group(1)] = m.group(2).strip()
+    return vals, bool(vals), classes
 
 
 # ★ #4 判据的**待修清单**（棘轮；**不是豁免**）：登记在此的冻结站点当前只写了字段、没发卡，
@@ -229,7 +242,7 @@ def _python_failure_writers(root, enum, writers, findings):
 
 
 def run(root="."):
-    enum, enum_ok = _parse_enum(root)
+    enum, enum_ok, classes = _parse_enum(root)
     findings = []
     _card4_seen = {}   # 每文件已命中的 #4 待修条数（棘轮额度）
     if not enum_ok:
@@ -237,6 +250,23 @@ def run(root="."):
                 "findings": [{"level": "ERROR", "file": ENUM_FILE, "line": 0,
                               "detail": "找不到「冻结字段写入契约」块 —— 枚举无从解析，本守卫失去判据"}],
                 "passed": False}
+    # ★ 守护「解冻类别」列：autopilot_unfreeze.env_class_reasons() 靠「| reason | 环境类 |」
+    #   第 2 列判定环境类；该列漏写/改名时它解析出空集 → 环境类冻结整类静默失效（永不自动复探、
+    #   零告警）。此处要求每个 reason 都有合法类别、且至少一行环境类，漂移即 ERROR。
+    _bad_class = [(r, classes.get(r, "")) for r in sorted(enum)
+                  if classes.get(r, "") not in FREEZE_CLASSES]
+    _has_env = any(classes.get(r) == "环境类" for r in enum)
+    if _bad_class:
+        for _r, _c in _bad_class:
+            findings.append({"level": "ERROR", "file": ENUM_FILE, "line": 0,
+                             "detail": f"freeze_reason `{_r}` 的「解冻类别」列非法或缺失"
+                                       f"（实际={_c!r}，合法={list(FREEZE_CLASSES)}）——"
+                                       "autopilot_unfreeze 按此列路由解冻，非法值会让该 reason 永不解冻"})
+    if not _has_env:
+        findings.append({"level": "ERROR", "file": ENUM_FILE, "line": 0,
+                         "detail": "freeze_reason 表中没有任何一行的「解冻类别」= 环境类 —— "
+                                   "环境类自动复探（autopilot_unfreeze.py --env-reprobe）会整类失效、"
+                                   "环境类冻结永久停住且零告警"})
 
     writers, readers, scanned = {}, {}, 0
     _python_failure_writers(root, enum, writers, findings)

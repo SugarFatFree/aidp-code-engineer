@@ -3,7 +3,7 @@
 Mock 数据残留扫描脚本
 
 用法:
-  python scan_mock_data.py [代码目录] [--json] [--strict] [--third-party-mode]
+  python scan_mock_data.py [代码目录] [--json] [--strict] [--third-party-mode] [--max-overdue-days N]
 
 扫描代码中的 mock 数据残留,包括:
   1. 硬编码假数据 (mockData, fakeData, demoData 等)
@@ -26,7 +26,10 @@ Mock 数据残留扫描脚本
 
 DEV_MOCK(同项目后端未部署,SKILL.md「情况 1」)与 THIRD_PARTY_MOCK 目的相反:
   - 它是**普通 mock 零容忍**的合法豁免形态,但前提是标注块 `since` / `owner` / `REMOVE_WHEN` 三字段齐全;
-  - 豁免**无条件生效**(不受 --third-party-mode 影响),因为它讲的是同项目后端、与第三方 SDK 无关;
+  - 豁免**仅在 `--third-party-mode` 下生效**(与 cvl 同名脚本同口径);不带标志时 DEV_MOCK
+    **不获豁免** —— 否则 planner 自己的 Phase 4「无普通 mock 残留」零残留闸门
+    (`iteration-plan-sample.md` 用的是**不带标志**的 `scan_mock_data.py src/`)会对遗留 DEV_MOCK
+    静默放行,而那条闸门的职责正是抓「后端早已部署、DEV_MOCK 本该清掉」的残留;
   - 缺字段的裸标记买不到豁免(否则「写个标记就能关掉 2A」是后门)。
 
 参数:
@@ -34,6 +37,7 @@ DEV_MOCK(同项目后端未部署,SKILL.md「情况 1」)与 THIRD_PARTY_MOCK �
   --json              输出 JSON 格式结果
   --strict            严格模式,任何发现都返回非零退出码
   --third-party-mode  启用第三方临时 mock 协议核验
+  --max-overdue-days N  THIRD_PARTY_MOCK 过期容忍天数(默认 14;超过判 Critical 长期挂账)
 
 退出码(遵全仓统一约定):
   0 = 无 Critical(--strict 时无任何发现)且全部文件可读
@@ -320,7 +324,7 @@ DEV_MOCK_MARKER = re.compile(r'DEV_MOCK\s*[:：]')
 #    (`const DEV_MOCK: boolean = ...` / Go `case DEV_MOCK:`),不加护栏会把普通业务代码当成标注块。
 #    ⚠️ 这段(连同上面的正则与 find_dev_mock_files)在**本文件与 cvl 版 scan_mock_data.py
 #    逐字节相同、共 2 份**;前缀护栏正则则连同上两处共 **4 份**。改一处必须同步其余,并重跑
-#    `tests/test_scan_mock_data_parity.py`(本 SKILL)与 cvl 的 `test_scanner_behaviors.py`。
+#    `tests/test_scan_mock_data_parity.py`(本 SKILL,不随包分发)与 cvl 的 `test_scanner_behaviors.py`。
 DEV_MOCK_PREFIX_OK = re.compile(r'^[\s/*#\-<!;%]*$')
 DEV_MOCK_FIELD_LINE = re.compile(
     r'^\s*[#/*\s]*(' + '|'.join(DEV_MOCK_REQUIRED_FIELDS) + r')\s*[:：]\s*(.+?)\s*$')

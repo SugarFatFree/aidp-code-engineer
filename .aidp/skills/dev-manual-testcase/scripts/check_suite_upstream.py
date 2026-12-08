@@ -381,7 +381,7 @@ def main() -> int:
         print(f"❌ 路径不存在: {target}", file=sys.stderr)
         return 2
 
-    md_files = [target] if target.is_file() else sorted(target.rglob("*.md"))
+    md_files = ([target] if target.suffix.lower() == ".md" else []) if target.is_file() else sorted(target.rglob("*.md"))
     # 目录模式排除非套件文档:00_索引 / 01_研发自测方案 / 98_跨系统验证清单 / 99_待澄清问题清单
     #   + aiauto-test 的 测试环境与账号 配置(均不含 `## 套件 SUITE-` 段)。
     # (显式排除与 check_case_stats.py / check_testcase_format.py 口径一致,避免误扫索引/方案/配置文件。

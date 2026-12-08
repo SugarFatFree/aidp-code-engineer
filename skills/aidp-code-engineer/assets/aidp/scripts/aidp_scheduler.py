@@ -1591,6 +1591,32 @@ def _freeze_exhausted_budgets(root):
     return frozen
 
 
+def _headless_permission_gap(root):
+    """每 tick 复查 headless 权限 deny 缺口（安装期已查一次，但用户之后可能改 settings）。
+
+    返回被 permissions.deny **整体**禁用的请求工具列表（确定性证据：deny 优先于 allow、
+    bypass 模式同样生效 → 无头 tick 一调用就被拒、整轮零进展）。空列表 = 无缺口。
+    ⛔ 只报整体 deny（`Bash` / `Bash(*)` 这类）；「未配置 allow」既不可靠、也只 WARN，不在此处反复告警。
+    """
+    try:
+        return _claude_denied_tools(root)
+    except Exception:  # noqa: BLE001 —— 诊断失败不得阻断 tick
+        return []
+
+
+def _permission_alert_due(root):
+    """headless 权限 deny 告警按时间去重；解除后下次缺口立即再响。"""
+    now = time.time()
+
+    def mutate(data):
+        last = data.get("permission_alerted_at")
+        if isinstance(last, (int, float)) and now - last < AUTH_ALERT_EVERY_SECONDS:
+            return False
+        data["permission_alerted_at"] = now
+        return True
+    return _gap_update(root, mutate)
+
+
 def do_tick_check(root, a):
     """一次调度唤醒消费一个退避轮；调用方应先取得链路锁。跳过不写 tick-result。
 
@@ -1600,6 +1626,22 @@ def do_tick_check(root, a):
     from baseline_edit import LockedBaseline
     context_path = None
     extra = {}
+    # ★ headless 权限 deny 缺口（每轮复查，不只安装期）：deny 整体禁用请求工具时，无头 tick 一调用
+    #   就被拒、整轮零进展但 rc=0 —— tick-result 记成「健康」。此处提前拦截：写本地告警台账（停得响）、
+    #   本轮 skip 并说明原因，避免「看似健康、实则每轮空转」到有人读日志才发现。
+    _denied = _headless_permission_gap(root)
+    if _denied:
+        msg = (f"headless 权限缺口：permissions.deny 整体禁用了 {'/'.join(_denied)}——无头 tick 一调用即被拒、"
+               f"整轮零进展（rc=0 不会被记账）。解除 memory/aidp-config.yaml 对应 deny 或在 .claude/settings.json 放行后自动恢复。")
+        due = _permission_alert_due(root)
+        if due:
+            _append_alert(root, {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                 "source": "agent_loop", "kind": "loop-headless-permission",
+                                 "command": a.command, "message": msg})
+            sys.stderr.write(f"[AIDP-ALERT] {msg}\n")
+        _refresh_heartbeat(root, "dev" if a.command == "sprint-autopilot" else "test")
+        return 5, {"action": "tick-check", "command": a.command, "skip": True,
+                   "reason": "headless-permission-denied", "error": msg, "alerted": due}
     if a.command == "sprint-aiauto-test":
         try:
             context_path, _ = test_handoff_context(root, getattr(a, "execution_context", None))

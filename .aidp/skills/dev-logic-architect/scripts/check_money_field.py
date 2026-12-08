@@ -638,7 +638,8 @@ def check_ledger(per_file, single_file=False):
 def iter_targets(target):
     p = Path(target)
     if p.is_file():
-        yield p
+        if p.suffix.lower() == ".md":
+            yield p
         return
     if not p.is_dir():
         return

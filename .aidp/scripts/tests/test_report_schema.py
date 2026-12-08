@@ -165,6 +165,23 @@ if base is not None:
     check(any("result=na 但 note 为空" in e for e in errs),
           "无理由的 na → schema 拒绝")
 
+    # ★ exec testSummary 自洽溯源（静态-only 路径无测试报告可继承、此前无机器门）
+    def _exec_ts(ts):
+        p = {"build": "b", "version": "V1.0.0", "buildNo": 1,
+             "overview": {"statusKind": "done"}, "steps": [], "features": [], "testSummary": ts}
+        return [e for e in er.validate_payload("exec", p) if "testSummary" in e]
+    check(not _exec_ts({"total": 13, "pass": 6, "fail": 4, "block": 2, "skip": 1, "passRate": 0.4615}),
+          "exec 用例形状 testSummary 自洽 → 接受")
+    check(not _exec_ts({"unit": "dimension", "total": 10, "pass": 8, "fail": 1, "unverified": 1,
+                        "not_applicable": 2, "passRate": 0.8, "browserTested": False}),
+          "exec 静态维度口径 testSummary 自洽 → 接受")
+    check(_exec_ts({"unit": "dimension", "total": 10, "pass": 3, "fail": 1, "unverified": 6,
+                    "not_applicable": 0, "passRate": 0.8}),
+          "★ 静态-only 伪造 passRate（比例与 pass/total 不符）→ 拒绝")
+    check(_exec_ts({"unit": "dimension", "total": 20, "pass": 8, "fail": 1, "unverified": 1,
+                    "not_applicable": 0, "passRate": 0.4}),
+          "★ 静态-only 注水分母（total≠各态之和）→ 拒绝")
+
 print()
 if _fails:
     print(f"❌ {len(_fails)} 项失败")

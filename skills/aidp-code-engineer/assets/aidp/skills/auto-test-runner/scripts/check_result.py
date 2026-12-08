@@ -1307,7 +1307,11 @@ def check_one(data, name, result_path=None, artifact_index=None, artifact_owners
 def collect_files(target):
     p = Path(target)
     if p.is_file():
-        return [p]
+        # ⚠️ 单文件也必须是 `.json`(2026-12 下游反馈 D2 的同类面):否则传 `.txt` 会被当结果文件
+        #    读进来、解析失败后判 Critical/rc=1 —— 那是**假红**(把一次路径手滑升级成「结果不合规」),
+        #    与只含 `.txt` 的目录走下面 `collect_all` 的「一个文件都没收到」→ rc=2 也不一致。
+        #    ⛔ 不要宽松到「任意单文件都收」:本脚本吃的是结果 JSON,后缀错了就没有可判的东西。
+        return [p] if p.suffix.lower() == '.json' else []
     if p.is_dir():
         return [f for f in sorted(p.glob('*.json')) if f.name not in NON_RESULT_FILES]
     return []
@@ -1450,7 +1454,11 @@ def main():
     files, empty_targets = collect_all(args.target)
     if not files:
         msg = f'未找到结果 JSON:{" ".join(args.target)}'
-        print(json.dumps({'error': msg}, ensure_ascii=False) if args.json else msg)
+        # ⚠️ 入参错必须**同时**进 stderr(全仓退出码约定②:2=入参/环境错,须向 stderr 说明原因);
+        #    只打 stdout 时,按 `$?` 判的调用方拿不到任何可读理由(2026-12 加后缀闸门时实测)。
+        print(msg, file=sys.stderr)
+        if args.json:
+            print(json.dumps({'error': msg}, ensure_ascii=False))
         return 2
 
     dup_names = {n for n, c in Counter(f.name for f in files).items() if c > 1}

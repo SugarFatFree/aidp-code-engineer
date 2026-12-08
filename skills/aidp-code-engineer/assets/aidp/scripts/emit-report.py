@@ -305,6 +305,33 @@ def validate_payload(kind, payload):
         for i, f in enumerate(payload["features"]):
             if isinstance(f, dict) and f.get("status") not in (None, "done", "doing", "fail", "pend", "skip"):
                 errs.append(f"features[{i}].status=`{f.get('status')}` 应 ∈ done|doing|fail|pend|skip")
+    # ★ exec `testSummary` 自洽溯源（此前只有 `kind=="test"` 有溯源门，浏览器路径的 testSummary
+    #   由 emit-report 从同 build 测试报告继承、可信；但**静态-only 路径无测试报告可继承**，
+    #   执行体手填 testSummary，此前唯一的约束是散文「⛔ 不写全部通过」，无任何机器门）。
+    #   静态口径（`browserTested=false` 或 `unit=="dimension"`）下 testSummary 是**维度**形状：
+    #     total = 适用维度数（pass+fail+unverified，不适用不计）；passRate = pass/total。
+    #   此处校验 `passRate` 与 `pass/total` 自洽、且 `total` 可溯源到各态计数之和 —— 伪造比例
+    #   或注水分母都能被确定性拦下（「填得是不是真」静态验不了，但「数字之间自不自洽」可判）。
+    if kind == "exec" and isinstance(payload.get("testSummary"), dict):
+        _ts = payload["testSummary"]
+        _pass = _ts.get("pass")
+        _total = _ts.get("total")
+        _rate = _ts.get("passRate")
+        if isinstance(_total, int) and not isinstance(_total, bool) and isinstance(_pass, int) and not isinstance(_pass, bool):
+            # 维度/用例形状都成立的加总规则：未核验(unverified 或 pend)、失败、不适用能拿到就纳入对账。
+            _others = [k for k in ("fail", "unverified", "pend", "not_applicable", "na", "block", "skip") if isinstance(_ts.get(k), int)]
+            if _others and _ts.get("unit") == "dimension":
+                _sum = _pass + sum(_ts[k] for k in _others if k not in ("not_applicable", "na"))
+                _na = sum(_ts.get(k, 0) for k in ("not_applicable", "na"))
+                # 维度形状：total = pass+fail+unverified（不适用不计入分母）
+                if _total != _sum:
+                    errs.append(f"testSummary（维度口径）total={_total} ≠ pass+fail+unverified={_sum}"
+                                f"（不适用 {_na} 项不计入分母）—— 静态自测 total 必须是适用维度数之和，不得注水")
+            if isinstance(_rate, (int, float)) and not isinstance(_rate, bool) and _total > 0:
+                _expect = _pass / _total
+                if abs(float(_rate) - _expect) > 0.005:
+                    errs.append(f"testSummary.passRate={_rate} 与 pass/total={_pass}/{_total} 不自洽"
+                                f"（应约 {round(_expect, 4)}）—— ⛔ 统计字段须由维度/用例计数聚合而来，不得手填比例")
     # ★ overview.statusKind / riskLevel 取值域：未知值会被渲染端静默回落，
     #   让失败 build 的章节标题看起来像「整体完成」、风险缺失看起来像「中等风险」。
     if kind == "exec" and isinstance(payload.get("overview"), dict):

@@ -331,9 +331,11 @@ DEV_MOCK_PREFIX_OK = re.compile(r'^[\s/*#\-<!;%]*$')
 #    被判 `missing_fields`/Critical(假阳打在正常业务代码上)。
 #    **本处不需要**:这个识别器**只产出 2A 豁免**,而豁免要求三字段齐全 ——
 #    一行类型标注后面没有 since/owner/REMOVE_WHEN,拿不到豁免,既不假红也不假绿。
-#    ⚠️ **本文件(scan_mock_data.py)在 planner 与 cvl 各有一份逐字节相同的副本**
-#    (2026-12 起 planner 版补了同款识别器);连同上面那两处,同款正则现共 **4 份**。
-#    改任何一份都要同步其余三份,并重跑:planner `tests/test_scan_mock_data_parity.py`(不随包分发)、
+#    ⚠️ **本文件在 planner 与 cvl 各有一份,但两份并非副本**(planner 支持多扫描根、cvl 单根,
+#    整份已分叉:810 行 vs 758 行、`diff` 非空)。**只有 DEV_MOCK 识别器这段代码**(正则 +
+#    前缀护栏 + `find_dev_mock_files` 函数体)是逐字节相同的,⛔ 别照字面把整份文件对齐复制。
+#    连同 `check_third_party_mock_runtime.py` / `scan_third_party_mock_antipatterns.py`,同款正则共 **4 份**。
+#    改这段代码要同步 4 处,并重跑:planner `tests/test_scan_mock_data_parity.py`(不随包分发)、
 #    cvl `tests/test_scanner_behaviors.py`(不随包分发),以及两侧各 5 条验收对照。
 DEV_MOCK_FIELD_LINE = re.compile(
     r'^\s*[#/*\s]*(' + '|'.join(DEV_MOCK_REQUIRED_FIELDS) + r')\s*[:：]\s*(.+?)\s*$')

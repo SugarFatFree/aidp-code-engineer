@@ -21,7 +21,10 @@ SKILL 自身在 deferred 模式下只写占位符、不调用它。
 **全有或全无**:先扫全部文件,任何占位符在映射里找不到 → 一个文件都不写、exit 1(⛔ 不留半替换状态)。
 
 退出码:0 = 已替换(或本来就没有占位符,`replaced: 0`) / 1 = 有占位符找不到映射 / 2 = 入参错
-(路径不存在、映射不是合法 JSON、label 不是 `Sprint-NNN Task N.N`、href 是绝对路径或不是 `<相对路径>.md#task-N-N`)。
+(路径不存在、**传入的单文件不是 `.md`**、**目录内没有可回填的 `.md`**、映射不是合法 JSON、label 不是
+`Sprint-NNN Task N.N`、href 是绝对路径或不是 `<相对路径>.md#task-N-N`)。
+⚠️ 「零个可回填 `.md`」判 2、而「有 `.md` 但没有占位符」判 0(`replaced: 0`)——前者是路径/后缀错,
+后者是合法成功,两者不可混。2026-12 下游第二轮反馈修。
 """
 import argparse
 import json
@@ -73,6 +76,15 @@ def main() -> int:
 
     # ⚠️ 单文件也必须是 .md(2026-12 下游反馈 D2 同类面):否则传 .txt 会被当用例册读入并回填占位符。
     files = ([target] if target.suffix.lower() == ".md" else []) if target.is_file() else sorted(target.rglob("*.md"))
+    # ⚠️ 零个可回填 .md → 入参错(2026-12 下游第二轮反馈):原先 files=[] 时 for 循环空转、
+    #    输出「✅ 已替换 0 个占位符,涉及 0 个文件」+ rc=0 —— 而**同批姊妹脚本**(check_task_granularity /
+    #    check_module_kind / check_sql_identifiers / check_third_party_mock_runtime / check_unit_field /
+    #    read_module_kinds)在 files=[] 后都判 rc=2。同一类「路径打错成 .txt」输入两侧结论相反,
+    #    静默放行那侧正是本批要消除的假绿。⚠️ 注意这与「本来就没有占位符」不同:后者 files 非空、
+    #    仍是 replaced:0 + rc=0(合法成功),⛔ 不要为了本条把那种情况也判错。
+    if not files:
+        print(f"未发现可回填的 .md 文件: {target}", file=sys.stderr)
+        return 2
     root = os.path.abspath(target.parent if target.is_file() else target)
     pending, unmapped, replaced = {}, [], 0
     for f in files:

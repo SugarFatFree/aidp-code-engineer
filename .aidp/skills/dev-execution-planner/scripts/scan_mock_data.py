@@ -322,9 +322,12 @@ DEV_MOCK_MARKER = re.compile(r'DEV_MOCK\s*[:：]')
 # ⚠️ 与 cvl 版 / `check_third_party_mock_runtime.py` / `scan_third_party_mock_antipatterns.py`
 #    同款前缀护栏:token 之前只能有空白与注释符号。`DEV_MOCK` 是个极自然的常量名
 #    (`const DEV_MOCK: boolean = ...` / Go `case DEV_MOCK:`),不加护栏会把普通业务代码当成标注块。
-#    ⚠️ 这段(连同上面的正则与 find_dev_mock_files)在**本文件与 cvl 版 scan_mock_data.py
-#    逐字节相同、共 2 份**;前缀护栏正则则连同上两处共 **4 份**。改一处必须同步其余,并重跑
-#    `tests/test_scan_mock_data_parity.py`(本 SKILL,不随包分发)与 cvl 的 `test_scanner_behaviors.py`。
+#    ⚠️ 这段**代码**(正则 + 前缀护栏 + find_dev_mock_files 函数体)与 cvl 版逐字节相同,
+#    但**整份文件不是副本**:planner 版支持多扫描根(`nargs='*'`)、cvl 版单根,其余分支已有分叉
+#    (实测 810 行 vs 758 行,`diff` 非空)。⛔ 别照字面把整份文件对齐复制。
+#    前缀护栏正则则连同 `check_third_party_mock_runtime.py` / `scan_third_party_mock_antipatterns.py`
+#    共 **4 份**。改这段代码必须同步 4 处,并重跑
+#    `tests/test_scan_mock_data_parity.py`(不随包分发)与 cvl 的 `test_scanner_behaviors.py`。
 DEV_MOCK_PREFIX_OK = re.compile(r'^[\s/*#\-<!;%]*$')
 DEV_MOCK_FIELD_LINE = re.compile(
     r'^\s*[#/*\s]*(' + '|'.join(DEV_MOCK_REQUIRED_FIELDS) + r')\s*[:：]\s*(.+?)\s*$')

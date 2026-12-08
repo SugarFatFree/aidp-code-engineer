@@ -61,7 +61,8 @@ options=被调度命令原始参数），由 agent_loop 以 `AUTHORIZATION_SOURC
   2 = 用法错 / 平台不支持 / 装配命令执行失败
   3 = watchdog 检出故障链路 / tick-result 连续失败达阈（本地告警可见）
   4 = tick-check 本轮跳过（退避 / 待测版本无可信委派；未执行，不记成功或失败）
-  5 = tick-check 无授权来源（已写 loop-no-authorization 告警，本轮不执行）
+  5 = tick-check 本轮不执行且已写告警：无授权来源（loop-no-authorization）
+      或 headless 权限 deny 缺口（loop-headless-permission）
 """
 import sys as _aidp_sys
 from pathlib import Path as _AidpPath
@@ -474,6 +475,25 @@ def resolve_intervals(root, a):
 CLAUDE_REQUIRED_ALLOW = ("Bash", "Agent", "Skill")
 
 
+def _effective_agent(root, agent=None):
+    """计算本轮实际生效的 Agent（`AIDP_AGENT` 环境变量 > 传入 agent > scheduler.agent > detect > claude）。
+    判不出时返回 ""（不做按 Agent 的检查）。install_preflight 与 tick-check 共用同一判据。"""
+    raw = os.environ.get("AIDP_AGENT") or agent
+    if not raw:
+        try:
+            raw = (scheduler_config(root) or {}).get("agent") or "auto"
+        except Exception:  # noqa: BLE001
+            raw = "auto"
+    eff = str(raw).split(",", 1)[0]
+    if eff == "auto":
+        try:
+            import agent_env
+            eff = (agent_env.detect_agents(root) or ["claude"])[0]
+        except Exception:  # noqa: BLE001 —— 判不出就不做按 Agent 的检查
+            eff = ""
+    return eff
+
+
 def _claude_permission_rules(root):
     """用户级 + 项目级 settings 里的 (allow, deny) 规则；读不到的文件当空。"""
     allow, deny = [], []
@@ -552,13 +572,7 @@ def install_preflight(root, agent, plat):
             warns.append("未找到 timeout / gtimeout：agent_loop 将用 python3 回退实现 tick 硬超时"
                          "（macOS 可 `brew install coreutils` 获得 gtimeout）")
     cfg = scheduler_config(root)
-    eff = (os.environ.get("AIDP_AGENT") or agent).split(",", 1)[0]
-    if eff == "auto":
-        try:
-            import agent_env
-            eff = (agent_env.detect_agents(root) or ["claude"])[0]
-        except Exception:  # noqa: BLE001 —— 判不出就不做按 Agent 的检查
-            eff = ""
+    eff = _effective_agent(root, agent)
     if eff == "dsh" and not (os.environ.get("AIDP_AGENT_EXEC") or (cfg.get("exec") or {}).get("dsh")
                              or _env_file_has("AIDP_AGENT_EXEC")):
         errors.append("Agent=dsh 没有内置的非交互执行命令：请先在 memory/aidp-config.yaml 的 "
@@ -1597,15 +1611,23 @@ def _headless_permission_gap(root):
     返回被 permissions.deny **整体**禁用的请求工具列表（确定性证据：deny 优先于 allow、
     bypass 模式同样生效 → 无头 tick 一调用就被拒、整轮零进展）。空列表 = 无缺口。
     ⛔ 只报整体 deny（`Bash` / `Bash(*)` 这类）；「未配置 allow」既不可靠、也只 WARN，不在此处反复告警。
+    ★ **仅当实际生效 Agent 是 claude 时检查**（与 install_preflight 的 `eff=="claude"` 门一致）：
+      项目用 codex/dsh 时 `.claude/settings.json` 里残留的 deny 与此链路无关，误拦会让非 Claude 链路持续停摆。
     """
     try:
+        if _effective_agent(root) != "claude":
+            return []
         return _claude_denied_tools(root)
     except Exception:  # noqa: BLE001 —— 诊断失败不得阻断 tick
         return []
 
 
 def _permission_alert_due(root):
-    """headless 权限 deny 告警按时间去重；解除后下次缺口立即再响。"""
+    """headless 权限 deny 告警按时间去重：每 AUTH_ALERT_EVERY_SECONDS 秒最多一条（不刷屏）。
+
+    ⚠️ 不是「解除后下一次缺口立即再响」——`permission_alerted_at` 无清除路径，缺口持续期间
+    始终按 6h 间隔提醒（足以让运维看到、又不刷屏）；缺口消失后该值留作上次提醒时刻，无需清理。
+    """
     now = time.time()
 
     def mutate(data):

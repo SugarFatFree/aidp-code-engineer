@@ -172,6 +172,10 @@ if base is not None:
         return [e for e in er.validate_payload("exec", p) if "testSummary" in e]
     check(not _exec_ts({"total": 13, "pass": 6, "fail": 4, "block": 2, "skip": 1, "passRate": 0.4615}),
           "exec 用例形状 testSummary 自洽 → 接受")
+    check(not _exec_ts({"total": 20, "pass": 15, "fail": 3, "na": 2, "passRate": 0.8333}),
+          "★ 浏览器形状 na>0：passRate 分母 = total−na（15/18）→ 接受（不能用 total 误判不自洽）")
+    check(_exec_ts({"total": 20, "pass": 15, "fail": 3, "na": 2, "passRate": 0.75}),
+          "★ 浏览器形状 na>0：passRate 错用 total 分母（15/20）→ 拒绝")
     check(not _exec_ts({"unit": "dimension", "total": 10, "pass": 8, "fail": 1, "unverified": 1,
                         "not_applicable": 2, "passRate": 0.8, "browserTested": False}),
           "exec 静态维度口径 testSummary 自洽 → 接受")

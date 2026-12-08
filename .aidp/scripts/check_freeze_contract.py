@@ -144,13 +144,13 @@ def _parse_enum(root):
     """
     p = os.path.join(root, runtime_relpath("", __file__), ENUM_FILE)
     if not os.path.isfile(p):
-        return set(), False, {}
+        return set(), False, {}, []
     lines = _AidpPath(p).read_text(encoding="utf-8").splitlines()
     try:
         start = next(i for i, ln in enumerate(lines) if ENUM_MARK in ln)
     except StopIteration:
-        return set(), False, {}
-    vals, classes = set(), {}
+        return set(), False, {}, []
+    vals, classes, malformed = set(), {}, []
     for ln in lines[start:]:
         if ln.startswith("## ") and ENUM_MARK not in ln:
             break
@@ -158,7 +158,14 @@ def _parse_enum(root):
         if m:
             vals.add(m.group(1))
             classes[m.group(1)] = m.group(2).strip()
-    return vals, bool(vals), classes
+            continue
+        # ★ 盲点守护：表格区里一行「| `reason` | ...」若退化成单列或缺第 2 列（如 `| \`x\` |`），
+        #   两列正则不匹配 → 该 reason 从 vals/classes 同时消失、既不触发「类别非法」也不触发
+        #   「无解冻路径」，静默少一行。这里把「以反引号 reason 打头、却没解析出类别」的行收进
+        #   malformed，由 run() 报 ERROR（原单列正则有此能力，改两列后不能回退掉）。
+        if re.match(r"^\|\s*`([a-z][a-z0-9-]{3,})`\s*(\||$)", ln):
+            malformed.append(ln.strip())
+    return vals, bool(vals), classes, malformed
 
 
 # ★ #4 判据的**待修清单**（棘轮；**不是豁免**）：登记在此的冻结站点当前只写了字段、没发卡，
@@ -242,7 +249,7 @@ def _python_failure_writers(root, enum, writers, findings):
 
 
 def run(root="."):
-    enum, enum_ok, classes = _parse_enum(root)
+    enum, enum_ok, classes, malformed = _parse_enum(root)
     findings = []
     _card4_seen = {}   # 每文件已命中的 #4 待修条数（棘轮额度）
     if not enum_ok:
@@ -262,6 +269,14 @@ def run(root="."):
                              "detail": f"freeze_reason `{_r}` 的「解冻类别」列非法或缺失"
                                        f"（实际={_c!r}，合法={list(FREEZE_CLASSES)}）——"
                                        "autopilot_unfreeze 按此列路由解冻，非法值会让该 reason 永不解冻"})
+    # ★ 盲点守护：表格区里有「以反引号 reason 打头、却没解析出类别」的行（如退化成单列
+    #   `| \`account-missing\` |`）→ 该 reason 会从枚举中静默消失，写站点再引用它时才报「不在枚举内」，
+    #   但表本身漂移无直接告警。此处逐行点出，防止「两列改单列」这类静默少一行。
+    for _line in malformed:
+        findings.append({"level": "ERROR", "file": ENUM_FILE, "line": 0,
+                         "detail": f"冻结枚举表有一行无法解析出「解冻类别」（疑似缺列/格式错乱）：`{_line[:80]}`"
+                                   "—— 每个 freeze_reason 行必须是 `| `reason` | 类别 | 信号 |` 三列，"
+                                   "缺列会让该 reason 从枚举中静默消失"})
     if not _has_env:
         findings.append({"level": "ERROR", "file": ENUM_FILE, "line": 0,
                          "detail": "freeze_reason 表中没有任何一行的「解冻类别」= 环境类 —— "

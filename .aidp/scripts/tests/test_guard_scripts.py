@@ -1917,6 +1917,23 @@ def test_freeze_contract():
                   for finding in mutated["findings"]))
     shutil.rmtree(tmp, ignore_errors=True)
 
+    # 变异：把「解冻类别」列里的「环境类」改成非法值 → autopilot_unfreeze 会解析出空集、
+    # 环境类冻结整类静默失效；本门必须报 ERROR（审计要求把这条阳性对照落进回归）。
+    tmp2 = Path(tempfile.mkdtemp())
+    shutil.copytree(repo / ".aidp", tmp2 / ".aidp",
+                    ignore=shutil.ignore_patterns("skills", "__pycache__"))
+    rat = tmp2 / ".aidp" / "flows/sprint-aiauto-test/rationale.md"
+    rat.write_text(rat.read_text(encoding="utf-8").replace(" | 环境类 |", " | 环境性 |"), encoding="utf-8")
+    out3 = subprocess.run([sys.executable, str(repo / ".aidp/scripts/check_freeze_contract.py"),
+                           "--root", str(tmp2), "--json"], capture_output=True, text=True)
+    mut2 = json.loads(out3.stdout)
+    check("★ 变异：「环境类」列改名 → 报类别非法 + 至少一行环境类的 ERROR（防环境类冻结整类静默失效）",
+          out3.returncode == 1 and not mut2["passed"]
+          and any(f.get("level") == "ERROR" and "解冻类别" in f.get("detail", "") for f in mut2["findings"])
+          and any(f.get("level") == "ERROR" and "没有任何一行的「解冻类别」" in f.get("detail", "")
+                  for f in mut2["findings"]))
+    shutil.rmtree(tmp2, ignore_errors=True)
+
 
 def test_skill_gate_list():
     """[52] SKILL 阻断名单棘轮：上游声明「不另立名单」后，命令端不得再抄编号。

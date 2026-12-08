@@ -327,11 +327,24 @@ def validate_payload(kind, payload):
                 if _total != _sum:
                     errs.append(f"testSummary（维度口径）total={_total} ≠ pass+fail+unverified={_sum}"
                                 f"（不适用 {_na} 项不计入分母）—— 静态自测 total 必须是适用维度数之和，不得注水")
-            if isinstance(_rate, (int, float)) and not isinstance(_rate, bool) and _total > 0:
-                _expect = _pass / _total
-                if abs(float(_rate) - _expect) > 0.005:
-                    errs.append(f"testSummary.passRate={_rate} 与 pass/total={_pass}/{_total} 不自洽"
-                                f"（应约 {round(_expect, 4)}）—— ⛔ 统计字段须由维度/用例计数聚合而来，不得手填比例")
+            # ★ passRate 分母按形状分流（⛔ 不能统一用 total）：
+            #   · **维度形状**（unit=="dimension"，静态-only）：total 已是「适用维度数」（不适用不计数），
+            #     分母 = total。
+            #   · **用例形状**（浏览器路径，phase-3-5.md:105 规定）：total 含 na，分母 = **total − na**
+            #     （与 gen_report.py / #3 通知口径一致）。若这里用 total 会凭空判 na>0 的真实报告不自洽
+            #     → R-4 收尾被拒写（2026-12 复审发现的回归，na>0 场景必触发）。
+            if isinstance(_rate, (int, float)) and not isinstance(_rate, bool):
+                if _ts.get("unit") == "dimension":
+                    _denom = _total
+                else:
+                    _denom = _total - int(_ts.get("na") or 0)
+                if _denom > 0:
+                    _expect = _pass / _denom
+                    if abs(float(_rate) - _expect) > 0.005:
+                        _denom_desc = f"pass/{_denom}" + ("（total, 维度口径）" if _ts.get("unit") == "dimension"
+                                                         else f"（total−na = {_total}−{int(_ts.get('na') or 0)}）")
+                        errs.append(f"testSummary.passRate={_rate} 与 {_denom_desc}={_pass}/{_denom} 不自洽"
+                                    f"（应约 {round(_expect, 4)}）—— ⛔ 统计字段须由维度/用例计数聚合而来，不得手填比例")
     # ★ overview.statusKind / riskLevel 取值域：未知值会被渲染端静默回落，
     #   让失败 build 的章节标题看起来像「整体完成」、风险缺失看起来像「中等风险」。
     if kind == "exec" and isinstance(payload.get("overview"), dict):

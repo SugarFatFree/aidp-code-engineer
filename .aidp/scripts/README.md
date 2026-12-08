@@ -706,7 +706,7 @@ autopilot 现有熔断（`dev_fail_streak` / `probe_fail_streak` / `test_loop_mi
 单测也挡不住：没人会为一行分支专门造一个下游夹具。而 AST 层判「名字能不能解析」是确定性的、零歧义，一次扫全仓。
 
 扫描面：下发的确定性脚本 + **脚手架引擎自身**（`skills/aidp-code-engineer/scripts`）+ 本仓库自有的下发 SKILL 脚本。
-⚠️ 第三项与上游不同：上游那些 SKILL 是 vendored 只读、不该由本门判，而本仓库**全部 SKILL 自有**（约定 16）可直接改 —— ⛔ 别照抄上游的排除清单。
+⚠️ 第三项与上游不同：上游那些 SKILL 是 vendored 只读、不该由本门判，而本仓库下发的**全部 SKILL 脚本都在扫描面内**（不论其来源是 `bugfix` 自有还是 6 个上游同步——扫描面覆盖全部，与「可改范围」无关，可改范围见约定 16）—— ⛔ 别照抄上游的排除清单。
 ⛔ **不替代类型检查**：只看名字能不能解析，不看类型、不看参数个数。识别 `if "X" in globals()` / `in dir()` 这类**显式守卫**里的名字并放行。
 
 **采集量自证**：`--json` 恒输出 `collected`（`files_scanned` / `files_failed` / `names_checked`）；**扫到 0 个文件或有文件解析失败 ⇒ 退出码非 0**，⛔ 不打印「通过」——

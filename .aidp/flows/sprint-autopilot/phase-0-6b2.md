@@ -61,7 +61,7 @@ fi
 > ); do
 >   # --apply：到期即删冻结字段 + 以 @<V> 结尾的顶层 aiauto_blocked_reason，并累加复探次数
 >   python3 {{AIDP_HOME}}/scripts/autopilot_unfreeze.py --env-reprobe "$_v" --apply --json 2>/dev/null \
->     | python3 -c "import json,sys;d=json.load(sys.stdin);print('🔓 %s 环境类冻结（%s）第 %s 次复探放行' % ('$_v', d.get('reason'), d.get('attempts')) if d.get('applied') else ('⏸️ $_v 环境类复探已用尽，转人工' if d.get('exhausted') else ''))" 2>/dev/null || true
+>     | python3 -c "import json,sys;d=json.load(sys.stdin);print(('⛔ $_v 环境类冻结枚举不可解析（%s）：%s —— 自动复探整类失效，须修 rationale 冻结分类表' % (d.get('error'), d.get('note') or '')) if d.get('error') else ('🔓 %s 环境类冻结（%s）第 %s 次复探放行' % ('$_v', d.get('reason'), d.get('attempts')) if d.get('applied') else ('⏸️ $_v 环境类复探已用尽，转人工' if d.get('exhausted') else '')))" 2>/dev/null || true
 > done
 > ```
 >

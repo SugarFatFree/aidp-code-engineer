@@ -723,10 +723,16 @@ def main():
         print(json.dumps(r, ensure_ascii=False) if args.json else
               ("🔓 %s 环境类复探放行（第 %s 次）" % (args.env_reprobe, r.get("attempts"))
                if r.get("applied") else "🔒 %s：%s" % (args.env_reprobe, r.get("note") or "到期可放行（未 --apply）")))
-        # 「到期未放行」是正常态（rc=0）；只有**该放行却写盘失败**才是错。
+        # 「到期未放行」是正常态（rc=0）；只有**该放行却写盘失败**或**冻结枚举表不可解析**才是错。
+        # ★ 后者（error="freeze-enum-unreadable"）必须非零 + stderr：表漂移会让环境类复探整类失效，
+        #   若这里静默 rc=0，7×24 运行期没人看得到，环境类冻结会永久停住（2026-12 复审发现）。
         if r.get("errors"):
             sys.stderr.write("❌ 环境类复探写盘失败：%s\n" % r["errors"])
             return 1
+        if r.get("error"):
+            sys.stderr.write("❌ 环境类冻结枚举不可解析（%s）：%s\n"
+                             % (r.get("error"), r.get("note") or ""))
+            return 2
         return 0
     if args.clear:
         if not args.clear_reason:

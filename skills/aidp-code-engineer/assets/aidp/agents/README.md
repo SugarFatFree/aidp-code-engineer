@@ -31,7 +31,7 @@
 | `reviewer.md` | 代码审查 | `/sprint-close` Step 2.5 |
 | `aidp-compliance.md` | 范式合规 | 脚手架 init / migrate / upgrade 末尾 |
 | `version-auditor.md` | 版本规划产物审计 | `/version` Step 2.4.7、autopilot Phase 3.3 build 终审 |
-| `qr-handoff-auditor.md` | SKILL 移交维度统一审计（每个写了移交清单的 SKILL 一个实例）| `/version` Step 2.4.7（与 version-auditor 同轮并行） |
+| `qr-handoff-auditor.md` | SKILL 移交维度统一审计（**可合并多份小清单到一个实例**，生成者不得兼任自审；详见 `flows/version/planning-7b.md`）| `/version` Step 2.4.7（与 version-auditor 同轮并行） |
 
 ## 会话启动清单（各角色文件统一口径）
 
@@ -41,7 +41,7 @@
 
 每份角色文件里的「管辖的文件（写权限白名单）」是**该角色唯一允许写的范围**。
 跨角色写别人的白名单文件 = 违规（典型：Architect 去写 `NN_原型内容基线.md`——那归 UI）。
-分工表的权威在 `docs/init/04_agents详细规范.md` §4.2，本目录各文件与它保持一致。
+写权限白名单的**权威 = 各角色文件自身的「管辖的文件（写权限白名单）」章节**；`docs/init/04_agents详细规范.md` §4.2 只是分工概述、与角色文件冲突时以角色文件为准（单向：角色文件 → 04，不反向）。
 
 ## 维护边界（约定 16）
 

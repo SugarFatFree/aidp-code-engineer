@@ -47,6 +47,21 @@ if [ -n "${TARGET_VERSION:-}" ] && [ "$TARGET_VERSION" != "${PRE_RELEASE_VERSION
 fi
 python3 {{AIDP_HOME}}/scripts/entry_context.py route --root . --entry sprint-autopilot \
   --execution-context "$EXECUTION_CONTEXT" --phase route --json || exit $?
+# ★ 预算耗尽冻结门（所有路径：调度 / `/loop` / `--once --unattended` 一律生效，幂等）：
+#   预算冻结的唯一实现是调度器 tick-check（仅 agent_loop.sh 调用）；`/loop` 交互式路径不经 tick-check，
+#   若不加此门，遇 BUDGET_EXCEEDED 各围栏 `|| exit $?` 会**静默退出**、无 #4、无本地告警，与「停了必须停得响」矛盾。
+#   这里无条件读一次真值：真实耗尽即按 reason=budget-exhausted 冻结上报；调度路径已冻结时不重复（fail_handle 幂等返回 3）。
+_S=0; _BUDGET_EXH=$(python3 {{AIDP_HOME}}/scripts/execution_policy.py budget-exhaustion \
+  --root . --execution-context "$EXECUTION_CONTEXT" --json) || _S=$?
+[ "$_S" = 0 ] || exit "$_S"
+if [ "$(printf '%s' "$_BUDGET_EXH" | python3 {{AIDP_HOME}}/scripts/aidp_json.py get state --default '')" = "exhausted" ]; then
+  python3 {{AIDP_HOME}}/scripts/autopilot_fail_handle.py --version "$CONTEXT_VERSION" \
+    --phase budget-check --command autopilot --reason budget-exhausted --freeze-now \
+    --why "累计执行预算已达硬限（elapsed_seconds / retries 等）" \
+    --section "累计执行预算已耗尽（elapsed_seconds / retries 等达到硬限），本版已冻结。续额需用户真实来源：aidp_scheduler.py install --auto-renew-budget N，或 autopilot_unfreeze.py --renew-budget；AI/调度不得自行重置。" || true
+  # rc=3 已冻结 / 其它（记录失败不盖住冻结）：本 tick 到此为止，不得继续开发/部署/测试。
+  exit 0
+fi
 ```
 
 先消费`report_handoff`：为true时只沿原根执行 `flows/sprint-autopilot/phase-3-4.md` 的步骤1/2/3（R-1铸号/复用及必要报告骨架），然后执行 `flows/sprint-aiauto-test/phase-0-6b.md` 的handoff-rebind-callback并调用其新返回命令；结束此受限子调用。锁准入仍遵守原Phase0，不绕过其它tick。本轮report-handoff固定test-only，既有根即使曾有交付权限也不得执行；此分支不进入下文规划/开发/提交/推送/部署/独立审计、不执行R-2、phase-3-4b或3.1.5阶段出口，不改autopilot全局/版本根指针，不追加grant；缺部署依据只返回未完成，不借机部署。

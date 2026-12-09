@@ -61,9 +61,13 @@
    INTENT_IS_INCREMENTAL=0   # ← 执行体据需求意图语义判定「已交付功能的增量修复或优化」时就地改 1
    [ "$ENTRY_MODE" = "full" ] && [ -n "$USER_INTENT" ] && [ "$INTENT_IS_INCREMENTAL" = "1" ] && ENTRY_MODE="incremental"   # 暂定，待 3.1.0 硬判据②裁定
    # ★ 显式 flag 与交互选择均经过此门：非零立即结束本 tick，不产骨架、不部署、不委派。
-   # rc3 = 无已有部署，等待全流程或另行授权的部署完成后重试；rc2 = 状态故障，修复后重试。
+   #   rc3 = 无已有部署、rc2 = 状态故障；非零时先发 #4（写 alerts.jsonl）再 `|| exit "$?"` 短路——
+   #   即「非零即退出、不写未被消费的入口模式」+「停得响」（G-AUTOPILOT-6，理据见 rationale.md）。
    if [ "$ENTRY_MODE" = test-only ]; then
-     python3 {{AIDP_HOME}}/scripts/test_only_deploy_gate.py --version "${TARGET_VERSION:?}" || exit "$?"
+     python3 {{AIDP_HOME}}/scripts/test_only_deploy_gate.py --version "${TARGET_VERSION:?}" \
+       || { python3 {{AIDP_HOME}}/scripts/notify.py --node "#4" --auto --header-color orange \
+              --title "test-only 无可复用部署，本 tick 阻塞" --version "${TARGET_VERSION:?}" \
+              --section "test-only 需复用部署，但 ${TARGET_VERSION} 的 last_deployed_at 为空。恢复：去掉 --skip-dev 部署一次 / 另行授权部署。" || true; exit $?; }
    fi
    echo "🚪 入口模式：$ENTRY_MODE（incremental 为暂定，最终由 3.1.0 PLANNING_DONE 裁定）"
    # ★ 立即落盘（勿删）：baseline 真源 autopilot_entry_mode 由 3.1.0 写，而 test-only 恰恰整段跳过 3.1

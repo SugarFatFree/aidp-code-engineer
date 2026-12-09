@@ -74,6 +74,8 @@ skills/*/assets/config.json
 # memory/.sprint-autopilot-baseline.json 刻意入库、团队共享（项目级版本状态机，不含个人信息）
 # 测试账号文件（敏感：明文账号密码；命令端会自动追加此条 + chmod 600）
 memory/.sprint-autopilot-credentials.json
+# baseline 原子写临时文件（baseline_edit.py 先写 .json.tmp 再 os.replace；中断会留残留，不入库）
+memory/.sprint-autopilot-baseline.json.tmp
 # 旧版里程碑台账残留；现位置 memory/.aidp/ceremony-ledger.json
 memory/.autopilot-ceremony-ledger.json
 # 本地运行态目录（锁文件、提交前门禁台账等）
@@ -97,9 +99,6 @@ memory/.entry-guard-off
 memory/.test-guard-off
 # AI 报告临时输入草稿（emit-report.py 的 --data；生成 HTML 后自动删除）
 docs/reports/*/*/.build-input-*.json
-memory/.exec-report-*.json
-memory/.aiauto-test-result-*.json
-memory/.test-report-*.json
 # 代码事实索引：100% 由 code_inventory.py 从 code/ 派生，可随时重建
 memory/_facts/code-inventory.json
 

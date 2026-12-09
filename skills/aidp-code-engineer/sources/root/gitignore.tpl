@@ -95,6 +95,8 @@ build/
 #   只存可共享的项目级版本状态机（versions.{V}，不按用户分桶、不含任何 git 用户名）+ 项目级运行时记录 project_state，故不在此忽略。
 # 测试账号文件（敏感 — username + password 明文；命令端会自动追加此条 + chmod 600）
 memory/.sprint-autopilot-credentials.json
+# baseline 原子写临时文件（baseline_edit.py 先写 .json.tmp 再 os.replace；中断会留残留，不入库）
+memory/.sprint-autopilot-baseline.json.tmp
 # 旧版里程碑台账残留；现位置 memory/.aidp/ceremony-ledger.json 由运行态目录统一忽略
 memory/.autopilot-ceremony-ledger.json
 # 本地运行态目录（锁文件、提交前门禁台账等）
@@ -123,9 +125,6 @@ memory/.entry-guard-off
 memory/.test-guard-off
 # === AI 报告临时输入草稿（emit-report.py 的 --data；写在对应报告目录、生成 HTML 后自动删除，不入库）===
 docs/reports/*/*/.build-input-*.json
-memory/.exec-report-*.json
-memory/.aiauto-test-result-*.json
-memory/.test-report-*.json
 # === chrome-devtools-mcp 远程连接配置 ===
 # 远程 Chrome 地址写项目根 .mcp.json 的 server 条目 chrome-{git_user}，入库提交、团队共享
 # （按 git 用户名分键，每人各持一条不冲突）——故 .mcp.json 不忽略。写入/校验由

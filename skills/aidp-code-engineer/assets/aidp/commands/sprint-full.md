@@ -1,6 +1,6 @@
 # /sprint-full — Sprint 一键执行（含自动累进）
 
-开发子任务的 `/sprint-test` 始终仅当前task/单Sprint，静态/审查/CVL若执行也同范围及必要依赖；不得随带浏览器/全版本。父内部skip-test只移交测试，不取消默认相关单测。日常只终端与机器证据，formal保原规格归档。
+> 测试范围边界与 `/sprint-batch` 一致（单一信源 = `commands/sprint-batch.md` 首段）：开发子任务的 `/sprint-test` 始终仅当前 task/单 Sprint，不随带浏览器/全版本；父内部 skip-test 只移交测试、不取消默认相关单测；日常只终端与机器证据，formal 保原规格归档。
 
 
 ## 执行身份与授权前置路由（先于本文其余动作）

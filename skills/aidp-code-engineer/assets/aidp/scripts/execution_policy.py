@@ -1433,7 +1433,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     # 注意：子命令统一用循环注册（check_cli_invocation 只在没有字面量 add_parser 时才跳过子命令名核对）
-    for name in ("budget-report", "slots", "acquire-dispatch", "acquire-slot", "release-slot", "cancel-queued"):
+    for name in ("budget-report", "budget-exhaustion", "budget-usage", "slots", "acquire-dispatch", "acquire-slot", "release-slot", "cancel-queued"):
         item = sub.add_parser(name)
         item.add_argument("--root", default=".")
         item.add_argument("--execution-context", required=True)
@@ -1475,6 +1475,13 @@ def main(argv=None):
         ctx = _context(args.root, args.execution_context)
         if args.command == "budget-report":
             result = budget_report(_context(args.root, ctx))
+        elif args.command == "budget-exhaustion":
+            # 只读：根预算耗尽处置状态（exhausted / renewed / none）；供命令端无条件冻结门判据，
+            # 不依赖调度器 tick-check 路径（/loop 交互式同样能判）。见 budget_exhaustion()。
+            _state, _items = budget_exhaustion(args.root, ctx)
+            result = {"state": _state, "items": _items}
+        elif args.command == "budget-usage":
+            result = budget_usage(args.root, ctx) or {"status": "UNAVAILABLE"}
         elif args.command == "slots":
             result = slot_status(args.root, ctx)
         elif args.command == 'acquire-dispatch':

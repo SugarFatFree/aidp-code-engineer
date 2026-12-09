@@ -10,7 +10,7 @@
 
 ---
 
-#### 3.1.5 铸造 Build 号 + 写本 build 执行数据（计划态）
+### 3.1.5 铸造 Build 号 + 写本 build 执行数据（计划态）
 
 > 规划完成、拿到 Sprint 清单后，铸造本轮 build 号并立即写本 build 执行数据的计划态（plan.html 据此展示计划怎么跑），供后续 3.2 开发 + aiauto-test 测试报告归属。**不打 git 分支 / tag**。
 >

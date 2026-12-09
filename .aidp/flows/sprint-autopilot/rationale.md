@@ -1009,3 +1009,5 @@ Phase 3.2 的单 Sprint 分支由子 Agent Read 分片执行，**它没见过 Ph
 ## test_strategy 检索面（phase-0-8 0.5 落盘）
 
 对整个 `prd_root` 递归 grep + `head -1` 会按文件系统序取到**别的版本**的值（多版本共存是常态），而写入的又是 baseline **顶层**键：「上一版写 static-only、本版要 chrome-mcp」会让 0.7 钢门的 chrome 必需项恒假、0.5.5 的 chrome 预检整段按 static-only 跳过，直到测试链路才发现驱动没装。故检索面限定到本轮目标版本目录。
+
+- **test-only 门非零必须「停得响」（G-AUTOPILOT-6）**——`--skip-dev` 的 `test_only_deploy_gate.py` 在无已有部署时非零退出（rc3 阻塞 / rc2 故障）。只 `|| exit "$?"` 会静默退出：`/loop` 下没有 tick-check 的告警兜底，`alerts.jsonl` 无记录、无 #4，运维看不到「为什么这版一直不推进」。故非零时先 `notify.py --node "#4"`（无论送达都写 alerts.jsonl）再短路退出——仍是「非零即退出、不写未被消费的入口模式」（不改 test-only 语义），只是从静默变可查、可恢复。⛔ 不冻结版本：无部署属「缺前置」，与配置类/环境类解冻判据都不符，冻了只会把版本钉死、无人能解。

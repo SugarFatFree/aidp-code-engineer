@@ -97,9 +97,9 @@
 
 **失败处置**：任一步失败 → **不阻塞发布**，跳过 D 部分 + WARN + `release_debt.py add --step 3.3.7.9`，发布报告注明"双轨部署基线欠账，`--rebuild-baseline` 补跑"。
 
-### Step 3.3.8：生成版本测试报告
+### Step 3.3.8：生成版本测试报告（正文见 `release-4b.md`）
 
-**执行前必须 Read `{{AIDP_HOME}}/flows/version/release-4b.md` 并执行其中 Step 3.3.8.1–3.3.8.4**。沿用最新验收 build 选择，保留实测 / 单测联合证据；跳过本小节仍继续 3.3.9。
+> 📄 **唯一正文 = `{{AIDP_HOME}}/flows/version/release-4b.md` 的 `Step 3.3.8`（含 3.3.8.1–3.3.8.4）**。此处不重复定义该 Step，执行前 Read 该片、按其正文落地（沿用最新验收 build 选择，保留实测 / 单测联合证据）；跳过本小节仍继续 3.3.9。骨架表亦只指向 `release-4b.md`，本标题仅为在 3.3.7.x→3.3.9 顺序中留出定位锚。
 
 ### Step 3.3.9：★ 整理 docs/references（发布前对外需求归档 + 已满足标注）
 

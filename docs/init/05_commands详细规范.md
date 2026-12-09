@@ -75,9 +75,9 @@
 | **Sprint 执行** | `/sprint-batch [范围]` | 批量执行多个 Sprint | `superpowers:verification-before-completion`（⛔ 不用 `executing-plans`：它会停下征询，与「零询问连跑」冲突）| [`{{AIDP_HOME}}/commands/sprint-batch.md`](../../{{AIDP_HOME}}/commands/sprint-batch.md) |
 | | `/sprint-full {NNN}\|"<描述>"` | 单 Sprint 一键（支持按计划或自动累进） | 串联下方 5 个 | [`{{AIDP_HOME}}/commands/sprint-full.md`](../../{{AIDP_HOME}}/commands/sprint-full.md) |
 | | `/sprint-start {NNN}` | 启动单个 Sprint | - | [`{{AIDP_HOME}}/commands/sprint-start.md`](../../{{AIDP_HOME}}/commands/sprint-start.md) |
-| | `/sprint-dev [scope\|"描述"]` | 开发阶段（独立默认 light；formal 支持累进） | 默认实现+静态+相关单测；review/CVL按父授权且同范围 | [`{{AIDP_HOME}}/commands/sprint-dev.md`](../../{{AIDP_HOME}}/commands/sprint-dev.md) |
+| | `/sprint-dev [scope\|"描述"]` | 开发阶段（独立调用恒 light；仅在 formal 父编排下累进） | 默认实现+静态+相关单测；review/CVL按父授权且同范围 | [`{{AIDP_HOME}}/commands/sprint-dev.md`](../../{{AIDP_HOME}}/commands/sprint-dev.md) |
 | | `/sprint-test` | 显式组合static+related-test+review+full-cvl；自然路由/嵌套只继承 | `code-verification-loop`（+ 外部可选 `api-tester`） | [`{{AIDP_HOME}}/commands/sprint-test.md`](../../{{AIDP_HOME}}/commands/sprint-test.md) |
-| | `/sprint-bugfix [sprint-NNN\|bugfix-*.md\|"描述"]` | 问题修复（★ 支持独立使用 + 自动累进；可按 Sprint / 指定文件名 / 描述累进三种入参） | `bugfix` + `superpowers:systematic-debugging` | [`{{AIDP_HOME}}/commands/sprint-bugfix.md`](../../{{AIDP_HOME}}/commands/sprint-bugfix.md) |
+| | `/sprint-bugfix [sprint-NNN\|bugfix-*.md\|"描述"]` | 问题修复（★ 独立调用恒 light；仅 formal 父编排明确要求或显式 `--accrue` 才累进；可按 Sprint / 指定文件名 / 描述三种入参） | `bugfix` + `superpowers:systematic-debugging` | [`{{AIDP_HOME}}/commands/sprint-bugfix.md`](../../{{AIDP_HOME}}/commands/sprint-bugfix.md) |
 | | `/sprint-close {NNN}` | Sprint 关闭 | - | [`{{AIDP_HOME}}/commands/sprint-close.md`](../../{{AIDP_HOME}}/commands/sprint-close.md) |
 | **7×24 全自动** ★ | `/sprint-autopilot` | PRD 监听 → 自动开发链路编排（操作系统调度 `aidp_scheduler.py` 守护） | 串联 `/version` + `/sprint-batch` | [`{{AIDP_HOME}}/commands/sprint-autopilot.md`](../../{{AIDP_HOME}}/commands/sprint-autopilot.md) |
 | | `/sprint-aiauto-test` | 独立只明确目标live-tests；仅真实autopilot委派且清单完整才当前版本全量；调度安装另授权 | `auto-test-runner`（执行内核）+ chrome-devtools-mcp（Web 驱动）；用例严格按明确目标/当前版本冻结验收清单，不直调用例生成 SKILL | [`{{AIDP_HOME}}/commands/sprint-aiauto-test.md`](../../{{AIDP_HOME}}/commands/sprint-aiauto-test.md) |

@@ -106,7 +106,7 @@ project-root/
 │   ├── flows/                            # ★ 长命令 Phase 分片（命令本体只留骨架，Phase 正文按需 Read）
 │   ├── reference/                        # ★ 按需 Read 的查阅分片（命令速查 / skills 用途 / 约定细则 / 文档索引）
 │   ├── scripts/                          # ★ 确定性校验与判定脚本（如 commit_gate.py、cicd_watch.py、notify.py）
-│   ├── hooks/                            # ★ 钩子脚本（autopilot Stop 护栏）
+│   ├── hooks/                            # ★ 钩子脚本（Stop 收尾护栏 / PreToolUse 入口+测试范围护栏 / UserPromptSubmit 请求标识注入）
 │   ├── templates/deployment/             # ★ 部署操作说明模板（仅版本规划 / 正式发布按实际需要取用）
 │   ├── templates/reports/                # ★ AI 全自动报告模板（AI执行报告 + AI测试报告 + AI数据清理 + 版本测试报告 + README）
 │   ├── templates/cicd/                   # CICD 流水线起步模板（github-actions / gitlab-ci / jenkins）

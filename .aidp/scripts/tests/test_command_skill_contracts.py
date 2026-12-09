@@ -1511,8 +1511,14 @@ def test_test_only_deploy_gate():
     finally:
         shutil.rmtree(root, ignore_errors=True)
     flow = (REPO / ".aidp/flows/sprint-autopilot/phase-3-2.md").read_text(encoding="utf-8")
-    check("phase-3-2 test-only 分支非零即退出，不写未被消费的入口模式",
-          "test_only_deploy_gate.py" in flow and '|| exit "$?"' in flow
+    # 契约（G-AUTOPILOT-6）：test-only 门非零必须①结束本 tick、不再写未被消费的入口模式；②「停得响」——
+    # 退出前发 #4 告警（写入 alerts.jsonl 可查）。两者缺一不可，故断言同时要求 gate 调用、
+    # 其后的 exit、以及同段 notify 告警三者并存，避免退回「静默退出」或「退出后仍往下写」。
+    _i = flow.find("test_only_deploy_gate.py")
+    _seg = flow[_i:_i + 600] if _i >= 0 else ""
+    check("phase-3-2 test-only 分支非零即退出、不写未被消费的入口模式，且退出前发 #4 告警",
+          _i >= 0
+          and re.search(r'\|\|\s*\{.*?notify\.py.*?exit \$\?', _seg, re.S) is not None
           and "blocked-no-deployment" not in flow)
 
 

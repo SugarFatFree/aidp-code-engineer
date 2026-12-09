@@ -124,7 +124,7 @@ def put(root, run_id, check, fp, verdict, detail="", stdout=None):
         "fingerprint": fp, "verdict": str(verdict),
         "detail": str(detail)[:400],
         "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "by": os.environ.get("AIDP_CHAIN") or "unknown",
+        "by": os.environ.get("AIDP_TICK_COMMAND") or os.environ.get("AIDP_CHAIN") or "unknown",
     }
     if stdout is not None:
         data["checks"][check]["stdout"] = stdout

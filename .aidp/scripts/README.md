@@ -485,7 +485,7 @@ python3 {{AIDP_HOME}}/scripts/config_increment.py generate --version V0.2.0 [--w
 
 `bind --if-writable` 对只读或空写集仍选择当前任务身份，但返回 `skipped=true, ok=false`、不授写权限，避免下一次编辑借用本会话旧任务。
 
-`python3 {{AIDP_HOME}}/scripts/entry_gate.py check --root . [--target PATH] [--json]`；`--self-check` 自测。入口成功后用 `bind --root . --execution-context CTX [--session-id ID] --json` 绑定准确任务。check 只读校验显式 `AIDP_EXECUTION_CONTEXT` 或任务标记，不扫描其他 active context，错误指向不回退；校验真实身份、项目根、active、新鲜期、implement 与非空 write_set。branch-policy 读取标记须属于当前根且与实时偏好一致，formal/tick 同样必须满足两项入口条件。缺项退出 2 并给补齐命令；非 code/** 路径不适用。有 session_id 时仅匹配同会话，缺少标识时通用标记仅代表串行项目任务。
+`python3 {{AIDP_HOME}}/scripts/entry_gate.py check --root . [--target PATH] [--json]`；`--self-check` 自测。入口成功后用 `bind --root . --execution-context CTX [--session-id ID] --json` 绑定准确任务。check 只读校验显式 `AIDP_EXECUTION_CONTEXT` 或任务标记，不扫描其他 active context，错误指向不回退；校验真实身份、项目根、active、新鲜期、implement 与非空 write_set。branch-policy 读取标记须属于当前根且与实时偏好一致，formal/tick 同样必须满足两项入口条件。缺项退出 2 并给补齐命令；非 code/** 路径不适用。有 session_id 时仅匹配同会话，缺少标识时通用标记仅代表串行项目任务。入口标记新鲜期默认 24 小时，可用环境变量 `AIDP_ENTRY_GATE_MAX_AGE_HOURS` 调整（`<=0` = 不限）。
 
 ## docker_host_user.py — 以宿主机用户运行容器工具
 

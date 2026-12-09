@@ -49,6 +49,15 @@ Thumbs.db
 *.tar.gz
 *.rar
 
+# === 项目自研技能发布包（reference/项目自研技能约定.md）===
+# 仅当项目需要把 code/skills/<id>/ 交付打包成 zip 时才用到；对不存在的目录无副作用。
+# 版本化发布包是 *.zip 全局忽略的刻意例外，需入库（否定规则必须排在上面 *.zip 之后）。
+!code/skills/release/
+!code/skills/release/*.zip
+# 缓存与半成品仍忽略
+code/skills/*/__pycache__/
+code/skills/release/*.zip.tmp
+
 # === Environment / Secrets ===
 .env.local
 .env.*.local

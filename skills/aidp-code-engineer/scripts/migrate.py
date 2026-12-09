@@ -225,6 +225,10 @@ def detect_code_units(root: Path, project: str = "") -> list:
             return
         if d != root and (d.name.startswith(".") or PROTO_NAME.search(d.name)):
             return
+        # 自研技能包（约定 18 可选落点 code/skills/）：可带 package.json 等构建描述，
+        # 但它是交付下游 Agent 的技能，不是业务代码单元 —— 不得被建议迁入 code/frontend|backend。
+        if d != root and d.relative_to(root).parts[:2] == ("code", "skills"):
+            return
         if any((d / f).is_file() for f in ENTRY_FILES):
             units.append(d)
             return  # 单元内部（多模块）不再下钻

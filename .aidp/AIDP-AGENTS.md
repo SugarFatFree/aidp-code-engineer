@@ -54,6 +54,8 @@
 
 完整命令/意图/角色/Skills 路由见 `{{AIDP_HOME}}/reference/task-routing.md`；工具适配与目录所有权见 `{{AIDP_HOME}}/reference/agent-tools.md`；初始化输入与范式文档索引见 `{{AIDP_HOME}}/reference/初始化与文档索引.md`。这些都是按需入口，不是会话必读清单。正式派角色前先读 `{{AIDP_HOME}}/agents/README.md`，角色文件不是原生 `subagent_type`。
 
+项目自研、要交付下游 Agent 的技能（区别于下发受管 `{{AIDP_HOME}}/skills/`）源码放 `code/skills/<id>/`，版本只写 `SKILL.md` 的 `version`；需要时运行 `python3 {{AIDP_HOME}}/scripts/skill_release.py --skill <id>` 打包到 `code/skills/release/`（默认不自动打包、全程可选），规则见 `{{AIDP_HOME}}/reference/项目自研技能约定.md`。
+
 ## 项目自定义
 
 <!-- AIDP:PROJECT-CUSTOM 本段由项目团队维护：项目特有的约定、命令、注意事项写在这里；脚手架升级时原样保留。与上方 AIDP 约定冲突时以 AIDP 约定为准。 -->

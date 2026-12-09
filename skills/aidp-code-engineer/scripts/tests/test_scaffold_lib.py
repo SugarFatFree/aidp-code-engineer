@@ -35,6 +35,27 @@ class GitignoreTest(unittest.TestCase):
         self.assertEqual(L.merge_gitignore(out, self.TPL), out)
 
 
+class CodeLayoutSkillsTest(unittest.TestCase):
+    def test_code_skills_dir_is_not_a_custom_layout(self):
+        """code/skills/（约定 18 可选落点）不该把项目判成「自定义代码布局」，
+        否则 init/upgrade 会不补建 code/frontend、code/backend。"""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "code" / "skills" / "demo").mkdir(parents=True)
+            (root / "code" / "skills" / "demo" / "SKILL.md").write_text("x\n", encoding="utf-8")
+            self.assertFalse(L.code_has_custom_subdirs(root))
+            dirs = L.skeleton_dirs(root, "", "", include_version=False)
+            self.assertIn("code/frontend", dirs)
+            self.assertIn("code/backend", dirs)
+
+    def test_other_code_subdir_still_counts_custom(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "code" / "legacy").mkdir(parents=True)
+            (root / "code" / "legacy" / "a.txt").write_text("x\n", encoding="utf-8")
+            self.assertTrue(L.code_has_custom_subdirs(root))
+
+
 class BackupPruneTest(unittest.TestCase):
     def test_keep_last_union_days(self):
         with tempfile.TemporaryDirectory() as td:

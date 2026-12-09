@@ -433,13 +433,17 @@ PROJECT_ROOT_MARKERS = {
 
 
 def code_has_custom_subdirs(root: Path) -> bool:
-    """code/ 下已有 frontend/backend/sql 之外的非空子目录（保留原结构，不补建规范目录）。"""
+    """code/ 下已有 frontend/backend/sql/skills 之外的非空子目录（保留原结构，不补建规范目录）。
+
+    `skills` 是约定 18 已声明的可选落点（项目自研技能包），与 `check_code_layout` 的
+    白名单一致——它存在不代表项目用了自定义代码布局，不应因此不补建 `code/frontend`/`code/backend`。
+    """
     code = root / "code"
     if not code.is_dir():
         return False
     for item in code.iterdir():
         if item.is_dir() and not item.name.startswith(".") \
-                and item.name not in ("sql", "frontend", "backend") and any(item.iterdir()):
+                and item.name not in ("sql", "frontend", "backend", "skills") and any(item.iterdir()):
             return True
     return False
 

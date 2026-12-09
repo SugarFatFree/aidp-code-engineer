@@ -242,6 +242,7 @@ run "test_batch_probe.py（批量阳性对照与快照还原）" python3 .aidp/s
 run "test_remaining_tools.py（上游工具真实调用边界）" python3 .aidp/scripts/tests/test_remaining_tools.py
 run "test_doc_reference_guards.py（符号引用 / CLI 归属 / 私有痕迹 / README 登记 / 中文计数 / 陈旧短语 / user 来源）" python3 .aidp/scripts/tests/test_doc_reference_guards.py
 run "test_convention_coverage.py（约定覆盖清单 1–41 无遗漏 / 引用脚本真实存在 / light-entry 动作→约定对照表）" python3 .aidp/scripts/tests/test_convention_coverage.py
+run "test_skill_release.py（项目自研技能可选打包：空根不适用 / 包根布局 / 排除 / 语义版本裁剪 / dry-run）" python3 .aidp/scripts/tests/test_skill_release.py
 run "test_assert_gate_ran.py（外部门读取完整性与零采集保护）" python3 .aidp/scripts/tests/test_assert_gate_ran.py
 
 # ── 脚手架 skill 侧（skills/aidp-code-engineer/scripts/tests/）──

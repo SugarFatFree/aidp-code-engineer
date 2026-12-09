@@ -945,6 +945,10 @@ description: {一句话说明本 Skill 做什么 + 在什么场景/关键词下�
 {Skill 的产出}
 ```
 
+### 10.4 项目自研技能（交付下游 / 业务 Agent）
+
+上文的 `{{AIDP_HOME}}/skills/` 是**下发受管技能**。项目自己开发、要交付给下游或业务 Agent 使用的技能属另一类，源码放约定 18 的可选落点 `code/skills/<skill-id>/`，版本号只写 `SKILL.md` 的 `version`，需要时用 `skill_release.py` 打包到 `code/skills/release/`（按需、默认不自动执行、每个技能保留最近 N 个）。完整规则见 `{{AIDP_HOME}}/reference/项目自研技能约定.md`。
+
 ---
 
 ## 附录：快速参考卡

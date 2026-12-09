@@ -108,6 +108,17 @@ class SkillPackageAndDocsTest(unittest.TestCase):
             write(root, "code/skills/ok/SKILL.md", "x\n")             # 已在可选落点
             self.assertEqual(migrate.scan_skill_packages(root), [])
 
+    def test_code_skills_dir_with_build_descriptor_is_not_a_code_unit(self):
+        # code/skills/<id>/package.json 是技能自带的构建描述，不是业务代码单元——
+        # 不得被 detect_code_units 建议迁入 code/frontend|backend（否则会提示错误的迁移命令）。
+        with H.TempRepo("proj") as root:
+            write(root, "code/skills/tool/package.json", '{"name": "tool"}\n')
+            units = migrate.detect_code_units(root, "proj")
+            self.assertFalse(any(u["path"].startswith("code/skills") for u in units), units)
+            rows = [r for r in migrate.path_map_preview(root, "V0.1.0", "proj")
+                    if "code/skills" in r["old"]]
+            self.assertEqual(rows, [], rows)
+
     def test_nonstandard_docs_files_get_heuristic_suggestions(self):
         with H.TempRepo("proj") as root:
             write(root, "docs/integration/接口契约.md")

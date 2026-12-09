@@ -31,6 +31,8 @@
 |-------|------|--------|---------|
 | `aidp-code-engineer` | 项目 AIDP 范式脚手架（init/migrate/upgrade）| `{{AIDP_HOME}}/skills/`（`sibling`）| 按需手动 |
 
+> **项目自研（要交付下游 Agent 的）技能**不在此表——它们属项目自有、不进下发受管清单；源码位置与版本化发布包约定见 `{{AIDP_HOME}}/reference/项目自研技能约定.md`（源码 `code/skills/<skill-id>/`，按需打包到 `code/skills/release/`）。
+
 ### 配套脚本（非 skill）
 
 | 脚本 | 用途 | 被谁调用 |

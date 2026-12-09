@@ -306,6 +306,15 @@ AIDP 级联恒「版本内单向向下」，约定 34 补了反向清算。它�
 用法：`plan`（默认，只读）/ `apply --apply` / `restore --version <V> --apply`；`--area`（可重复，默认 `docs/reports`、`docs/prototype`、`docs/testing`）、`--keep N`（默认 5，最小 1）、`--allow-dirty`（不建议）。退出码：`0` 正常 / `1` 前置不满足 / `2` 用法错。
 实测（真实项目 dry-run）：`docs/prototype` 10 个老版本 150.7MB 里有 487 个跨版本重复文件（97.7MB）。
 
+## skill_release.py — 项目自研技能的可选版本化打包 / 裁剪（`code/skills/`）
+
+项目自研、要交付下游 / 业务 Agent 的技能：源码放约定 18 的可选落点 `code/skills/<skill-id>/`（目录名 = 技能标识、不带版本），发布包落 `code/skills/release/<id>-<x.y.z>.zip`，每个技能保留最近 N 个（默认 3）。
+**版本唯一来源** = `SKILL.md` frontmatter 的 `version`（`manifest.json` 若存在且不一致即报错，防双写漂移）；目录名须等于 frontmatter `name`。
+**包结构铁律**：包内 `SKILL.md` 必须在**根**，且不得所有条目共用一个顶层前缀（消费端按包根查找）；排除 `tests/`、`__pycache__`、`*.pyc`、`config.json`、`.env` 及其变体（`.env.*`）、`auth.json`/`auth.*.json` 等缓存与凭据；临时文件 → 自检（完整性 / 布局 / 排除项）→ 原子替换。
+**裁剪**：按语义版本倒序保留最近 N 个**历史包**；本次刚打出的包**永不进入淘汰集合**（回滚发布也不会删掉刚写出的产物），构建失败时回收本次新建的空 `release/`。
+**全程可选、按需**：`code/skills/` 不存在或无技能时输出 `applicable:false`、退出 0、**不建任何目录**；`release/` 只在真写出一个包时才创建；`--dry-run` 不写盘；本脚本默认不自动运行（不接钩子，人工 / CI 按需调用）。
+用法：`--skill <id>` / `--all`、`--keep N`（默认 3）、`--dry-run`、`--json`、`--self-check`。退出码：`0` 成功 / 不适用 / `1` 校验或打包失败 / `2` 入参错。规则单一信源见 `{{AIDP_HOME}}/reference/项目自研技能约定.md`。
+
 ## notify.py — 里程碑通知发送器（构造 + 按渠道发送 + 成功才登记台账）
 
 `/sprint-autopilot` / `/sprint-aiauto-test` 发里程碑通知的**安全通道**：

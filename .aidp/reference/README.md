@@ -21,6 +21,7 @@
 | `review-evidence.md` | 已授权审查的报告结构、差量复用与等价证据 | `light-context.md` 的 review / full-cvl / equivalent-evidence 分支 |
 | `命令速查.md` | 各命令的完整实操示例、flag 组合、7×24 前置、AI 测试入口前置规则全文 | `task-routing.md`「常用命令速查」 |
 | `skills.md` | 各 SKILL 的详细用途 | `task-routing.md`「本项目使用的 Skills」 |
+| `项目自研技能约定.md` | 项目自研、要交付下游 Agent 的技能源码位置（`code/skills/<id>/`）与版本化发布包约定（`release/`、保留 N 个、按需打包、包根布局铁律）；**全程可选** | `rules/code.md` 约定 18「可选落点」；`skills.md`；项目记忆 |
 | `初始化与文档索引.md` | 初始化输入清单 + AIDP 范式文档索引 | 项目记忆文件两处 |
 | `开发期族增量.md` | 约定 22「攒批级联」的**四族增量册**详规与收口点清单（**该条的单一信源**）| 约定 22 主行；`{{AIDP_HOME}}/commands/`{sprint-requirements,sprint-design,sprint-plan,sprint-selftest}.md（各写明「单一信源 = 本文件」）+ `sprint-dev.md`·`sprint-close.md` 引用 |
 | `子Agent必读.md` | 项目级踩坑清单（**用户填充型**，见下）| `agents/frontend.md`·`agents/backend.md`、`/sprint-close` Step 5.1 |

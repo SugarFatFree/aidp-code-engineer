@@ -72,6 +72,8 @@ def owned_entries(root: Path):
 _TOKEN_RE = re.compile(r"\{\{AIDP_[A-Z0-9_]+\}\}")
 _VERSION_RE = re.compile(r"^V\d+\.\d+\.\d+$")
 _IGNORE_PATH_RE = re.compile(r"runtime-path-ignore:\s*\S+")
+# Markdown 围栏标记（` ``` ` 或 ` ~~~ `，≥3 个）。只在行首（去空白）是 ` / ~ 时才 match。
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 # 与下发 check_runtime_paths.py 保持相同分类；跨分发边界由共用样本回归约束。
 _OLD_RUNTIME_RE = re.compile(
     r"(?<![\w./~:\\-])(?:[A-Za-z]:)?(?:/?(?:[\w{}<>~.-]+/)*)\.aidp/"
@@ -87,7 +89,10 @@ def old_runtime_findings(text: str):
     fence = None
     executable = False
     for line_no, line in enumerate(text.splitlines(), 1):
-        marker = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        stripped = line.lstrip()
+        # ★ 围栏检测无需每行起正则：只有去空白后以 ``` 或 ~~~ 开头才可能是围栏。
+        #   原实现对每一行都跑 `re.match(r"^\s*(`{3,}|~{3,})(.*)$")`，是安装耗时的大头之一。
+        marker = _FENCE_RE.match(line) if stripped[:1] in ("`", "~") else None
         if marker:
             delimiter, language = marker.groups()
             if fence is None:
@@ -258,9 +263,17 @@ def render_text(text: str, home: str, template_root: object = None,
     if unknown:
         raise ValueError(f"存在未解析运行占位符: {', '.join(unknown)}")
     _reject_old_runtime_paths(rendered, source_path)
-    for line_no, line in enumerate(rendered.splitlines(), 1):
-        if _template_path_leaks(line, template_root) and not _IGNORE_PATH_RE.search(line):
-            raise ValueError(f"存在模板根绝对路径泄露（第 {line_no} 行）")
+    # ★ 模板根归一化与「行内不含完整根」预筛提到循环外：原实现对每行都重算 str/replace/strip
+    #   并跑一次正则（一次安装 18 万次）。`_template_path_leaks` 的判据是行内含完整 norm-root，
+    #   故行内不含该串时**必然不泄漏**，跳过正则；含时才进正则（含大小写/路径前缀匹配）。
+    if template_root is not None:
+        normalized_root = str(template_root).replace("\\", "/").rstrip("/")
+        if normalized_root:
+            for line_no, line in enumerate(rendered.splitlines(), 1):
+                if normalized_root in line.replace("\\", "/") \
+                        and _template_path_leaks(line, template_root) \
+                        and not _IGNORE_PATH_RE.search(line):
+                    raise ValueError(f"存在模板根绝对路径泄露（第 {line_no} 行）")
     return rendered
 
 
@@ -346,9 +359,12 @@ def _runtime_files(runtime: Path):
             candidates.extend(sorted(base.rglob("*")))
     for path in candidates:
         relative = path.relative_to(runtime)
-        if path.is_symlink():
+        # ★ 一次 lstat 判 symlink / 普通文件 / 硬链接：原实现对每个文件做
+        #   is_symlink()+is_file()+stat() 三次系统调用。lstat 不跟随链接，语义等价。
+        st = path.lstat()
+        if stat.S_ISLNK(st.st_mode):
             raise ValueError(f"运行包不得包含 symlink: {path}")
-        if path.is_file() and path.stat().st_nlink != 1:
+        if stat.S_ISREG(st.st_mode) and st.st_nlink != 1:
             raise ValueError(f"运行包不得包含 hardlink: {path}")
         if _runtime_ignored(relative.parts):
             continue
@@ -358,7 +374,7 @@ def _runtime_files(runtime: Path):
         #    ① 旧路径检查当场判红；② 它的文件被算成"运行包多出来的"造成指纹漂移。
         if _excluded(relative.as_posix()):
             continue
-        if path.is_file() and path.name != RUNTIME_MANIFEST:
+        if stat.S_ISREG(st.st_mode) and path.name != RUNTIME_MANIFEST:
             yield relative.as_posix(), path
 
 

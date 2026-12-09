@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """脚手架三模式回归的共享夹具：临时仓库调用、假 dsh、运行包断言。"""
+import atexit
+import contextlib
 import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import _helpers as H
 import scaffold as S
@@ -159,3 +163,60 @@ def legacy_tree(root):
     extra.write_text("团队自定义内容\n", encoding="utf-8")
     scaffold_marker.write_version(root, BUNDLE_VERSION)
     return command, extra
+
+
+# ── P2：已 init 基树复用（省掉每个用例从零渲染整套运行包 ~4s）───────────────
+# 微基准：copytree 一棵已 init 的树 ≈0.2s，而从零 scaffold init ≈4.3s，故复用约省 95% 的
+# 「建基线」成本。基树在进程内按 (agents, user) 缓存，各用例 copy 到**独立 mkdtemp()/name**
+# （不是 mkdtemp() 本身）后照原逻辑改——保证 root.parent 旁路文件（假 dsh 的 .test-bin 等）
+# 落在各自父目录、不串扰。⛔ 基树只含 `root` 内容（不含 parent 的 .test-bin），故 env 可每用例重建。
+#
+# ⛔ 使用边界（守住覆盖）：仅用于「init 基线 + 改一处 + 后续 upgrade」这类重复用例；
+#    全新渲染 / 空起点 / symlink / 假源 / 全树断言类用例**仍必须真跑 init**——它们是
+#    「从零渲染正确」的唯一守门人。基树本身由首个使用它的用例真跑一次 init 产生（真实路径）。
+_BASE_TREES = {}          # (agents, user) -> 模板 root 路径
+_BASE_HOLDERS = []        # 持有临时父目录，供 atexit 清理
+
+
+def _make_base_tree(agents, user, env_factory):
+    holder = Path(tempfile.mkdtemp(prefix="aidp-base-tree-"))
+    _BASE_HOLDERS.append(holder)
+    root = holder / "repo"
+    root.mkdir()
+    for args in (["init", "-q"], ["config", "user.name", user],
+                 ["config", "user.email", f"{user}@example.com"]):
+        subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+    env = env_factory(root) if env_factory else None
+    scaffold(root, "--agent", agents, "--user", user, env=env)
+    return root
+
+
+@contextlib.contextmanager
+def initialized_repo(agents="claude", user="alice", env_factory=None):
+    """→ 独立 TempRepo 路径，内容 = 已 init 基树的 copytree 副本（含 .git、真实 git 状态）。
+
+    替代用例开头的 `with H.TempRepo() as root:` + `scaffold(root,"--agent",agents,"--user",user)`。
+    `env_factory(base_root)` 用于 init 时需要的假 dsh 环境（如 dsh 组合）；基树只缓存 `root` 内容，
+    不含 parent 的 `.test-bin`，故用例复制后须自行用新 root 重建 env（后续 upgrade 用）。
+    """
+    # key 用「是否带 env_factory」的布尔而非 id()：lambda 每次新建 id 都不同会令缓存恒失效；
+    # 同一 agents 的 init 环境逻辑一致，布尔足以区分。
+    key = (agents, user, env_factory is not None)
+    if key not in _BASE_TREES:
+        _BASE_TREES[key] = _make_base_tree(agents, user, env_factory)
+    holder = tempfile.mkdtemp(prefix="aidp-repo-copy-")
+    try:
+        root = Path(holder) / "repo"
+        shutil.copytree(_BASE_TREES[key], root, symlinks=True)
+        yield root
+    finally:
+        shutil.rmtree(holder, ignore_errors=True)
+
+
+def _cleanup_base_trees():
+    for holder in _BASE_HOLDERS:
+        shutil.rmtree(holder, ignore_errors=True)
+
+
+atexit.register(_cleanup_base_trees)
+

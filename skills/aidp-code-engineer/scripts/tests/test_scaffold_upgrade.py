@@ -22,6 +22,7 @@ from _scaffold_modes_common import (
     scaffold,
     fake_dsh_env,
     assert_no_runtime,
+    initialized_repo,
 )
 class MainMemoryUpgradeTest(unittest.TestCase):
     """真实 init→upgrade→重复 upgrade；正文保留或明确 pending，而非只断言备份。"""
@@ -56,9 +57,17 @@ class MainMemoryUpgradeTest(unittest.TestCase):
     def test_six_upgrade_scenarios_in_native_layouts(self):
         for agents in ("claude", "codex", "dsh", "claude,codex,dsh"):
             for scenario in ("custom", "annotation", "status", "conflict", "missing", "noop"):
-                with self.subTest(agents=agents, scenario=scenario), H.TempRepo() as root:
+                # P2：init 基线用共享基树（省一次从零渲染）。codex/dsh/组合依赖假 dsh 环境，
+                # 由 env_factory 在基树 init 时提供；基树只缓存 root 内容（不含 parent 的 .test-bin），
+                # 用例内仍用新 root 重建 env 供后续 upgrade。
+                def _env_factory(r, _a=agents):
+                    return fake_dsh_env(r, preinstalled=True)[0]
+                if agents == "claude":
+                    ctx = initialized_repo("claude", "alice")
+                else:
+                    ctx = initialized_repo(agents, "alice", env_factory=_env_factory)
+                with self.subTest(agents=agents, scenario=scenario), ctx as root:
                     env, _log = fake_dsh_env(root, preinstalled=True)
-                    scaffold(root, "--agent", agents, "--user", "alice", env=env)
                     target = root / "AGENTS.md"
                     original = target.read_text(encoding="utf-8")
                     note = "项目注解：客户联调材料在 memory/customer.md。"

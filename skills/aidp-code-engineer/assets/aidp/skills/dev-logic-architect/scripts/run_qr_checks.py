@@ -61,6 +61,7 @@ CHECKS = (
     ("check_unit_field.py", (), False),
     ("check_audit_field_fill.py", (), True),
     ("check_third_party_mock_runtime.py", (), False),
+    ("check_state_machine.py", (), False),
 )
 
 
@@ -96,7 +97,7 @@ def has_findings(data):
 
 
 def _collect_sequential(script_dir, target, checks, sql_root=None, version=None,
-                        requirements=None, db=None):
+                        requirements=None, db=None, manifest=None):
     entries = []
     for name, flags, collector in checks:
         entry = {"script": name, "status": "unavailable", "returncode": None,
@@ -125,6 +126,13 @@ def _collect_sequential(script_dir, target, checks, sql_root=None, version=None,
             command.extend(("--version", version))
         if name == "check_permission_constraint.py" and requirements:
             command.extend(("--requirements", str(requirements)))
+        if name == "check_state_machine.py":
+            # 检查项 6 的「PRD 状态/迁移 → 设计」对账依赖上游;漏传时脚本只做设计侧自洽,
+            # 并在 --json 出 requirements_scanned:false(⛔ 不得读成通过)。
+            if requirements:
+                command.extend(("--requirements", str(requirements)))
+            if manifest:
+                command.extend(("--manifest", str(manifest)))
         if name == "check_sql_identifiers.py" and db == "dameng":
             # Q5 需要 --db dameng;此叶子不接受其它方言,仍运行不带 --db 的通用检查。
             command.extend(("--db", db))
@@ -210,16 +218,17 @@ def important_items(data):
 
 
 def collect(script_dir, target, checks=CHECKS, sql_root=None, version=None,
-            requirements=None, workers=1, db=None):
+            requirements=None, workers=1, db=None, manifest=None):
     if not 1 <= workers <= 4:
         raise ValueError("workers 必须在 1~4 之间")
     if workers == 1:
         return _collect_sequential(script_dir, target, checks, sql_root,
-                                   version, requirements, db)
+                                   version, requirements, db, manifest)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(
             lambda check: _collect_sequential(script_dir, target, (check,),
-                                              sql_root, version, requirements, db)[0],
+                                              sql_root, version, requirements, db,
+                                              manifest)[0],
             checks,
         ))
 
@@ -242,7 +251,8 @@ def main():
     parser.add_argument("target", type=Path, help="详细设计文档目录")
     parser.add_argument("--sql-root", type=Path, help="SQL 版本检查的根目录")
     parser.add_argument("--version", help="当前版本，供 SQL 版本检查使用")
-    parser.add_argument("--requirements", type=Path, help="研发需求目录，供权限约束检查使用")
+    parser.add_argument("--requirements", type=Path, help="研发需求目录，供权限约束/状态机对账使用")
+    parser.add_argument("--manifest", type=Path, help="原型 DESIGN-MANIFEST.json，供状态机 requiredStates 核对")
     parser.add_argument("--db", choices=DB_CHOICES,
                         help="目标库方言(db_dialect);透传给 SQL 可移植性检查,仅 dameng 另传给标识符检查")
     parser.add_argument("--json", action="store_true", help="输出全部原始结果")
@@ -257,9 +267,11 @@ def main():
         parser.error("SQL 根目录不存在")
     if args.requirements is not None and not args.requirements.exists():
         parser.error("研发需求路径不存在")
+    if args.manifest is not None and not args.manifest.is_file():
+        parser.error("manifest 文件不存在")
     entries = collect(Path(__file__).parent, args.target, sql_root=args.sql_root,
                       version=args.version, requirements=args.requirements,
-                      workers=args.workers, db=args.db)
+                      workers=args.workers, db=args.db, manifest=args.manifest)
     markdown_files = sum(1 for _ in args.target.rglob("*.md"))
     output = {"target": str(args.target), "markdown_files": markdown_files,
               "checks": entries,

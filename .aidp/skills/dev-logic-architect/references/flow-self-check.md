@@ -64,7 +64,7 @@
 > | 26 | 接口错误契约完整性(Critical) | 维度 31 接口错误契约完整性 |
 > | 27 | 并发加锁选型与数据库级锁确认(Critical) | 维度 32 并发加锁选型与数据库级锁确认 |
 >
-> **⚠️ 上表仅覆盖 27 项工程自检对应的 QR 维度。** 未在上表出现的 **QR 维度 1 / 3 / 6 / 16 / 24 / 25 / 26 / 27 / 28 / 29 / 33 / 34 / 35 / 36 / 37 / 38 / 39 / 40 / 41** 在 Author 侧无对应自检项,**由 Post-Generation Quality Review 独立 Agent 执行**——其中**维度 16(待澄清清单完整性)、24(原型版本基底对齐)、25(代码事实采集深度)、26(第三方依赖反向兜底)、27(复用识别完整性)、28(数据单位标注与转换)、29(需求字段对账闭环·接口环)、34(统计指标口径五要素)、36(业务计数声明表)、37(渲染层归并声明表)、38A/B(结论型断言证据来源)、39(新增列举证 + 重复性对账 + DDL 注释配对)、维度 40(权限与可见范围约束落地)均为 Critical;35(上游调用日志与脱敏声明)、38C(禁令反向边界)与维度 41(同族增量项的公共单元与排序规则声明)是 Important 档——**缺表判 Important 不等于可以不补**,同样要过**。**严禁因"27 项自检已过"就认为这些维度已覆盖**,它们必须经独立 QR Agent 单独核验(脚本见 `references/quality-review-checklist.md` 对应维度;维度 29 配套 `check_field_impl_inventory.py` 做「字段实现清单」结构性反向覆盖回检;⚠️ **维度 29 与维度 39 方向相反、并存互补**——29 查**上游出处**(需求字段有没有落地),39 查**下游消费者**(新增的这一列有没有人读),⛔ 勿合并,语义层"研发需求字段是否逐字段落地"仍由 QR Agent 纯语义审查)。
+> **⚠️ 上表仅覆盖 27 项工程自检对应的 QR 维度。** 未在上表出现的 **QR 维度 1 / 3 / 6 / 16 / 24 / 25 / 26 / 27 / 28 / 29 / 33 / 34 / 35 / 36 / 37 / 38 / 39 / 40 / 41** 在 Author 侧无对应自检项,**由 Post-Generation Quality Review 独立 Agent 执行**——其中**维度 16(待澄清清单完整性)、24(原型版本基底对齐)、25(代码事实采集深度)、26(第三方依赖反向兜底)、27(复用识别完整性)、28(数据单位标注与转换)、29(需求字段对账闭环·接口环)、34(统计指标口径五要素)、36(业务计数声明表)、37(渲染层归并声明表)、38A/B(结论型断言证据来源)、39(新增列举证 + 重复性对账 + DDL 注释配对)、维度 40(权限与可见范围约束落地)均为 Critical;35(上游调用日志与脱敏声明)、38C(禁令反向边界)与维度 41(同族增量项的公共单元与排序规则声明)是 Important 档——**缺表判 Important 不等于可以不补**,同样要过**。**严禁因"27 项自检已过"就认为这些维度已覆盖**,它们必须经独立 QR Agent 单独核验(脚本见 `references/quality-review-checklist.md` 对应维度;维度 29 配套 `check_field_impl_inventory.py` 做「字段实现清单」结构性反向覆盖回检;⚠️ **维度 6(状态机模型准确性)现由 `check_state_machine.py` 机检**(缺状态节点/缺迁移边/触发条件丢子条件/触发主体冲突 = Critical;语义判定仍留给 QR),⚠️ **维度 29 与维度 39 方向相反、并存互补**——29 查**上游出处**(需求字段有没有落地),39 查**下游消费者**(新增的这一列有没有人读),⛔ 勿合并,语义层"研发需求字段是否逐字段落地"仍由 QR Agent 纯语义审查)。
 
 完成设计文档后,执行以下自查(编号仅在本清单内有效,与 Quality Review 41 维度的对应见上表):
 
@@ -125,13 +125,14 @@
 - `scripts/check_permission_constraint.py` — 权限与可见范围约束落点表结构核验(对应检查项 40,**Critical**;Author 27 项无对应自检编号)
 - `scripts/check_sibling_family_spec.py` — 同族增量项声明表结构核验(对应检查项 41,**Important 档**;Author 27 项无对应自检编号;支持 `--self-check`)
 - `scripts/check_module_kind.py` — B.1 模块分组 + 「模块类型」字段核验(对应检查项 9 的 Important 子条;Author 27 项无对应自检编号;下游自测用例 `module_kind=auto` 的跨产物契约)
+- `scripts/check_state_machine.py` — 状态机模型准确性对账(B.5 状态机 ↔ PRD 状态清单:缺状态节点/缺迁移边/触发条件丢子条件/触发条件语义相反/触发主体冲突 = Critical;图表不一致/枚举 label 未进节点/只有图或只有表/manifest 交互态未落点等 = Important)。**`--requirements` 未传时「PRD 状态/迁移 → 设计」这一半没查**,⛔ 不得读成通过;可另传 `--manifest` 核 `requiredStates`(对应检查项 6,**Critical**)
 - `scripts/check_list_page_scale.py` — 列表页数据量级与分页策略子表结构核验(对应核心原则 26 / 检查项 5 子项;S1 缺表判 Important、读 `--json`)
 - `scripts/check_metric_spec.py` — 统计指标口径表 8 列结构核验 + 同名指标权威口径跨文件一致(对应核心原则 25 / 检查项 34;**须传目录**)
 - `scripts/check_upstream_call_log_spec.py` — 上游调用日志与脱敏声明表 6 列结构核验(对应核心原则 27 / 检查项 35;U1 缺表判 Important,⛔ 别只看退出码)
 - `scripts/check_count_claim_table.py` — 业务计数声明表 5 列结构核验 + 同名声明 C6/C7 跨表一致(对应核心原则 28 / 检查项 36;**须传目录**)
 - `scripts/check_render_merge_table.py` — 渲染层归并声明表 5 列结构核验(对应核心原则 29 / 检查项 37;刻意不判缺表,`skipped` ≠ 通过)
 - `scripts/qr_orchestration.py` — 编排层 `qr_level` 分级派发 / 移交清单 / 紧凑回传校验工具(不承载判据,协议见 [`flow-orchestration.md`](./flow-orchestration.md))
-- `scripts/run_qr_checks.py` — **试验性 QR 机器结果采集器**,只调用现有 31 条脚本并保留原始输出,不增加 Author 自检项或 QR 维度,未接入正式 QR 步骤 0;`skipped`/`collector`/`unavailable` 不等于通过。
+- `scripts/run_qr_checks.py` — **试验性 QR 机器结果采集器**,只调用现有 32 条脚本并保留原始输出,不增加 Author 自检项或 QR 维度,未接入正式 QR 步骤 0;`skipped`/`collector`/`unavailable` 不等于通过。
 
 > 上述检查项 40/41 两个脚本均由 [`flow-qr-dispatch.md`](./flow-qr-dispatch.md) 的 **QR 步骤 0** 调用。命令端只负责把该步骤派给独立 QR Agent,**命令端无需重复实现判据**;否则同一判据两份实现必然漂移。
 

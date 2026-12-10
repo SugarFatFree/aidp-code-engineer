@@ -27,7 +27,7 @@
 | 3 | UI 交互的技术实现方案 | 语义 | — | — | Δ | Important | 否 |
 | 4 | 异常处理与容错机制 | 语义 | — | — | Δ | Important | 否 |
 | 5 | 性能与边界限制 | 兼有 | `check_text_field_length.py` · `check_list_page_scale.py`(约定39-R13 子项) | ✅ / ✅ | Δ | Important | 部分 |
-| 6 | 状态机模型准确性 | 语义 | — | — | Δ ⚠️ 见安全网 ① | Important | 否 |
+| 6 | 状态机模型准确性 | 兼有 | `check_state_machine.py`（`--requirements` 未传时「PRD 状态/迁移 → 设计」这一半没查） | ✅ | Δ ⚠️ 见安全网 ① | Critical | 部分 |
 | 7 | 存量数据与兼容性检查 | 语义 | — | — | **全量** | Important | 否 |
 | 8 | 外部依赖与集成说明 | 兼有 | `check_http_client_config.py` · `check_third_party_mock_runtime.py` | ✅ / ✅ | Δ | Critical | 部分 |
 | 9 | PRD 功能点完整覆盖 | 兼有 | `validate_coverage.py` · `check_module_kind.py`(B.1 模块类型,Important) | ❌ 需额外入参 / ✅ | **基线缩放** | Critical | 部分 |
@@ -151,7 +151,7 @@
 | 维度 | 本轮范围 | 机器门退出码 | 语义结论 | 依据 |
 | :-: | :-: | :-: | :-: | :- |
 | 11 | 全量 | `check_enum_contract.py` = 0 (`total_enums:12`) | 通过 | — |
-| 6 | Δ（专题 A、C） | — | 通过 | 安全网 ① 触发：状态机语义变更，专题 C 强制并入 |
+| 6 | Δ（专题 A、C）+ 机器门全量 | `check_state_machine.py` = 0 (`prd_states:4 / design_states:4`) | 通过 | 安全网 ① 触发：状态机语义变更，专题 C 强制并入；未传 `--requirements` 时记「PRD 侧未核验」 |
 | 24 | 前滚（未变更） | — | 前滚 | 依据 2026-08-20 第 2 轮 QR 报告 |
 | 9 | 基线缩放 | — | 通过 | 分母 = 3 个变更专题的 17 个功规点（非全量 184 条） |
 
@@ -375,7 +375,7 @@ python3 <SKILL_DIR>/scripts/check_list_page_scale.py <设计文档目录> --json
 
 ---
 
-#### 检查项 6:状态机模型准确性
+#### 检查项 6:状态机模型准确性(Critical)
 
 **检查目标:** 有流程状态切换的功能,系统状态机必须涵盖 PRD 定义的所有业务状态和触发条件。
 
@@ -387,6 +387,12 @@ python3 <SKILL_DIR>/scripts/check_list_page_scale.py <设计文档目录> --json
 - 终态定义(哪些状态是终态、是否可重新激活)
 
 **不通过标志:** PRD 定义订单有"待支付/已支付/已取消/已退款"四态,状态机图只画了三个;或"已支付→已取消"的触发条件在 PRD 是"用户申请取消 + 未发货",设计只写了"用户申请取消"。
+
+**机器门(`check_state_machine.py`,Critical):** 上面的「状态枚举完整性」「状态迁移完整性」「触发条件一致性」以及图表自洽里,**逐字/逐条能对上**的那一半由脚本承担——S1 状态机章节解析不出状态机 / S2 PRD 有状态而设计节点缺 / S3 PRD 有迁移边而设计缺 / S4 触发条件是 PRD 文案的真子串(把多子句「A 且 B」写成单子句「A」,丢子条件)/ S5 触发主体冲突(PRD 系统定时、设计写成用户点击)/ S6 触发条件语义相反(反义词对冲突,如 PRD「支付成功」/ 设计「支付失败」)。另有 Important 级:W1 PRD 有状态清单而设计无状态机 / W2 `--requirements` 指错 / W3 上游未提供可解析的真实迁移边(边这一半未核验,`edges_comparable:false`)/ W4/W10 图与表不一致(两个方向)/ W5 设计多出的边 / W6 A.4 枚举 label 未进状态机节点 / W7「关联状态机」引用错对象 / W8 图上边缺触发条件 / W9 迁移表缺「触发条件」列。传入原型 `DESIGN-MANIFEST.json`(`--manifest`)时另核 `requiredStates` 交互态:W11 交互态既不在 B.5 状态机节点、也不在 B.3 异常处理/错误反馈契约 / W12 manifest 其它状态清单(如 `businessStates`)未进状态机节点 / W13 只有迁移表无状态图 / W14 只有状态图无迁移表(图与表须同时在 B.5 产出)/ W15 两侧触发条件看不出承接关系 / W17 PRD 状态只落在吻合度更低的机器(可能挂错对象)/ W18 PRD 两状态仅括号注记不同而归一撞键(可能掩盖缺状态)。均 Important,交人工;确定性的「语义相反」是 S6。
+
+> ⚠️ **不传 `--requirements` 时 `requirements_scanned: false`,意思是「PRD 状态/迁移 → 设计」这一半根本没检查,⛔ 绝不能读成通过**——那正是本维度立论的核心形态。(与 `check_permission_constraint.py` 的 `--requirements` 同一取舍:做成必填会让漏传落到 exit 2,而 exit 2 按统一退出码约定「不计维度失败」,这一档就变成静默没跑。)
+> ⚠️ **状态名按字面比对**(归一空白与全角括号),不认同义词:PRD「未支付」/设计「待支付」判 S2。这是刻意的——状态节点名必须与枚举 label 一致;⛔ 不得为消红而把本门放宽成模糊匹配。
+> ⚠️ **`skipped: true` 不等于通过**;且本门**不做**语义判定(终态定义是否合理、不可迁移约束写没写全、某条迁移该不该存在)——那一半仍由 QR 子 Agent 对照 PRD 人工判。**脚本全绿 ≠ 检查项 6 通过。**
 
 ---
 
@@ -3080,7 +3086,7 @@ F3 顺序未数据化 / F4 疑似家族无公共外壳)承担、由 `code-verifi
 | 3. UI 交互实现 | ❌ | "导出"按钮置灰条件未说明实现方式 | 明确为后端接口返回 exportable 字段控制 |
 | 4. 异常处理容错 | ❌ | 支付接口缺幂等性实现 | 增加 idempotent_key + Redis `SET key val NX PX <ttl>` 实现(单次原子,禁两步) |
 | 5. 性能与边界 | ❌ | 用户列表无分页索引;biz_user.nickname VARCHAR(50) 但 PRD 前端限 50 字符,DB 长度未达 3× | 在 created_time 和 status 字段建联合索引;nickname 改 VARCHAR(150) + COMMENT 加"前端限制 50,DB 冗余 3×";豁免字段(强格式/系统生成/枚举 code)需 COMMENT 标注豁免理由 |
-| 6. 状态机准确性 | ✅ | — | — |
+| 6. 状态机准确性 | ❌ | PRD 有「已退款」态,状态机图只画了 3 个节点;`check_state_machine.py` = 1(S2/S3/S4) | 补「已退款」节点与两条迁移边;触发条件补回「且未发货」子条件 |
 | 7. 存量兼容 | ❌ | 新字段 level 设为 NOT NULL 无默认值 | 改为允许 NULL,或增加 DEFAULT 1 |
 | 8. 外部依赖 | ❌ | 短信平台集成缺失败降级 | 补充失败重试 3 次 + 降级为邮件通知 |
 | 9. PRD 功能点覆盖 | ❌ | PRD 有 2 个功能点未覆盖(FR-003/FR-005) | 补充导出报表和批量删除功能的实现方案 |

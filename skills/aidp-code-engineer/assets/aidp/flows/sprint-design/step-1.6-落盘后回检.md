@@ -18,7 +18,7 @@
 
 #### ★ SKILL 脚本复核（单一信源 = `dev-logic-architect` Quality Review，约定 21）
 
-仅缺失/失效的最低生成自检证据才补跑；不重复可信同hash结果。子Agent按 **`{{AIDP_HOME}}/skills/dev-logic-architect/references/flow-qr-dispatch.md`「🛡️ 落盘后 bash 硬核回检」原样跑全部脚本**（`<SKILL_DIR>` = `{{AIDP_HOME}}/skills/dev-logic-architect`，SQL 版本隔离门传 `docs/deployment --version {version}`；`check_permission_constraint.py` 另传 `--requirements docs/requirements/{version}/研发需求`——不传时「PRD 有约束、设计没提」那一半根本没查，`requirements_scanned=false` ⛔ 不能读成通过），各脚本的触发条件、退出码语义、哪些发现等级不占退出码（须读 `--json`）、处置一律以该文件与 `quality-review-checklist.md` 为准，⛔ 命令端不另列清单、不复述判级。只回传各脚本退出码 + `--json` 的 Critical / Important / `skipped` 摘要。
+仅缺失/失效的最低生成自检证据才补跑；不重复可信同hash结果。子Agent按 **`{{AIDP_HOME}}/skills/dev-logic-architect/references/flow-qr-dispatch.md`「🛡️ 落盘后 bash 硬核回检」原样跑全部脚本**（`<SKILL_DIR>` = `{{AIDP_HOME}}/skills/dev-logic-architect`，SQL 版本隔离门传 `docs/deployment --version {version}`；**凡是 `--requirements` 可选、但漏传会让「PRD→设计」那一半静默没查的脚本，命令端一律显式传 PRD 目录**——`check_permission_constraint.py`（权限约束）与 `check_state_machine.py`（状态机，检查项 6·Critical）各传 `--requirements docs/requirements/{version}/研发需求`；不传时 `requirements_scanned=false`，⛔ 绝不能读成通过；`check_state_machine.py` 若本轮产出了原型 `DESIGN-MANIFEST.json`（Step 0.7 消费的那份）再传真机路径 `--manifest <该文件>` 以核 `requiredStates` 交互态，无则不传），各脚本的触发条件、退出码语义、哪些发现等级不占退出码（须读 `--json`）、处置一律以该文件与 `quality-review-checklist.md` 为准，⛔ 命令端不另列清单、不复述判级。只回传各脚本退出码 + `--json` 的 Critical / Important / `skipped` 摘要。
 
 #### ★ 需额外入参的补跑项（docs-audit已授权且具备入参时）
 

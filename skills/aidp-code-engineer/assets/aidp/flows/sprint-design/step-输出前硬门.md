@@ -75,6 +75,7 @@ cd -
 | 5b | ER 图 + 禁 FK + 索引列 NOT NULL（HAS_A3 > 0） | step-1.6「SKILL 脚本复核」的 `check_er_and_fk.py` + `check_index_not_null.py` 退出码均 = 0（`2`=入参错 → 修参数重跑，**不记 Fail**）；「ER 关系图与外键约束」+「索引列 NOT NULL 强制」维度 Critical | { Pass / N/A / Fail } |
 | 5c | 文本字段长度冗余（含人名类字段 DB ≥300 下限，HAS_A3 > 0） | `check_text_field_length.py` **传目录**运行（SKILL 已接入 QR 步骤 0 的 10c，判据以 `dev-logic-architect/references/quality-review-checklist.md` 为准，命令端不复述）：退出码 0 = 通过；`2` = 入参错 / 文档读不出 → 修后重跑，**不记 Fail**；`1` 必须读 `--json` 的 `issues[].severity`——有 `Critical` = Fail，仅 `Important` = 警告，记入回检小结交人判 | { Pass / N/A / ⚠️ 告警 / Fail } |
 | 5d | 列表页数据量级与分页策略（约定39-R13；含列表页即适用） | step-1.6「SKILL 脚本复核」的 `check_list_page_scale.py` **传目录**、退出码 = 0（`2`=入参错 → 修参数重跑，**不记 Fail**）**且** `--json` 的 `findings[]` 无 `level == "Important"`——⛔ S1「一张子表都没有」判 Important、**不占退出码**，只看 `$?` 会把它读成通过；「性能与边界限制」检查项 5 子项 Critical | { Pass / N/A / Fail } |
+| 5e | 状态机模型准确性（检查项 6·Critical；设计含状态机或 PRD 有状态清单即适用） | step-1.6「SKILL 脚本复核」的 `check_state_machine.py` **传目录且传 `--requirements docs/requirements/{version}/研发需求`**（漏传 = PRD→设计那一半没查，`requirements_scanned=false` ⛔ 不能读成通过；原型 `DESIGN-MANIFEST.json` 存在时再传 `--manifest`）退出码 = 0（`2`=入参错 → 修参数重跑，**不记 Fail**）；`skipped=true` = 无状态机可检、标 N/A 不算通过；判据（S1~S6 状态/迁移/触发条件对账 = Critical，W1~W18 = Important）以 SKILL `quality-review-checklist.md` 检查项 6 为准，命令端不复述 | { Pass / N/A / Fail } |
 | 6 | 待澄清问题清单（不中断原则；配合 SKILL「待澄清问题清单完整性」维度） | 单文件 `PENDING_CH ≥ 1`（即含 Module E 章节）OR 多文件 `PENDING_FILE == 1`（即存在 `99_待澄清问题清单.md`，即便无待澄清项也要保留标题）；并且 D-NNN/Q-NNN 编号合法 + 🔧 暂行方案列无空白 + 不接受模糊表述（grep `待确认\|按常规处理\|参考行业惯例` 命中 = 0） | { Pass / Fail } |
 | 7 | L2/L3 溯源覆盖率（SKILL「上游溯源完备性」维度） | `UPS_EXIT == 0` **且 `UPS_SKIPPED == 0`**（⛔ `skipped=true` = 未实质核验、不得当通过，口径同 step-1.6；阈值与逐类口径由 `check_upstream_reference.py` 内置，**命令端不复述**；`2`=入参错 → 修参数重跑，**不记 Fail**）| { Pass / Fail } |
 | 8 | **货币金额字段整数化（「货币金额字段整数化」维度 Critical）** | 由下方「B 三合一回写校验」脚本第 3 段统一核验：`check_money_field.py` 退出码 = 0（`2` = 入参错 / 读不出 → 修后重跑，不记 Fail；类型合规、收支明细表（L1~L4，含豁免写法）等判据一律以 SKILL `flow-money-field.md` 与脚本输出 hint 为准，命令端不复述）；本项目无金额字段时标 N/A | { Pass / N/A / Fail } |
@@ -82,7 +83,7 @@ cd -
 **输出格式**（每项必填）：
 
 ```
-🔍 输出前回检（逐项对应上方判定表 12 项，不可省略）：
+🔍 输出前回检（逐项对应上方判定表 13 项，不可省略）：
   1a. 文件数 + NN_ 前缀：{✅ Pass / ❌ Fail（FILES=N, BARE=N, INDEX=N）}
   1b. 拆分数量控制：{✅ / ⚠️ / ❌}
   2. L1 文档级头部上游引用：{✅ Pass / ❌ Fail（缺 M 个文件）}
@@ -92,6 +93,7 @@ cd -
   5b. ER 图 + 禁 FK + 索引列 NOT NULL（HAS_A3）：{✅ / N/A / ❌}
   5c. 文本字段长度冗余（HAS_A3）：{✅ / N/A / ⚠️ / ❌}
   5d. 列表页数据量级与分页策略（约定39-R13）：{✅ / N/A / ❌（含 Important S1 也记 ❌）}
+  5e. 状态机模型准确性（检查项 6·Critical）：{✅ / N/A / ❌}（含 `check_state_machine.py` 退出码 + Critical/Important 摘要；`--requirements` 未传未核验记 N/A 并在小结注明）
   6. 待澄清问题清单：{✅ / ❌}
   7. L2/L3 溯源覆盖率：{覆盖率 N%；✅ / ⚠️ / ❌}
   8. 三合一回写校验（基线 + ADR + 金额字段）：{✅ 退出码 0 + 看到"✅ 基线 + ADR + 金额字段 三合一回写校验通过" / ❌ 退出码非 0，已按报错补写重跑}
